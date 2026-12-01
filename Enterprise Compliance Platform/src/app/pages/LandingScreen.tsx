@@ -5,11 +5,14 @@ import { ConfirmDialog } from "@/app/components/ConfirmDialog";
 import bannerImg from "@/assets/Button.webp";
 import { F } from "@/config/theme";
 import { authenticate } from "@/app/auth/authService";
-import { dockerStubAuthEnabled, localEmployeeAuthEnabled, localTestProviderEnabled, setLocalEmployeeToken, testAuthEnabled } from "@/app/auth/msal";
+import { dummyUsersEnabled, localEmployeeAuthEnabled, setLocalEmployeeToken, testAuthEnabled } from "@/app/auth/msal";
 import { quickLogin } from "@/dev/quickLogin";
 import { enrollLocalEmployee, resetLocalEmployeePassword, startLocalEmployeePasswordReset, startLocalEmployeeSignIn, verifyLocalEmployeeSignIn } from "@/services/api";
 
 export function LandingScreen() {
+  const developerUsersEnabled = dummyUsersEnabled;
+  const localTestProviderEnabled = developerUsersEnabled;
+  const dockerStubAuthEnabled = developerUsersEnabled;
   const [loading, setLoading] = useState(false); const [error, setError] = useState(""); const [identityError, setIdentityError] = useState("");
   const [employeeId, setEmployeeId] = useState(""); const [password, setPassword] = useState(""); const [passwordVisible, setPasswordVisible] = useState(false);
   const [expanded, setExpanded] = useState(false); const [step, setStep] = useState<"credentials" | "otp" | "enrollment">("credentials"); const [challengeId, setChallengeId] = useState(""); const [emailHint, setEmailHint] = useState(""); const [otp, setOtp] = useState(""); const [enrollmentToken, setEnrollmentToken] = useState(""); const [newPassword, setNewPassword] = useState(""); const [newPasswordVisible, setNewPasswordVisible] = useState(false);

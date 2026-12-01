@@ -16,9 +16,8 @@ vi.mock("../app/auth/authService", () => ({
 }));
 
 vi.mock("../app/auth/msal", () => ({
-  dockerStubAuthEnabled: false,
+  dummyUsersEnabled: false,
   localEmployeeAuthEnabled: true,
-  localTestProviderEnabled: false,
   setLocalEmployeeToken: vi.fn(),
   testAuthEnabled: false,
 }));

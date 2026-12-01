@@ -52,6 +52,10 @@ When starting the test provider manually, run `npm run test:provider` in `Nodejs
 
 ## Environment
 
+Authentication switches: `VITE_ENABLE_LOCAL_AUTH` controls only local employee-ID login. `VITE_ENABLE_DUMMY_USERS` controls seeded dummy-persona testing and is the only supported frontend simulator switch. The older `VITE_DEV_TEST_PROVIDER` and `VITE_ENABLE_TEST_LOGIN` names are retired.
+
+`VITE_ENABLE_LOCAL_AUTH` controls only employee-ID login. Seeded dummy-persona testing is independently enabled with `VITE_ENABLE_DUMMY_USERS=true`.
+
 Backend loads `.env` with `dotenv`:
 
 | Variable | Required | Default | Meaning |

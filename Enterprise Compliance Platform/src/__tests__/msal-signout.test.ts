@@ -18,7 +18,7 @@ describe("test-session sign-out", () => {
 
   it("clears both local and injected tokens when both test modes are enabled", async () => {
     vi.stubEnv("VITE_ENABLE_LOCAL_AUTH", "true");
-    vi.stubEnv("VITE_ENABLE_TEST_LOGIN", "false");
+    vi.stubEnv("VITE_ENABLE_DUMMY_USERS", "false");
     sessionStorage.setItem("ghe.local.auth.token", "local-token");
     sessionStorage.setItem("e2e.auth.token", "injected-token");
     const { signOut } = await import("../app/auth/msal");
@@ -32,7 +32,7 @@ describe("test-session sign-out", () => {
 
   it("still clears an injected token when local employee auth is disabled", async () => {
     vi.stubEnv("VITE_ENABLE_LOCAL_AUTH", "false");
-    vi.stubEnv("VITE_ENABLE_TEST_LOGIN", "false");
+    vi.stubEnv("VITE_ENABLE_DUMMY_USERS", "false");
     sessionStorage.setItem("e2e.auth.token", "injected-token");
     const { signOut } = await import("../app/auth/msal");
 

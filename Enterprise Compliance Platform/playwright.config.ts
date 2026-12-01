@@ -77,7 +77,7 @@ export default defineConfig({
         E2E_API_URL: API_URL,
         E2E_JWKS_URL: TEST_JWKS_URL,
         E2E_EMAIL_CAPTURE_URL: TEST_EMAIL_CAPTURE_URL,
-        VITE_DEV_TEST_PROVIDER: "true",
+        VITE_ENABLE_DUMMY_USERS: "true",
         VITE_ENABLE_LOCAL_AUTH: "true",
       },
     },
