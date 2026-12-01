@@ -3,6 +3,13 @@ setlocal
 
 cd /d "%~dp0"
 
+set "DUMMY_USERS_ENABLED=false"
+findstr /B /C:"VITE_ENABLE_DUMMY_USERS=true" "Enterprise Compliance Platform\.env.local" >nul 2>nul
+if not errorlevel 1 set "DUMMY_USERS_ENABLED=true"
+set "EMAIL_DELIVERY_ENABLED_LOCAL=false"
+findstr /R /I /C:"^EMAIL_DELIVERY_ENABLED=.*true" "NodejsBackend\.env" >nul 2>nul
+if not errorlevel 1 set "EMAIL_DELIVERY_ENABLED_LOCAL=true"
+
 :: Use this checkout's env files instead of stale app values inherited
 :: from the shell that launched the batch file. `set "NAME="` removes a var.
 for %%V in (DATABASE_URL OIDC_AUTHORITY OIDC_ISSUER OIDC_AUDIENCE OIDC_ALLOWED_CLIENT_IDS OIDC_REQUIRED_SCOPE CORS_ORIGIN PORT NODE_ENV SEED_ON_BOOT GHE_ALLOW_PROD_SEED GHE_TEST_IDENTITY_SEED LOCAL_AUTH_ENABLED EMAIL_DELIVERY_ENABLED SMTP_HOST SMTP_PORT SMTP_SECURE SMTP_USER SMTP_PASS SMTP_FROM) do set "%%V="
@@ -91,6 +98,27 @@ if errorlevel 1 (
 echo.
 echo Azurite attachment storage is ready.
 
+if /I "%DUMMY_USERS_ENABLED%"=="true" (
+    echo.
+    echo Starting the local OpenID test provider for dummy users...
+    start "OIDC Test Provider" cmd /k "cd /d "%~dp0NodejsBackend" && npm run test:provider"
+    powershell -NoProfile -Command "$ready = $false; for ($i = 0; $i -lt 30; $i++) { if (Test-NetConnection -ComputerName 127.0.0.1 -Port 55439 -InformationLevel Quiet) { $ready = $true; break }; Start-Sleep -Seconds 1 }; if ($ready) { exit 0 } else { exit 1 }" >nul 2>nul
+    if errorlevel 1 (
+        echo.
+        echo ERROR: The dummy-user OIDC provider did not start on 127.0.0.1:55439.
+        pause
+        exit /b 1
+    )
+    set "OIDC_AUTHORITY=http://127.0.0.1:55439"
+    set "OIDC_ISSUER=http://127.0.0.1:55439"
+    set "OIDC_AUDIENCE=ghe-test-api-audience"
+    set "OIDC_ALLOWED_CLIENT_IDS=test-spa-client-id"
+    set "OIDC_REQUIRED_SCOPE=access_as_user"
+    set "GHE_TEST_IDENTITY_SEED=true"
+    set "SEED_ON_BOOT=true"
+    echo Dummy-user mode enabled; backend will use the local OpenID provider.
+)
+
 echo.
 echo [4/6] Checking PostgreSQL and preparing the database...
 set "NODE_ENV=development"
@@ -105,6 +133,12 @@ if errorlevel 1 (
     echo For other errors, share this window with your support person.
     pause
     exit /b 1
+)
+
+if /I "%EMAIL_DELIVERY_ENABLED_LOCAL%"=="true" (
+    echo.
+    echo Starting the durable email notification worker...
+    start "GHE Email Worker" cmd /k "cd /d "%~dp0NodejsBackend" && npm run email:worker"
 )
 
 :: ── Frontend setup ─────────────────────────────────────────────────

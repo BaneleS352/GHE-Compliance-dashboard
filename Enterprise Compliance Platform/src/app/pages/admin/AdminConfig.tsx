@@ -11,23 +11,23 @@ import { notifySuccess, notifyError } from "../../components/notify";
 const DEFAULT_NOTIFICATION_TEMPLATES: NotificationTemplates = {
   managerApproval: {
     subject: "GHE Declaration – Approval Required - [Declaration ID]",
-    body: "Hi [Approving Manager Name],\n\nA new Gift, Hospitality and Entertainment (GHE) declaration has been submitted by [Team Member Name] and requires your attention.\n\nPlease access the GHE Declaration App using the link below to review and action the declaration.\n\n[Review Declaration]\n\nKind regards,\nGHE Declaration System\n\nThis is an automated notification. Please do not reply to this email.",
+    body: "Hi [Approving Manager Name],\n\nA new Gift, Hospitality and Entertainment (GHE) declaration ([Declaration ID]) has been submitted by [Team Member Name] and requires your attention.\n\nPlease open the GHE Declaration App and review the declaration in your approval queue.\n\nKind regards,\nGHE Declaration System\n\nThis is an automated notification. Please do not reply to this email.",
   },
   hrApproval: {
     subject: "GHE Declaration – HR Approval Required - [Declaration ID]",
-    body: "Hi [HR Approver Name],\n\nA Gift, Hospitality and Entertainment (GHE) declaration has been submitted for HR approval and requires your attention.\n\nPlease access the GHE Declaration App using the link below to review and action the declaration.\n\n[Review Declaration]\n\nKind regards,\nGHE Declaration System\n\nThis is an automated notification. Please do not reply to this email.",
+    body: "Hi [HR Approver Name],\n\nGift, Hospitality and Entertainment (GHE) declaration [Declaration ID], submitted by [Team Member Name], requires HR approval.\n\nPlease open the GHE Declaration App and review the declaration in your approval queue.\n\nKind regards,\nGHE Declaration System\n\nThis is an automated notification. Please do not reply to this email.",
   },
   declarationReturned: {
     subject: "GHE Declaration – Action Required - [Declaration ID]",
-    body: "Hi [Team Member Name],\n\nYour Gift, Hospitality and Entertainment (GHE) declaration has been returned and requires your attention.\n\nPlease access the GHE Declaration App using the link below to review the feedback, make the required changes and resubmit your declaration.\n\n[Review Declaration]\n\nKind regards,\nGHE Declaration System\n\nThis is an automated notification. Please do not reply to this email.",
+    body: "Hi [Team Member Name],\n\nYour Gift, Hospitality and Entertainment (GHE) declaration [Declaration ID] has been returned and requires your attention.\n\nPlease open the GHE Declaration App, find the declaration in My Declarations, review the feedback, make the required changes and resubmit it.\n\nKind regards,\nGHE Declaration System\n\nThis is an automated notification. Please do not reply to this email.",
   },
   declarationDeclined: {
     subject: "GHE Declaration – Declined - [Declaration ID]",
-    body: "Hi [Team Member Name],\n\nYour Gift, Hospitality and Entertainment (GHE) declaration has been reviewed and declined.\n\nPlease access the GHE Declaration App using the link below to view the outcome and any relevant feedback.\n\n[View Declaration]\n\nKind regards,\nGHE Declaration System\n\nThis is an automated notification. Please do not reply to this email.",
+    body: "Hi [Team Member Name],\n\nYour Gift, Hospitality and Entertainment (GHE) declaration [Declaration ID] has been reviewed and declined.\n\nPlease open the GHE Declaration App and find the declaration in My Declarations to view the outcome and any relevant feedback.\n\nKind regards,\nGHE Declaration System\n\nThis is an automated notification. Please do not reply to this email.",
   },
   declarationApproved: {
     subject: "GHE Declaration – Approved - [Declaration ID]",
-    body: "Hi [Team Member Name],\n\nYour Gift, Hospitality and Entertainment (GHE) declaration has completed the required approval process and has been [Manager Approval Option].\n\nPlease access the GHE Declaration App using the link below to view your declaration.\n\n[View Declaration]\n\nKind regards,\nGHE Declaration System\n\nThis is an automated notification. Please do not reply to this email.",
+    body: "Hi [Team Member Name],\n\nYour Gift, Hospitality and Entertainment (GHE) declaration [Declaration ID] has completed the required approval process and has been [Manager Approval Option].\n\nPlease open the GHE Declaration App and find the declaration in My Declarations.\n\nKind regards,\nGHE Declaration System\n\nThis is an automated notification. Please do not reply to this email.",
   },
 };
 
