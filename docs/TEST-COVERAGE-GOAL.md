@@ -61,7 +61,7 @@ here for remaining coverage work.
 - **Controlled email worker:** the real worker process is spawned against a
   local HTTP provider to verify delivery, provider-failure retry with a worker
   restart, and dead-lettering after the bounded attempt count. HTTP provider
-  failures now retain their status code (`EMAIL_API_HTTP_503`) in the outbox.
+  failures now retain their SMTP transport error code in the outbox.
 - **Verification:** Playwright **55/55**, frontend Vitest **306/306**, backend
   Vitest **535/535**, PostgreSQL integration **117/117**, and clean smoke
   **22/22** passed. Frontend/backend TypeScript and production builds passed.

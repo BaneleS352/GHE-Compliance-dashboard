@@ -3,16 +3,20 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 import { buildApp } from "./helpers";
 import { prisma } from "../config/prisma";
 import { hashLocalPassword } from "../services/localAuth";
+import * as emailWorker from "../services/emailOutboxWorker";
 
 describe("local password recovery", () => {
   const app = buildApp();
   let emailBody = "";
 
   beforeAll(async () => {
-    vi.stubGlobal("fetch", vi.fn(async (_input: string | URL, init?: RequestInit) => {
-      emailBody = String(init?.body ?? "");
-      return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
-    }));
+    vi.spyOn(emailWorker, "createSmtpTransport").mockReturnValue({
+      sendMail: vi.fn(async (message) => {
+        emailBody = JSON.stringify({ toEmail: message.to, emailSubject: message.subject, emailBody: message.text });
+        return { messageId: "smtp-test-message" };
+      }),
+      close: vi.fn(),
+    } as unknown as ReturnType<typeof emailWorker.createSmtpTransport>);
     await prisma.user.update({
       where: { id: 1n },
       data: {

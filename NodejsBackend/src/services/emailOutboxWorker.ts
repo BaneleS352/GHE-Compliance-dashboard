@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import nodemailer from "nodemailer";
 import { config } from "../config/env";
 import { prisma } from "../config/prisma";
-import { sendEmailApi } from "./emailApi";
 
 export interface ClaimedEmail {
   id: bigint;
@@ -44,15 +43,6 @@ export function createSmtpTransport() {
     greetingTimeout: 10_000,
     socketTimeout: 30_000,
   });
-}
-
-export function createEmailApiTransport(): EmailDeliveryTransport {
-  return {
-    async sendMail(message) {
-      const messageId = await sendEmailApi({ toEmail: message.to, emailSubject: message.subject, emailBody: message.text });
-      return { messageId };
-    },
-  };
 }
 
 export async function claimEmailBatch(workerId: string, batchSize = config.emailDelivery.batchSize, now = new Date()): Promise<ClaimedEmail[]> {
@@ -122,7 +112,7 @@ function transportErrorCode(error: unknown): string {
 export async function deliverClaimedEmail(
   email: ClaimedEmail,
   workerId: string,
-  transport: EmailDeliveryTransport = config.emailDelivery.apiUrl ? createEmailApiTransport() : createSmtpTransport(),
+  transport: EmailDeliveryTransport = createSmtpTransport(),
 ): Promise<void> {
   try {
     const info = await transport.sendMail({
@@ -134,14 +124,14 @@ export async function deliverClaimedEmail(
       disableUrlAccess: true,
     });
     await markEmailSent(email, workerId, typeof info.messageId === "string" ? info.messageId : undefined);
-    console.info(JSON.stringify({ event: "notification_delivery_succeeded", stage: config.emailDelivery.apiUrl ? "email_api_delivery" : "smtp_delivery", outboxId: String(email.id), notificationType: email.event }));
+    console.info(JSON.stringify({ event: "notification_delivery_succeeded", stage: "smtp_delivery", outboxId: String(email.id), notificationType: email.event }));
   } catch (error) {
     const reason = transportErrorCode(error);
     try {
       await markEmailFailed(email, workerId, reason);
       console.error(JSON.stringify({
         event: "notification_delivery_failed",
-        stage: config.emailDelivery.apiUrl ? "email_api_delivery" : "smtp_delivery",
+        stage: "smtp_delivery",
         outboxId: String(email.id),
         notificationType: email.event,
         attempt: email.attemptCount,
@@ -159,7 +149,7 @@ function wait(ms: number): Promise<void> {
 }
 
 export async function runEmailOutboxWorker(): Promise<void> {
-  const transport = config.emailDelivery.apiUrl ? createEmailApiTransport() : createSmtpTransport();
+  const transport = createSmtpTransport();
   const workerId = randomUUID();
 
   let stopping = false;

@@ -5,7 +5,7 @@ import { asyncHandler } from "../middleware/asyncHandler";
 import { toDbId, toJsonId } from "../services/ids";
 import { createHash, randomBytes } from "node:crypto";
 import { hashLocalPassword, verifyLocalPassword, createOtp } from "../services/localAuth";
-import { sendEmailApi } from "../services/emailApi";
+import { createSmtpTransport } from "../services/emailOutboxWorker";
 import { signLocalAccessToken } from "../services/localIdentity";
 import { config } from "../config/env";
 import { rateLimit } from "express-rate-limit";
@@ -33,7 +33,8 @@ router.post("/local/start", localStartLimiter, asyncHandler(async (req, res): Pr
   const challengeId = randomBytes(24).toString("base64url");
   await prisma.localAuthChallenge.create({ data: { id: challengeId, userId: user.id, otpHash: createHash("sha256").update(code).digest("hex"), expiresAt } });
   await prisma.localAuthEvent.create({ data: { userId: user.id, action: "otp_sent", metadata: { destinationLast4: user.email.slice(-4) } } });
-  await sendEmailApi({ toEmail: user.email, emailSubject: "GHE employee sign-in verification code", emailBody: `Your GHE verification code is ${code}. It expires at ${expiresAt.toISOString()}.` });
+  const transport = createSmtpTransport();
+  try { await transport.sendMail({ from: config.emailDelivery.smtpFrom, to: user.email, subject: "GHE employee sign-in verification code", text: `Your GHE verification code is ${code}. It expires at ${expiresAt.toISOString()}.`, disableFileAccess: true, disableUrlAccess: true }); } finally { transport.close?.(); }
   res.status(202).json({ challengeId, expiresAt: expiresAt.toISOString(), emailHint: `••••${user.email.slice(-4)}` });
 }));
 
@@ -46,7 +47,8 @@ router.post("/local/forgot-password", localStartLimiter, asyncHandler(async (req
     const { code, expiresAt } = createOtp();
     await prisma.localAuthChallenge.create({ data: { id: challengeId, userId: user.id, purpose: "password_reset", otpHash: createHash("sha256").update(code).digest("hex"), expiresAt } });
     await prisma.localAuthEvent.create({ data: { userId: user.id, action: "password_reset_otp_sent", metadata: { destinationLast4: user.email.slice(-4) } } });
-    await sendEmailApi({ toEmail: user.email, emailSubject: "GHE password reset verification code", emailBody: `Your GHE password reset code is ${code}. It expires at ${expiresAt.toISOString()}.` });
+    const transport = createSmtpTransport();
+    try { await transport.sendMail({ from: config.emailDelivery.smtpFrom, to: user.email, subject: "GHE password reset verification code", text: `Your GHE password reset code is ${code}. It expires at ${expiresAt.toISOString()}.`, disableFileAccess: true, disableUrlAccess: true }); } finally { transport.close?.(); }
   }
   res.status(202).json({ message: "If the employee account is eligible, a verification code has been sent.", challengeId });
 }));
