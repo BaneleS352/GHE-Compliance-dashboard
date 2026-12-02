@@ -80,9 +80,10 @@ public sealed class UserAccessPolicy
 
     public static bool IsAdminOrApprover(CurrentUser user) => IsAdmin(user) || IsApprover(user);
 
-    /// <summary>Organization boundary: denies mismatch only when both caller
-    /// and record have non-null organization IDs and the caller is not an
-    /// admin. Null/global cases must stay explicit (plan §6.1).</summary>
+    /// <summary>Organization boundary (Node `isOutsideOrganizationScope`):
+    /// denies a mismatch only when both caller and record have non-null
+    /// organization IDs and the caller is not an admin. Null/global cases are
+    /// handled by route-specific rules (plan §6.1).</summary>
     public static bool IsOutsideOrganizationScope(CurrentUser user, long? recordOrganizationId)
     {
         if (IsAdmin(user))
@@ -90,14 +91,7 @@ public sealed class UserAccessPolicy
             return false;
         }
 
-        if (user.OrganizationId is null)
-        {
-            // Global users follow route-specific rules; lifecycle mutations
-            // treat them as outside tenant-scoped records.
-            return recordOrganizationId is not null;
-        }
-
-        if (recordOrganizationId is null)
+        if (user.OrganizationId is null || recordOrganizationId is null)
         {
             return false;
         }

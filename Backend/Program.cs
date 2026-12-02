@@ -54,26 +54,31 @@ builder.Services.AddControllers()
             new Microsoft.AspNetCore.Mvc.BadRequestObjectResult(new { error = "Invalid request" });
     });
 builder.Services.AddGheOidcBearer(builder.Configuration, builder.Environment);
-builder.Services.AddExceptionHandler<ApiExceptionHandler>();
 builder.Services.AddPostgresDataSource(builder.Configuration, builder.Environment);
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddHttpClient();
 
-builder.Services.AddScoped<ICurrentUserContext, CurrentUserContext>();
-builder.Services.AddScoped<StaffProfileSyncService>();
-builder.Services.AddScoped<AdminConfigService>();
-builder.Services.AddScoped<AdminUserService>();
-builder.Services.AddScoped<WorkflowRuleService>();
-builder.Services.AddScoped<ReportService>();
-builder.Services.AddScoped<DocumentProtectionService>();
-builder.Services.AddScoped<DeclarationService>();
-builder.Services.AddScoped<WorkflowService>();
-builder.Services.AddScoped<FileService>();
 builder.Services.AddSingleton<SmtpEmailSender>();
-builder.Services.AddScoped<IUserLookup, UserLookupService>();
 builder.Services.AddAttachmentStorage(builder.Configuration, builder.Environment);
-builder.Services.AddHostedService<AttachmentCleanupWorker>();
-builder.Services.AddHostedService<EmailOutboxWorker>();
+if (AttachmentStorageRegistration.IsPostgresConfigured(builder.Configuration))
+{
+    // Npgsql-backed domain services depend on the registered pooled data
+    // source; in a database-less Development run they are deliberately absent
+    // so host validation does not fail on services that cannot construct.
+    builder.Services.AddScoped<ICurrentUserContext, CurrentUserContext>();
+    builder.Services.AddScoped<IUserLookup, UserLookupService>();
+    builder.Services.AddScoped<StaffProfileSyncService>();
+    builder.Services.AddScoped<AdminConfigService>();
+    builder.Services.AddScoped<AdminUserService>();
+    builder.Services.AddScoped<WorkflowRuleService>();
+    builder.Services.AddScoped<ReportService>();
+    builder.Services.AddScoped<DocumentProtectionService>();
+    builder.Services.AddScoped<DeclarationService>();
+    builder.Services.AddScoped<WorkflowService>();
+    builder.Services.AddScoped<FileService>();
+    builder.Services.AddHostedService<AttachmentCleanupWorker>();
+    builder.Services.AddHostedService<EmailOutboxWorker>();
+}
 
 if (builder.Environment.IsDevelopment())
 {
@@ -130,10 +135,9 @@ app.Use(async (context, next) =>
     await next();
 });
 
-app.UseExceptionHandler(new ExceptionHandlerOptions
-{
-    SuppressDiagnosticsCallback = _ => true,
-});
+// Centralized exception mapping logs only sanitized codes/types and never
+// exposes exception detail; domain rejections map to stable statuses/bodies.
+app.UseMiddleware<ExceptionMappingMiddleware>();
 
 if (app.Environment.IsDevelopment())
 {
@@ -232,8 +236,20 @@ static bool IsSmallJsonOrFormRequest(string? contentType) =>
     contentType?.StartsWith("application/json", StringComparison.OrdinalIgnoreCase) == true ||
     contentType?.StartsWith("application/x-www-form-urlencoded", StringComparison.OrdinalIgnoreCase) == true;
 
+public partial class Program
+{
+    // Exposed for WebApplicationFactory-based API tests.
+}
+
 internal static class AttachmentStorageRegistration
 {
+    /// <summary>True when a runtime PostgreSQL connection is configured; the
+    /// outbox workers depend on the registered data source and must not
+    /// resolve when Development runs without a database.</summary>
+    public static bool IsPostgresConfigured(IConfiguration configuration) =>
+        !string.IsNullOrWhiteSpace(
+            configuration.GetConnectionString("Postgres") ?? configuration["DATABASE_URL"]);
+
     /// <summary>Registers the Azurite attachment storage adapter only when an
     /// endpoint/connection string is configured. Production storage provider
     /// remains a deployment decision (plan §Phase 8).</summary>
@@ -248,8 +264,10 @@ internal static class AttachmentStorageRegistration
         {
             if (environment.IsDevelopment())
             {
-                // Storage unconfigured in Development: upload/download routes
-                // will fail with a clear configuration error at use time.
+                // Storage unconfigured in Development: register a stand-in so
+                // the host (and its workers) start cleanly; upload/download
+                // fail with a clear configuration error at use time.
+                services.AddSingleton<Backend.Integrations.IAttachmentStorage, Backend.Integrations.NullAttachmentStorage>();
                 return services;
             }
 

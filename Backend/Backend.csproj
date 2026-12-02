@@ -21,4 +21,8 @@
     <EmbeddedResource Include="Database/Migrations/*.sql" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="Tests" />
+  </ItemGroup>
+
 </Project>

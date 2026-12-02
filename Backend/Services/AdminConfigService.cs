@@ -174,7 +174,7 @@ public sealed class AdminConfigService(NpgsqlDataSource dataSource)
             reader.GetString(5), reader.GetString(6));
     }
 
-    private static void ValidateMoney(decimal value, string field)
+    internal static void ValidateMoney(decimal value, string field)
     {
         if (value < 0)
         {
@@ -192,7 +192,7 @@ public sealed class AdminConfigService(NpgsqlDataSource dataSource)
         }
     }
 
-    private static void ValidateNotificationTemplates(string value)
+    internal static void ValidateNotificationTemplates(string value)
     {
         JsonDocument document;
         try
