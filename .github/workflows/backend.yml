@@ -61,3 +61,61 @@ jobs:
 
       - name: Build backend
         run: npm run build
+
+  dotnet:
+    name: ASP.NET backend checks
+    runs-on: ubuntu-latest
+    env:
+      # Cluster URL with CREATEDB rights; the test fixture derives disposable
+      # databases (fresh deploy, unmigrated fail-closed, CLI evidence).
+      TEST_DATABASE_URL: postgresql://ghe_user:ghe_password@localhost:5432/postgres
+      DATABASE_MIGRATION_URL: postgresql://ghe_user:ghe_password@localhost:5432/ghe_dotnet_migration_cli
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: ghe_user
+          POSTGRES_PASSWORD: ghe_password
+          POSTGRES_DB: ghe_backend_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ghe_user -d ghe_backend_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Restore
+        run: dotnet restore Tests/Tests.csproj
+
+      - name: Build (Backend + Tests)
+        run: dotnet build Tests/Tests.csproj -c Release --nologo
+
+      - name: Create CLI migration target database
+        run: |
+          if command -v psql >/dev/null 2>&1; then
+            psql "postgresql://ghe_user:ghe_password@localhost:5432/postgres" \
+              -c 'CREATE DATABASE "ghe_dotnet_migration_cli"'
+          else
+            cid=$(docker ps -q --filter ancestor=postgres:16-alpine | head -n1)
+            docker exec "$cid" psql -U ghe_user -d postgres \
+              -c 'CREATE DATABASE "ghe_dotnet_migration_cli"'
+          fi
+
+      - name: Deploy schema via the deployment-time migration job
+        # Development here mirrors local/non-TLS test infrastructure; real
+        # production deployments keep the Production TLS-verification guard.
+        env:
+          ASPNETCORE_ENVIRONMENT: Development
+        run: dotnet run --project Backend -c Release --no-build -- --migrate
+
+      - name: Run ASP.NET test gates (unit, API smoke, PostgreSQL migration)
+        run: dotnet test Tests/Tests.csproj -c Release --no-build --nologo
