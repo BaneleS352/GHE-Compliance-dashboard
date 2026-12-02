@@ -46,11 +46,9 @@ function normalizeEmail(value: string): string {
   return value.trim().toLowerCase();
 }
 
-function getEntraEmail(claims: EntraClaims): string {
-  for (const value of [claims.email, claims.preferred_username, claims.upn]) {
-    if (typeof value === "string" && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim())) return value.trim();
-  }
-  throw new StaffProfileSyncError("identity_mismatch");
+function validEmail(value: string): string | null {
+  const email = normalizeEmail(value);
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : null;
 }
 
 async function getGraphEmployeeIdentifier(graphToken: string | undefined, expectedObjectId: string): Promise<string> {
@@ -141,6 +139,15 @@ async function fetchStaff(employeeCode: string): Promise<StaffRecord> {
   throw new StaffProfileSyncError("not_found");
 }
 
+async function fetchVerifiedStaff(employeeCode: string): Promise<StaffRecord> {
+  const record = await fetchStaff(employeeCode);
+  const returnedCode = staffField(record, "employeeCode");
+  if (!returnedCode || returnedCode.toUpperCase() !== employeeCode.trim().toUpperCase()) {
+    throw new StaffProfileSyncError("his_identity_mismatch");
+  }
+  return record;
+}
+
 function staffField(record: StaffRecord, ...keys: (keyof StaffRecord)[]): string {
   for (const key of keys) {
     const value = text(record[key]);
@@ -160,11 +167,113 @@ async function resolveOrganization(branchName: string) {
 async function resolveManager(employeeCode: string, organizationId: bigint): Promise<bigint | null> {
   if (!employeeCode) return null;
   const matches = await prisma.user.findMany({
-    where: { teamMemberNumber: employeeCode, organizationId },
-    select: { id: true },
+    where: { teamMemberNumber: { equals: employeeCode, mode: "insensitive" }, organizationId },
+    select: { id: true, name: true, email: true, role: true, isActive: true, localAuthEnabled: true, passwordHash: true, passwordEnrollmentRequired: true },
     take: 2,
   });
-  return matches.length === 1 ? matches[0].id : null;
+  if (matches.length > 1) return null;
+
+  let record: StaffRecord;
+  try {
+    record = await fetchVerifiedStaff(employeeCode);
+  } catch {
+    // Keep an already linked account usable during a temporary HIS failure.
+    return matches[0]?.isActive ? matches[0].id : null;
+  }
+
+  const name = staffField(record, "fullName", "fUllName");
+  const email = validEmail(staffField(record, "email"));
+  const departmentName = staffField(record, "departmentName");
+  const position = staffField(record, "jobTitle");
+  const branchName = staffField(record, "branchName");
+  if (!name || !email || !departmentName || !position || !branchName) return matches[0]?.isActive ? matches[0].id : null;
+
+  let managerOrganization;
+  try { managerOrganization = await resolveOrganization(branchName); }
+  catch { return matches[0]?.isActive ? matches[0].id : null; }
+  if (managerOrganization.id !== organizationId) return null;
+  const departmentId = await resolveDepartmentId(departmentName, organizationId);
+  if (!departmentId) return matches[0]?.isActive ? matches[0].id : null;
+
+  const existing = matches[0];
+  if (existing && !existing.isActive) return null;
+  const emailOwner = await prisma.user.findUnique({ where: { email }, select: { id: true } });
+  if (emailOwner && emailOwner.id !== existing?.id) return null;
+
+  const localLoginEnabled = config.localAuth.enabled;
+  const managerData = {
+    name,
+    email,
+    teamMemberNumber: employeeCode,
+    departmentId,
+    position,
+    organizationId,
+    staffBranchCode: branchName,
+    staffEmploymentStatus: staffField(record, "employmentStatus") || null,
+    staffEmploymentType: staffField(record, "employmentType") || null,
+    staffProfileSyncedAt: new Date(),
+    role: existing?.role === "admin" ? "admin" : "approver",
+    ...(localLoginEnabled ? { localAuthEnabled: true, ...(!existing?.passwordHash ? { passwordEnrollmentRequired: true } : {}) } : {}),
+  };
+  if (existing) {
+    const updated = await prisma.user.update({ where: { id: existing.id }, data: managerData, select: { id: true } });
+    return updated.id;
+  }
+
+  try {
+    const created = await prisma.user.create({
+      data: { ...managerData, isActive: true, ...(localLoginEnabled ? { passwordEnrollmentRequired: true } : {}) },
+      select: { id: true },
+    });
+    return created.id;
+  } catch (error) {
+    if ((error as { code?: string })?.code !== "P2002") throw error;
+    const raced = await prisma.user.findMany({ where: { teamMemberNumber: { equals: employeeCode, mode: "insensitive" }, organizationId }, select: { id: true, isActive: true }, take: 2 });
+    return raced.length === 1 && raced[0].isActive ? raced[0].id : null;
+  }
+}
+
+/** Find or create a local-login profile from a uniquely matched HIS record. */
+export async function provisionStaffFromHIS(employeeCodeInput: string) {
+  const record = await fetchVerifiedStaff(employeeCodeInput.trim());
+  const employeeCode = staffField(record, "employeeCode");
+  const name = staffField(record, "fullName", "fUllName");
+  const email = validEmail(staffField(record, "email"));
+  const departmentName = staffField(record, "departmentName");
+  const position = staffField(record, "jobTitle");
+  const branchName = staffField(record, "branchName");
+  if (!employeeCode || !name || !email || !departmentName || !position || !branchName) throw new StaffProfileSyncError("invalid_response");
+  const organization = await resolveOrganization(branchName);
+  const departmentId = await resolveDepartmentId(departmentName, organization.id);
+  if (!departmentId) throw new StaffProfileSyncError("invalid_response");
+  const matches = await prisma.user.findMany({ where: { teamMemberNumber: { equals: employeeCode, mode: "insensitive" }, organizationId: organization.id }, take: 2 });
+  if (matches.length > 1) throw new StaffProfileSyncError("ambiguous");
+  const existing = matches[0];
+  if (existing && !existing.isActive) throw new StaffProfileSyncError("identity_mismatch");
+  const emailOwner = await prisma.user.findUnique({ where: { email }, select: { id: true } });
+  if (emailOwner && emailOwner.id !== existing?.id) throw new StaffProfileSyncError("identity_mismatch");
+  const managerCode = staffField(record, "managerEmployeeCode");
+  const data = {
+    name, email, teamMemberNumber: employeeCode, departmentId, position,
+    organizationId: organization.id, staffBranchCode: branchName,
+    staffEmploymentStatus: staffField(record, "employmentStatus") || null,
+    staffEmploymentType: staffField(record, "employmentType") || null,
+    staffProfileSyncedAt: new Date(),
+    ...(managerCode ? { managerId: await resolveManager(managerCode, organization.id) } : {}),
+    ...(config.localAuth.enabled ? { localAuthEnabled: true, ...(!existing?.passwordHash ? { passwordEnrollmentRequired: true } : {}) } : {}),
+  };
+  const termination = staffField(record, "terminationDate");
+  if (termination && !/^0001-01-01(?:T00:00:00(?:\.0+)?)?Z?$/i.test(termination)) {
+    const parsed = new Date(termination);
+    Object.assign(data, { staffTerminationDate: Number.isNaN(parsed.getTime()) ? null : parsed });
+  } else Object.assign(data, { staffTerminationDate: null });
+  if (existing) return prisma.user.update({ where: { id: existing.id }, data });
+  try {
+    return await prisma.user.create({ data: { ...data, role: "teamMember", isActive: true } });
+  } catch (error) {
+    if ((error as { code?: string })?.code === "P2002") throw new StaffProfileSyncError("identity_mismatch");
+    throw error;
+  }
 }
 
 /**
@@ -176,8 +285,8 @@ export async function syncStaffProfile(input: {
   claims: EntraClaims;
   graphAccessToken?: string;
   onProfileSyncSkipped?: (reason: string, upstreamStatus?: number) => void;
+  onManagerNameResolved?: (name: string | null) => void;
 }) {
-  const email = getEntraEmail(input.claims);
   const existing = await prisma.user.findUnique({
     where: { providerSubject: input.providerSubject },
     select: { id: true, teamMemberNumber: true, organizationId: true },
@@ -205,16 +314,17 @@ export async function syncStaffProfile(input: {
         throw updateError;
       }
     }
-    return ensureBasicStaffProfile({ ...input, teamMemberNumber: queryByCode });
+    throw error;
   }
   const employeeCode = staffField(record, "employeeCode");
   if (!employeeCode || employeeCode !== queryByCode) throw new StaffProfileSyncError("his_identity_mismatch");
 
   const name = staffField(record, "fullName", "fUllName");
+  const email = validEmail(staffField(record, "email"));
   const departmentName = staffField(record, "departmentName");
   const position = staffField(record, "jobTitle");
   const branchName = staffField(record, "branchName");
-  if (!name || !employeeCode || !departmentName || !position || !branchName) {
+  if (!name || !email || !employeeCode || !departmentName || !position || !branchName) {
     throw new StaffProfileSyncError("invalid_response");
   }
 
@@ -222,8 +332,10 @@ export async function syncStaffProfile(input: {
   const departmentId = await resolveDepartmentId(departmentName, organization.id);
   if (!departmentId) throw new StaffProfileSyncError("invalid_response");
   const managerCode = staffField(record, "managerEmployeeCode");
+  const managerName = staffField(record, "managerFullName") || null;
   const managerId = await resolveManager(managerCode, organization.id);
   const managerWasProvided = Boolean(managerCode);
+  input.onManagerNameResolved?.(managerName);
 
   const dateValue = staffField(record, "terminationDate");
   const terminationDate = dateValue && !/^0001-01-01(?:T00:00:00(?:\.0+)?)?Z?$/i.test(dateValue) ? new Date(dateValue) : null;
@@ -245,7 +357,20 @@ export async function syncStaffProfile(input: {
   };
 
   if (existing) {
-    return prisma.user.update({ where: { id: existing.id }, data: profileData });
+    if (existing.teamMemberNumber?.toUpperCase() !== employeeCode.toUpperCase()) throw new StaffProfileSyncError("identity_mismatch");
+    const owner = await prisma.user.findUnique({ where: { email }, select: { id: true } });
+    if (owner && owner.id !== existing.id) throw new StaffProfileSyncError("identity_mismatch");
+    return prisma.user.update({ where: { id: existing.id }, data: { ...profileData, email } });
+  }
+
+  const codeMatches = await prisma.user.findMany({ where: { teamMemberNumber: { equals: employeeCode, mode: "insensitive" }, organizationId: organization.id }, take: 2 });
+  if (codeMatches.length > 1) throw new StaffProfileSyncError("ambiguous");
+  if (codeMatches.length === 1) {
+    const linked = codeMatches[0];
+    if (!linked.isActive || (linked.providerSubject && linked.providerSubject !== input.providerSubject)) throw new StaffProfileSyncError("identity_mismatch");
+    const owner = await prisma.user.findUnique({ where: { email }, select: { id: true } });
+    if (owner && owner.id !== linked.id) throw new StaffProfileSyncError("identity_mismatch");
+    return prisma.user.update({ where: { id: linked.id }, data: { ...profileData, email, providerSubject: input.providerSubject, providerIssuer: config.oidc.issuer } });
   }
 
   // Create only after a unique, complete, identity-matched HIS result exists.
@@ -255,7 +380,7 @@ export async function syncStaffProfile(input: {
     return await prisma.user.create({
       data: {
         ...profileData,
-        email: normalizeEmail(email),
+        email,
         role: "teamMember",
         isActive: true,
         providerSubject: input.providerSubject,
@@ -270,27 +395,4 @@ export async function syncStaffProfile(input: {
 
 function isOptionalProfileFailure(reason: StaffProfileSyncError["reason"]): boolean {
   return reason !== "identity_mismatch" && reason !== "disabled";
-}
-
-export async function ensureBasicStaffProfile(input: { providerSubject: string; claims: EntraClaims; teamMemberNumber: string }) {
-  const existing = await prisma.user.findUnique({ where: { providerSubject: input.providerSubject } });
-  if (existing) return existing;
-  const email = normalizeEmail(getEntraEmail(input.claims));
-  try {
-    return await prisma.user.create({
-      data: {
-        name: text(input.claims.name) || email.split("@")[0],
-        email,
-        role: "teamMember",
-        isActive: true,
-        teamMemberNumber: input.teamMemberNumber,
-        position: "",
-        providerSubject: input.providerSubject,
-        providerIssuer: config.oidc.issuer,
-      },
-    });
-  } catch (error) {
-    if ((error as { code?: string })?.code === "P2002") throw new StaffProfileSyncError("identity_mismatch");
-    throw error;
-  }
 }

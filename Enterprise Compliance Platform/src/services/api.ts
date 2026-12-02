@@ -19,7 +19,7 @@ export interface LocalAuthVerification extends Partial<LocalAuthSession> {
   enrollmentToken?: string;
 }
 
-export function startLocalEmployeeSignIn(employeeCode: string, password: string): Promise<LocalAuthChallenge> {
+export function startLocalEmployeeSignIn(employeeCode: string, password?: string): Promise<LocalAuthChallenge> {
   return api.post<LocalAuthChallenge>("/api/auth/local/start", { employeeCode, password }, { skipAuth: true });
 }
 

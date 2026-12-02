@@ -342,7 +342,7 @@ export function NewDeclarationScreen({
   // Mirrors the backend rule: a self-service team member must have a
   // resolvable line manager; department-less (e.g. global) profiles keep
   // going with a legacy value.
-  const profileManagerMissing = profileIdentityLocked && !lineManagerName.trim();
+  const profileManagerMissing = profileIdentityLocked && (!user?.managerId || !lineManagerName.trim());
   const incompleteProfileFields = profileIdentityLocked
     ? [
         !form.employeeName.trim() ? "name" : null,
@@ -358,7 +358,7 @@ export function NewDeclarationScreen({
     // Block submission with an actionable error when no manager resolves
     // instead of selecting a fallback.
     if (profileManagerMissing) {
-      setSubmitError("Your profile is incomplete: a line manager is required before creating a declaration. Ask an administrator to update your profile.");
+      setSubmitError("Your profile is incomplete: a linked line-manager account is required for review emails. Ask an administrator to link your manager in your profile.");
       jumpTo("sec-team");
       return false;
     }

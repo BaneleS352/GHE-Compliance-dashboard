@@ -26,6 +26,7 @@ export interface AuthRequest extends Request {
     name: string;
     department?: string;
     position?: string;
+    lineManager?: string | null;
     organizationId?: number | null;
   };
 }
@@ -102,6 +103,8 @@ export async function authenticate(req: AuthRequest, res: Response, next: NextFu
     return;
   }
 
+  let staffManagerDisplayName: string | null = null;
+
   if (config.localAuth.enabled) {
     try {
       const payload = await verifyLocalAccessToken(token);
@@ -157,6 +160,7 @@ export async function authenticate(req: AuthRequest, res: Response, next: NextFu
             providerSubject: decoded.providerSubject,
             claims: payload,
             graphAccessToken: req.get("X-Microsoft-Graph-Token"),
+            onManagerNameResolved: (name) => { staffManagerDisplayName = name; },
             onProfileSyncSkipped: (reason, upstreamStatus) => logAuthDiagnostic(
               res,
               "staff_profile_sync",
@@ -217,6 +221,7 @@ export async function authenticate(req: AuthRequest, res: Response, next: NextFu
       const user = {
         id: toJsonId(dbUser.id), email: dbUser.email, role: dbUser.role, name: dbUser.name,
         department: dbDept ?? undefined, position: dbUser.position ?? undefined,
+        lineManager: staffManagerDisplayName,
         organizationId: dbUser.organizationId === null ? null : toJsonId(dbUser.organizationId),
       };
       req.user = user;

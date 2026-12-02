@@ -30,7 +30,7 @@ describe("test-session sign-out", () => {
     expect(mocks.logoutRedirect).not.toHaveBeenCalled();
   });
 
-  it("still clears an injected token when local employee auth is disabled", async () => {
+  it("clears a disabled E2E token and signs out of Microsoft", async () => {
     vi.stubEnv("VITE_ENABLE_LOCAL_AUTH", "false");
     vi.stubEnv("VITE_ENABLE_DUMMY_USERS", "false");
     sessionStorage.setItem("e2e.auth.token", "injected-token");
@@ -39,6 +39,6 @@ describe("test-session sign-out", () => {
     signOut();
 
     expect(sessionStorage.getItem("e2e.auth.token")).toBeNull();
-    expect(mocks.logoutRedirect).not.toHaveBeenCalled();
+    expect(mocks.logoutRedirect).toHaveBeenCalledTimes(1);
   });
 });

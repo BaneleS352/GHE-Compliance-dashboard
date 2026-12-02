@@ -15,21 +15,26 @@ const LOCAL_TOKEN_KEY = "ghe.local.auth.token";
  * (unit tests mock it; misconfigured production fails loudly at sign-in,
  * not at page load).
  *
- * E2E TEST HOOK (dev or explicit local Docker stub builds): when running with a
+ * E2E TEST HOOK (explicit dummy-user/test builds): when running with a
  * token injected at sessionStorage["e2e.auth.token"] (done by the
  * Playwright harness, which mints RS256 tokens from a throwaway local
  * provider), the adapter serves that token and reports a stub account
  * instead of contacting Entra. Ordinary production builds disable this branch,
- * while the explicit local Docker stub build enables it — verify with:
+ * while the explicit dummy-user build enables it — verify with:
  * `grep -c "e2e.auth.token" dist/assets/*.js` (expect 0).
  * Quick login mints test tokens only through the separate local test provider;
  * normal production builds contain neither that UI nor its token hook.
  */
 function e2eToken(): string | null {
-  // Keep token storage behind testAuthEnabled so ordinary production builds
-  // contain neither the key nor the lookup.
+  // E2E tokens are accepted only in the explicit dummy-user test mode.
+  // Remove stale browser state as soon as that mode is disabled so it cannot
+  // shadow a Microsoft token in an ordinary Vite development session.
   if (testAuthEnabled) {
     try {
+      if (!dummyUsersEnabled) {
+        sessionStorage.removeItem("e2e.auth.token");
+        return null;
+      }
       return sessionStorage.getItem("e2e.auth.token");
     } catch {
       return null;

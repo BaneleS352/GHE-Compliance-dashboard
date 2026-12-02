@@ -76,6 +76,17 @@ describe("MSAL silent-acquisition recovery", () => {
     expect(mocks.loginRedirect).toHaveBeenCalledTimes(1);
   });
 
+  it("ignores and removes an old E2E token when dummy-user mode is disabled", async () => {
+    vi.stubEnv("VITE_ENABLE_LOCAL_AUTH", "false");
+    vi.stubEnv("VITE_ENABLE_DUMMY_USERS", "false");
+    vi.resetModules();
+    sessionStorage.setItem("e2e.auth.token", "token-from-the-test-provider");
+    mocks.acquireTokenSilent.mockResolvedValue({ accessToken: "entra-api-token" });
+    const { getApiToken } = await import("../app/auth/msal");
+    await expect(getApiToken()).resolves.toBe("entra-api-token");
+    expect(sessionStorage.getItem("e2e.auth.token")).toBeNull();
+  });
+
   it("does not implicitly select among multiple cached accounts", async () => {
     const accountA = { username: "a@test.com" } as never;
     const accountB = { username: "b@test.com" } as never;

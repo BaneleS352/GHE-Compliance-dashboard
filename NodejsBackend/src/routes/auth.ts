@@ -9,6 +9,7 @@ import { createSmtpTransport } from "../services/emailOutboxWorker";
 import { signLocalAccessToken } from "../services/localIdentity";
 import { config } from "../config/env";
 import { rateLimit } from "express-rate-limit";
+import { provisionStaffFromHIS, StaffProfileSyncError } from "../services/staffProfileSync";
 
 const router = Router();
 const localRateLimitHandler = (_req: Request, res: Response): void => {
@@ -40,10 +41,21 @@ router.post("/local/start", localStartLimiter, asyncHandler(async (req, res): Pr
   if (!config.localAuth.enabled) { res.status(404).json({ error: "Not found" }); return; }
   const employeeCode = typeof req.body?.employeeCode === "string" ? req.body.employeeCode.trim() : "";
   const password = typeof req.body?.password === "string" ? req.body.password : "";
-  if (!employeeCode || employeeCode.length > 64 || /[\r\n\u0000]/.test(employeeCode) || !password) { res.status(400).json({ error: "Employee code and password are required" }); return; }
-  const user = await findLocalAuthUserByEmployeeCode(employeeCode);
-  if (!user || !user.localAuthEnabled || !user.isActive || !user.passwordHash || !(await verifyLocalPassword(password, user.passwordHash))) { res.status(401).json({ error: "Invalid employee code or password" }); return; }
-  if (!user.email) { res.status(403).json({ error: "This account has no email configured" }); return; }
+  if (!employeeCode || employeeCode.length > 64 || /[\r\n\u0000]/.test(employeeCode)) { res.status(400).json({ error: "A valid employee code is required" }); return; }
+  let profile;
+  try { profile = await provisionStaffFromHIS(employeeCode); }
+  catch (error) {
+    if (error instanceof StaffProfileSyncError) {
+      const temporary = error.reason.startsWith("his_") || error.reason === "configuration" || error.reason === "disabled";
+      res.status(temporary ? 503 : 401).json({ error: temporary ? "HIS lookup is unavailable. Please try again later." : "Employee code could not be matched to an eligible HIS profile." });
+      return;
+    }
+    throw error;
+  }
+  const user = { id: profile.id, email: profile.email, name: profile.name, role: profile.role, passwordHash: profile.passwordHash, localAuthEnabled: profile.localAuthEnabled, isActive: profile.isActive, passwordEnrollmentRequired: profile.passwordEnrollmentRequired };
+  if (!user.localAuthEnabled || !user.isActive || !user.email) { res.status(401).json({ error: "Employee code or password is invalid" }); return; }
+  const enrolling = user.passwordEnrollmentRequired || !user.passwordHash;
+  if (!enrolling && (!password || !(await verifyLocalPassword(password, user.passwordHash!)))) { res.status(401).json({ error: "Employee code or password is invalid" }); return; }
   const { code, expiresAt } = createOtp();
   const challengeId = randomBytes(24).toString("base64url");
   await prisma.localAuthChallenge.create({ data: { id: challengeId, userId: user.id, otpHash: createHash("sha256").update(code).digest("hex"), expiresAt } });
@@ -140,7 +152,9 @@ router.get("/me", authenticateAndSyncStaff, asyncHandler(async (req: AuthRequest
     department: user.departmentRef?.name ?? "",
     position: user.position,
     // Compatibility response field derived from the authoritative relation.
-    lineManager: user.manager?.name ?? null,
+    // Prefer the linked application account (authoritative for workflow
+    // assignment); use HIS's managerFullName only as a display fallback.
+    lineManager: user.manager?.name ?? req.user?.lineManager ?? null,
     managerId: user.managerId === null ? null : toJsonId(user.managerId),
     organizationId: user.organizationId === null ? null : toJsonId(user.organizationId),
     staffBranchCode: user.staffBranchCode,
