@@ -59,6 +59,7 @@ function readConfig(): EntraConfig | null {
 }
 
 let client: PublicClientApplication | null = null;
+let identityInitializationComplete = false;
 
 class IdentityFlowError extends Error {
   readonly identityStage: string;
@@ -169,6 +170,7 @@ export async function initializeIdentity(): Promise<void> {
   // Entra settings are supplied. Do not block the landing screen with an
   // MSAL configuration error before the developer can choose that path.
   if (import.meta.env.DEV && testAuthEnabled && !readConfig()) return;
+  if (identityInitializationComplete) return;
   const app = getClient();
   await runIdentityStage("msal_initialize", () => app.initialize());
   const result = await runIdentityStage("msal_redirect_response", () => app.handleRedirectPromise());
@@ -179,6 +181,7 @@ export async function initializeIdentity(): Promise<void> {
     // go through Entra's explicit account chooser (loginRedirect below).
     if (accounts.length === 1) app.setActiveAccount(accounts[0]);
   }
+  identityInitializationComplete = true;
 }
 
 export function activeAccount(): AccountInfo | null {
@@ -196,6 +199,7 @@ export function activeAccount(): AccountInfo | null {
 
 export async function signIn(): Promise<AuthenticationResult | void> {
   if (dummyUsersEnabled || (import.meta.env.DEV && e2eToken())) return;
+  await initializeIdentity();
   const app = getClient();
   return app.loginRedirect({ scopes: scopes(), ...(app.getAllAccounts().length > 1 ? { prompt: "select_account" } : {}) });
 }
@@ -208,6 +212,15 @@ function localToken(): string | null {
 export function setLocalEmployeeToken(token: string): void {
   if (!localEmployeeAuthEnabled) throw new Error("Local employee authentication is disabled");
   sessionStorage.setItem(LOCAL_TOKEN_KEY, token);
+}
+
+export function hasLocalEmployeeSession(): boolean {
+  return localToken() !== null;
+}
+
+export function clearLocalEmployeeToken(): void {
+  if (!localEmployeeAuthEnabled) return;
+  try { sessionStorage.removeItem(LOCAL_TOKEN_KEY); } catch { /* storage unavailable */ }
 }
 
 export async function getApiToken(): Promise<string> {
@@ -240,7 +253,7 @@ export async function getApiToken(): Promise<string> {
 export async function getGraphAccessToken(): Promise<string | null> {
   // Local quick-login tokens are issued by the development test provider and
   // cannot be exchanged for a Microsoft Graph token.
-  if (localEmployeeAuthEnabled || dummyUsersEnabled || (import.meta.env.DEV && e2eToken())) return null;
+  if (hasLocalEmployeeSession() || dummyUsersEnabled || (import.meta.env.DEV && e2eToken())) return null;
   const app = getClient();
   const account = app.getActiveAccount();
   if (!account) throw new Error("No authenticated Entra account");
@@ -258,9 +271,9 @@ export async function getGraphAccessToken(): Promise<string | null> {
 
 export function signOut(): void {
   let usesTestSession = false;
-  if (localEmployeeAuthEnabled) {
+  if (hasLocalEmployeeSession()) {
     usesTestSession = true;
-    try { sessionStorage.removeItem(LOCAL_TOKEN_KEY); } catch { /* storage unavailable */ }
+    clearLocalEmployeeToken();
   }
   if (dummyUsersEnabled || (import.meta.env.DEV && e2eToken())) {
     usesTestSession = true;

@@ -32,12 +32,12 @@ vi.mock("../services/api", () => ({
 
 function renderEmployeeAuth() {
   render(<LandingScreen />);
-  fireEvent.click(screen.getByRole("button", { name: /Or sign in with your employee ID/ }));
+  fireEvent.click(screen.getByRole("button", { name: /Or sign in with your employee code/ }));
 }
 
 async function startOtpFlow() {
   renderEmployeeAuth();
-  fireEvent.change(screen.getByLabelText("Employee ID"), { target: { value: "42" } });
+  fireEvent.change(screen.getByLabelText("Employee Code"), { target: { value: "42" } });
   fireEvent.change(screen.getByLabelText("Password"), { target: { value: "current-password" } });
   fireEvent.click(screen.getByRole("button", { name: "Continue" }));
   await screen.findByText("Enter the code sent to ••••1234.");
@@ -46,7 +46,7 @@ async function startOtpFlow() {
 async function startRecoveryFlow() {
   renderEmployeeAuth();
   fireEvent.click(screen.getByRole("button", { name: "Forgot password?" }));
-  fireEvent.change(screen.getByLabelText("Recovery employee ID"), { target: { value: "42" } });
+  fireEvent.change(screen.getByLabelText("Recovery employee code"), { target: { value: "42" } });
   fireEvent.click(screen.getByRole("button", { name: "Send code" }));
   await screen.findByLabelText("Recovery code");
 }
@@ -106,21 +106,21 @@ describe("LandingScreen", () => {
   });
 
   it("shows employee sign-in API errors without advancing", async () => {
-    vi.mocked(startLocalEmployeeSignIn).mockRejectedValue(new Error("Invalid employee ID or password"));
+    vi.mocked(startLocalEmployeeSignIn).mockRejectedValue(new Error("Invalid employee code or password"));
     renderEmployeeAuth();
-    fireEvent.change(screen.getByLabelText("Employee ID"), { target: { value: "42" } });
+    fireEvent.change(screen.getByLabelText("Employee Code"), { target: { value: "42" } });
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "wrong-password" } });
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("Invalid employee ID or password");
-    expect(screen.getByLabelText("Employee ID")).toBeInTheDocument();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Invalid employee code or password");
+    expect(screen.getByLabelText("Employee Code")).toBeInTheDocument();
     expect(screen.queryByLabelText("Verification code")).not.toBeInTheDocument();
   });
 
   it("uses the fallback error when employee sign-in returns no challenge", async () => {
     vi.mocked(startLocalEmployeeSignIn).mockResolvedValue({} as Awaited<ReturnType<typeof startLocalEmployeeSignIn>>);
     renderEmployeeAuth();
-    fireEvent.change(screen.getByLabelText("Employee ID"), { target: { value: "42" } });
+    fireEvent.change(screen.getByLabelText("Employee Code"), { target: { value: "42" } });
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "current-password" } });
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
 

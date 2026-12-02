@@ -19,8 +19,8 @@ export interface LocalAuthVerification extends Partial<LocalAuthSession> {
   enrollmentToken?: string;
 }
 
-export function startLocalEmployeeSignIn(employeeId: string, password: string): Promise<LocalAuthChallenge> {
-  return api.post<LocalAuthChallenge>("/api/auth/local/start", { employeeId, password }, { skipAuth: true });
+export function startLocalEmployeeSignIn(employeeCode: string, password: string): Promise<LocalAuthChallenge> {
+  return api.post<LocalAuthChallenge>("/api/auth/local/start", { employeeCode, password }, { skipAuth: true });
 }
 
 export function verifyLocalEmployeeSignIn(challengeId: string, code: string): Promise<LocalAuthVerification> {
@@ -31,8 +31,8 @@ export function enrollLocalEmployee(enrollmentToken: string, newPassword: string
   return api.post<LocalAuthSession>("/api/auth/local/enroll", { enrollmentToken, newPassword }, { skipAuth: true });
 }
 
-export function startLocalEmployeePasswordReset(employeeId: string): Promise<LocalAuthChallenge> {
-  return api.post<LocalAuthChallenge>("/api/auth/local/forgot-password", { employeeId }, { skipAuth: true });
+export function startLocalEmployeePasswordReset(employeeCode: string): Promise<LocalAuthChallenge> {
+  return api.post<LocalAuthChallenge>("/api/auth/local/forgot-password", { employeeCode }, { skipAuth: true });
 }
 
 export function resetLocalEmployeePassword(challengeId: string, code: string, newPassword: string): Promise<LocalAuthSession> {

@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { authenticate, canAccessScreen, fetchCurrentUser, isIdentityAuthenticated, logoutFromIdentityProvider } from "../app/auth/authService";
-import { activeAccount, signIn, signOut, getApiToken, getGraphAccessToken } from "../app/auth/msal";
+import { activeAccount, signIn, signOut, getApiToken, getGraphAccessToken, hasLocalEmployeeSession, clearLocalEmployeeToken } from "../app/auth/msal";
+import { reportClientError } from "../services/clientTelemetry";
 
 vi.mock("../app/auth/msal", () => ({
   activeAccount: vi.fn(() => null),
@@ -8,13 +9,19 @@ vi.mock("../app/auth/msal", () => ({
   signOut: vi.fn(),
   getApiToken: vi.fn(),
   getGraphAccessToken: vi.fn(),
+  hasLocalEmployeeSession: vi.fn(() => false),
+  clearLocalEmployeeToken: vi.fn(),
   initializeIdentity: vi.fn(),
 }));
 
+vi.mock("../services/clientTelemetry", () => ({ reportClientError: vi.fn() }));
+
 beforeEach(() => {
   vi.restoreAllMocks();
+  vi.clearAllMocks();
   vi.mocked(getApiToken).mockResolvedValue("msal-test-token");
   vi.mocked(getGraphAccessToken).mockResolvedValue("msal-graph-test-token");
+  vi.mocked(hasLocalEmployeeSession).mockReturnValue(false);
 });
 
 describe("Auth — MSAL adapter contract", () => {
@@ -50,6 +57,14 @@ describe("Auth — MSAL adapter contract", () => {
   it("fetchCurrentUser returns null on a 401", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue({ ok: false, status: 401, json: () => Promise.resolve({ error: "Unauthorized" }), headers: new Headers() } as Response);
     await expect(fetchCurrentUser()).resolves.toBeNull();
+  });
+
+  it("clears a rejected local session so it cannot mask a later Microsoft login", async () => {
+    vi.mocked(hasLocalEmployeeSession).mockReturnValue(true);
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({ ok: false, status: 401, json: () => Promise.resolve({ error: "Invalid or expired token" }), headers: new Headers() } as Response);
+    await expect(fetchCurrentUser()).resolves.toBeNull();
+    expect(clearLocalEmployeeToken).toHaveBeenCalledTimes(1);
+    expect(reportClientError).not.toHaveBeenCalled();
   });
 
   it("fetchCurrentUser returns the refreshed server user", async () => {

@@ -21,13 +21,28 @@ function resetLocalAuthLimits(req: Request): void {
   if (key) { localStartLimiter.resetKey(key); localVerifyLimiter.resetKey(key); }
 }
 
+async function findLocalAuthUserByEmployeeCode(employeeCode: string) {
+  const matches = await prisma.user.findMany({
+    where: {
+      teamMemberNumber: { equals: employeeCode, mode: "insensitive" },
+      localAuthEnabled: true,
+      isActive: true,
+    },
+    select: { id: true, email: true, name: true, role: true, passwordHash: true, localAuthEnabled: true, isActive: true },
+    take: 2,
+  });
+  // Codes are unique only within an organization. If active local accounts
+  // share a code across organizations, fail closed instead of choosing one.
+  return matches.length === 1 ? matches[0] : null;
+}
+
 router.post("/local/start", localStartLimiter, asyncHandler(async (req, res): Promise<void> => {
   if (!config.localAuth.enabled) { res.status(404).json({ error: "Not found" }); return; }
-  const employeeId = typeof req.body?.employeeId === "string" ? req.body.employeeId.trim() : "";
+  const employeeCode = typeof req.body?.employeeCode === "string" ? req.body.employeeCode.trim() : "";
   const password = typeof req.body?.password === "string" ? req.body.password : "";
-  if (!/^\d+$/.test(employeeId) || !password) { res.status(400).json({ error: "Employee ID and password are required" }); return; }
-  const user = await prisma.user.findUnique({ where: { id: toDbId(employeeId) }, select: { id: true, email: true, name: true, role: true, passwordHash: true, localAuthEnabled: true, isActive: true } });
-  if (!user || !user.localAuthEnabled || !user.isActive || !user.passwordHash || !(await verifyLocalPassword(password, user.passwordHash))) { res.status(401).json({ error: "Invalid employee ID or password" }); return; }
+  if (!employeeCode || employeeCode.length > 64 || /[\r\n\u0000]/.test(employeeCode) || !password) { res.status(400).json({ error: "Employee code and password are required" }); return; }
+  const user = await findLocalAuthUserByEmployeeCode(employeeCode);
+  if (!user || !user.localAuthEnabled || !user.isActive || !user.passwordHash || !(await verifyLocalPassword(password, user.passwordHash))) { res.status(401).json({ error: "Invalid employee code or password" }); return; }
   if (!user.email) { res.status(403).json({ error: "This account has no email configured" }); return; }
   const { code, expiresAt } = createOtp();
   const challengeId = randomBytes(24).toString("base64url");
@@ -40,9 +55,11 @@ router.post("/local/start", localStartLimiter, asyncHandler(async (req, res): Pr
 
 router.post("/local/forgot-password", localStartLimiter, asyncHandler(async (req, res): Promise<void> => {
   if (!config.localAuth.enabled) { res.status(404).json({ error: "Not found" }); return; }
-  const employeeId = typeof req.body?.employeeId === "string" ? req.body.employeeId.trim() : "";
+  const employeeCode = typeof req.body?.employeeCode === "string" ? req.body.employeeCode.trim() : "";
   const challengeId = randomBytes(24).toString("base64url");
-  const user = /^\d+$/.test(employeeId) ? await prisma.user.findUnique({ where: { id: toDbId(employeeId) }, select: { id: true, email: true, localAuthEnabled: true, isActive: true } }) : null;
+  const user = employeeCode && employeeCode.length <= 64 && !/[\r\n\u0000]/.test(employeeCode)
+    ? await findLocalAuthUserByEmployeeCode(employeeCode)
+    : null;
   if (user?.localAuthEnabled && user.isActive && user.email) {
     const { code, expiresAt } = createOtp();
     await prisma.localAuthChallenge.create({ data: { id: challengeId, userId: user.id, purpose: "password_reset", otpHash: createHash("sha256").update(code).digest("hex"), expiresAt } });

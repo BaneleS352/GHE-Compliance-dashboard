@@ -25,9 +25,9 @@ function mockJsonResponse(status: number, body: unknown) {
 const localAuthCalls = [
   {
     name: "employee sign-in",
-    call: () => startLocalEmployeeSignIn("42", "current-password"),
+    call: () => startLocalEmployeeSignIn("HB-204478", "current-password"),
     path: "/api/auth/local/start",
-    body: { employeeId: "42", password: "current-password" },
+    body: { employeeCode: "HB-204478", password: "current-password" },
     response: { challengeId: "sign-in-challenge", emailHint: "••••1234" },
   },
   {
@@ -46,9 +46,9 @@ const localAuthCalls = [
   },
   {
     name: "password recovery",
-    call: () => startLocalEmployeePasswordReset("42"),
+    call: () => startLocalEmployeePasswordReset("HB-204478"),
     path: "/api/auth/local/forgot-password",
-    body: { employeeId: "42" },
+    body: { employeeCode: "HB-204478" },
     response: { challengeId: "reset-challenge" },
   },
   {
@@ -87,12 +87,12 @@ describe("local employee authentication API", () => {
   });
 
   it("preserves backend authentication errors at the shared client boundary", async () => {
-    const fetchMock = mockJsonResponse(401, { error: "Invalid employee ID or password" });
+    const fetchMock = mockJsonResponse(401, { error: "Invalid employee code or password" });
     const request = startLocalEmployeeSignIn("42", "wrong-password");
     await expect(request).rejects.toMatchObject({
       name: "Error",
       status: 401,
-      message: "Invalid employee ID or password",
+      message: "Invalid employee code or password",
     });
     await expect(request).rejects.toBeInstanceOf(ApiClientError);
     expect(fetchMock).toHaveBeenCalledTimes(1);

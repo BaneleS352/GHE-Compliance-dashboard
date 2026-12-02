@@ -51,6 +51,31 @@ describe("MSAL silent-acquisition recovery", () => {
     expect(mocks.acquireTokenRedirect).not.toHaveBeenCalled();
   });
 
+  it("still acquires a Graph token for Microsoft users when local employee login is enabled", async () => {
+    vi.stubEnv("VITE_ENABLE_LOCAL_AUTH", "true");
+    vi.stubEnv("VITE_ENABLE_DUMMY_USERS", "false");
+    vi.resetModules();
+    mocks.acquireTokenSilent.mockResolvedValue({ accessToken: "graph-token" });
+    const { getGraphAccessToken } = await import("../app/auth/msal");
+    await expect(getGraphAccessToken()).resolves.toBe("graph-token");
+    expect(mocks.acquireTokenSilent).toHaveBeenCalledWith({ scopes: ["User.Read"], account: { username: "a@b.c" } });
+  });
+
+  it("initializes Microsoft sign-in after a rejected local session has been cleared", async () => {
+    vi.stubEnv("VITE_ENABLE_LOCAL_AUTH", "true");
+    vi.stubEnv("VITE_ENABLE_DUMMY_USERS", "false");
+    vi.resetModules();
+    mocks.initialize.mockResolvedValue(undefined);
+    mocks.handleRedirectPromise.mockResolvedValue(null);
+    mocks.getActiveAccount.mockReturnValue(null);
+    mocks.getAllAccounts.mockReturnValue([]);
+    mocks.loginRedirect.mockResolvedValue(undefined);
+    const { signIn } = await import("../app/auth/msal");
+    await signIn();
+    expect(mocks.initialize).toHaveBeenCalledTimes(1);
+    expect(mocks.loginRedirect).toHaveBeenCalledTimes(1);
+  });
+
   it("does not implicitly select among multiple cached accounts", async () => {
     const accountA = { username: "a@test.com" } as never;
     const accountB = { username: "b@test.com" } as never;

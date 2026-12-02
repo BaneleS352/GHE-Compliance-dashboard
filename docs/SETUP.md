@@ -46,15 +46,15 @@ npm install
 npm run dev
 ```
 
-The API is `http://localhost:3001`; Vite is `http://localhost:5173`. `dev.bat` starts the local Azurite emulator and app services. It reads Entra settings from the backend `.env` and frontend `.env.local`, so normal local sign-in uses Microsoft Entra ID. It does not start or configure the throwaway OpenID provider. For isolated quick-login testing, use the Docker stub stack described in [`DEPLOY.md`](DEPLOY.md), or start the test provider manually and explicitly configure both services for it.
+The API is `http://localhost:3001`; Vite is `http://localhost:5173`. `dev.bat` starts the local Azurite emulator and app services. It reads Entra settings from the backend `.env` and frontend `.env.local`, so normal local sign-in uses Microsoft Entra ID. When `VITE_ENABLE_DUMMY_USERS=true`, it starts and configures the local OpenID test provider for seeded personas. When email delivery is enabled in the backend `.env`, it also starts the durable email outbox worker. For isolated quick-login testing outside `dev.bat`, use the Docker stub stack described in [`DEPLOY.md`](DEPLOY.md), or start the test provider manually and explicitly configure both services for it.
 
 When starting the test provider manually, run `npm run test:provider` in `NodejsBackend`. Configure backend `OIDC_AUTHORITY` and `OIDC_ISSUER` as `http://127.0.0.1:55439`, `OIDC_AUDIENCE` as `ghe-test-api-audience`, `OIDC_ALLOWED_CLIENT_IDS` as `test-spa-client-id`, and `OIDC_REQUIRED_SCOPE` as `access_as_user`. Configure the frontend with `VITE_DEV_TEST_PROVIDER=true` and the matching test client/scope settings. The Vite dev server proxies `/__dev-auth` to the local provider. These settings replace Entra only for that explicitly selected test run.
 
 ## Environment
 
-Authentication switches: `VITE_ENABLE_LOCAL_AUTH` controls only local employee-ID login. `VITE_ENABLE_DUMMY_USERS` controls seeded dummy-persona testing and is the only supported frontend simulator switch. The older `VITE_DEV_TEST_PROVIDER` and `VITE_ENABLE_TEST_LOGIN` names are retired.
+Authentication switches: `VITE_ENABLE_LOCAL_AUTH` controls only local employee-code login. `VITE_ENABLE_DUMMY_USERS` controls seeded dummy-persona testing and is the only supported frontend simulator switch. The older `VITE_DEV_TEST_PROVIDER` and `VITE_ENABLE_TEST_LOGIN` names are retired.
 
-`VITE_ENABLE_LOCAL_AUTH` controls only employee-ID login. Seeded dummy-persona testing is independently enabled with `VITE_ENABLE_DUMMY_USERS=true`.
+`VITE_ENABLE_LOCAL_AUTH` controls only employee-code login. Seeded dummy-persona testing is independently enabled with `VITE_ENABLE_DUMMY_USERS=true`.
 
 Backend loads `.env` with `dotenv`:
 
@@ -76,7 +76,7 @@ Backend loads `.env` with `dotenv`:
 
 Attachments use Azurite only. `AZURITE_CONNECTION_STRING` points to the Azurite Blob endpoint and `AZURITE_CONTAINER` defaults to `ghe-attachments`. The local emulator connection string is a development/test default; production startup requires an explicit connection string. `dev.bat` starts the npm-managed Azurite emulator on `127.0.0.1:10000` and persists its data under `NodejsBackend/data/azurite`; run `npm run attachments:dev` from `NodejsBackend` to start it manually. Verify the service with `npm run attachments:verify-azurite`. Existing local `uploads/` records return unavailable until migrated with `npm run attachments:migrate-local-to-azurite`; that command retains source files. For the old Docker `uploads` volume, run `docker compose --profile attachment-migration run --build --rm attachment-migration` after applying migrations. Only that one-off migration service mounts the volume read-only; the API container has no local upload mount.
 
-Apply the versioned database migration before enabling delivery. Inspect the database contract with `npm run email:verify-db`; validate SMTP connectivity with `npm run email:verify-smtp` (this does not send a message). Run the worker separately with `npm run email:worker` (Docker Compose: `docker compose --profile email up -d email-worker`). Leave delivery disabled in development and tests unless a safe SMTP test destination is explicitly configured.
+Apply the versioned database migration before enabling delivery. Inspect the database contract with `npm run email:verify-db`; validate SMTP connectivity with `npm run email:verify-smtp` (this does not send a message). `dev.bat` starts `npm run email:worker` when `EMAIL_DELIVERY_ENABLED=true` in `NodejsBackend/.env`; other local setups can run the worker separately with `npm run email:worker` (Docker Compose: `docker compose --profile email up -d email-worker`). Leave delivery disabled in development and tests unless a safe SMTP test destination is explicitly configured.
 
 The SPA sends API requests to same-origin `/api` paths. Vite proxies those
 requests to `http://localhost:3001` during development; Docker Nginx proxies

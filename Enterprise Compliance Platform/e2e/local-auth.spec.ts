@@ -34,8 +34,8 @@ async function latestCode(subject: string): Promise<string> {
 
 async function openEmployeeSignIn(page: Page) {
   await page.goto("/", { waitUntil: "domcontentloaded" });
-  await page.getByRole("button", { name: /Or sign in with your employee ID/ }).click();
-  await page.getByLabel("Employee ID", { exact: true }).fill("1");
+  await page.getByRole("button", { name: /Or sign in with your employee code/ }).click();
+  await page.getByLabel("Employee Code", { exact: true }).fill("ADM-001");
   await page.getByLabel("Password", { exact: true }).fill(SEED_PASSWORD);
   await page.getByRole("button", { name: "Continue", exact: true }).click();
   await expect(page.getByLabel("Verification code", { exact: true })).toBeVisible();
@@ -51,7 +51,7 @@ async function signOut(page: Page) {
   expect(tokens).toEqual({ local: null, injected: null });
 }
 
-test("employee-ID OTP enrollment, recovery, and sign-out", async ({ page }) => {
+test("employee-code OTP enrollment, recovery, and sign-out", async ({ page }) => {
   await clearMessages();
   await openEmployeeSignIn(page);
   const signInCode = await latestCode("employee sign-in verification code");
@@ -74,9 +74,9 @@ test("employee-ID OTP enrollment, recovery, and sign-out", async ({ page }) => {
   await expect(page.getByRole("banner").getByText("Nomvula Dlamini", { exact: true })).toBeVisible();
   await signOut(page);
 
-  await page.getByRole("button", { name: /Or sign in with your employee ID/ }).click();
+  await page.getByRole("button", { name: /Or sign in with your employee code/ }).click();
   await page.getByRole("button", { name: "Forgot password?", exact: true }).click();
-  await page.getByLabel("Recovery employee ID", { exact: true }).fill("1");
+  await page.getByLabel("Recovery employee code", { exact: true }).fill("ADM-001");
   await page.getByRole("button", { name: "Send code", exact: true }).click();
   await expect(page.getByLabel("Recovery code", { exact: true })).toBeVisible();
   const resetCode = await latestCode("password reset verification code");
@@ -100,8 +100,8 @@ test("employee-ID OTP enrollment, recovery, and sign-out", async ({ page }) => {
   await expect(page.locator("aside nav:visible")).toBeVisible();
   await signOut(page);
 
-  await page.getByRole("button", { name: /Or sign in with your employee ID/ }).click();
-  await page.getByLabel("Employee ID", { exact: true }).fill("1");
+  await page.getByRole("button", { name: /Or sign in with your employee code/ }).click();
+  await page.getByLabel("Employee Code", { exact: true }).fill("ADM-001");
   await page.getByLabel("Password", { exact: true }).fill(RESET_PASSWORD);
   await page.getByRole("button", { name: "Continue", exact: true }).click();
   await expect(page.getByLabel("Verification code", { exact: true })).toBeVisible();
