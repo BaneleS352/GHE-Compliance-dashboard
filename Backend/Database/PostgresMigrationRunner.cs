@@ -313,4 +313,9 @@ internal static class PostgresMigrationRunner
     private sealed record MigrationRecord(string Name, string Checksum, bool Finished, bool RolledBack);
 }
 
-internal sealed class MigrationJobException(string message) : Exception(message);
+internal sealed class MigrationJobException : Exception
+{
+    public MigrationJobException(string message) : base(message)
+    {
+    }
+}

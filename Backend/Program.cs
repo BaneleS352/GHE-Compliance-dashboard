@@ -1,4 +1,5 @@
 using System.Threading.RateLimiting;
+using Backend.Authentication;
 using Backend.Database;
 using Backend.Hosting;
 using Microsoft.AspNetCore.Http.Features;
@@ -50,7 +51,7 @@ builder.Services.AddControllers()
         options.InvalidModelStateResponseFactory = _ =>
             new Microsoft.AspNetCore.Mvc.BadRequestObjectResult(new { error = "Invalid request" });
     });
-builder.Services.AddAuthorization();
+builder.Services.AddGheOidcBearer(builder.Configuration, builder.Environment);
 builder.Services.AddExceptionHandler<ApiExceptionHandler>();
 builder.Services.AddPostgresDataSource(builder.Configuration, builder.Environment);
 
@@ -117,7 +118,7 @@ app.UseExceptionHandler(new ExceptionHandlerOptions
 if (app.Environment.IsDevelopment())
 {
     app.UseHttpsRedirection();
-    app.MapOpenApi();
+    app.MapOpenApi().AllowAnonymous();
 }
 
 app.Use(async (context, next) =>
@@ -135,6 +136,7 @@ app.Use(async (context, next) =>
 app.UseRouting();
 app.UseCors("Spa");
 app.UseRateLimiter();
+app.UseAuthentication();
 app.UseAuthorization();
 
 app.MapGet("/api/health", () => Results.Ok(new
@@ -148,7 +150,7 @@ app.MapFallback(async context =>
 {
     context.Response.StatusCode = StatusCodes.Status404NotFound;
     await context.Response.WriteAsJsonAsync(new { error = "Not found" });
-});
+}).AllowAnonymous();
 
 app.Run();
 
