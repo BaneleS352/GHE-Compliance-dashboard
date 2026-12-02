@@ -133,6 +133,21 @@ public sealed class WorkflowRuleService(NpgsqlDataSource dataSource)
         }
 
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+
+        // Documented lock order (Phase 6 exit gate): rule edits take FOR
+        // UPDATE on the rule row and never take the declaration lock, so a
+        // concurrent submission holding FOR SHARE on the same row either
+        // precedes this edit or waits for it — never a mixed step snapshot.
+        await using (var lockRule = new NpgsqlCommand(
+            "SELECT id FROM \"WorkflowRule\" WHERE id = $1 FOR UPDATE", connection, transaction))
+        {
+            lockRule.Parameters.AddWithValue(id);
+            if (await lockRule.ExecuteScalarAsync(cancellationToken) is null)
+            {
+                throw DomainException.NotFound("rule_not_found", "Workflow rule not found");
+            }
+        }
+
         var updates = new List<(string Column, object Value)>();
         if (request.Name is not null) updates.Add(("name", request.Name));
         if (request.Condition is not null) updates.Add(("condition", request.Condition));

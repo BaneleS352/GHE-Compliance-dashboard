@@ -169,34 +169,10 @@ public sealed partial class DeclarationService
                 nextValue.Value, config?.High ?? 1000m, config?.Medium ?? 1000m);
         }
 
+        // Rebuild steps (Returned + value change) inside the declaration-locked
+        // transaction, from one rule snapshot serialized against admin rule
+        // edits (same FOR SHARE / FOR UPDATE lock order as submission).
         var willRebuildSteps = existing.Status == "Returned" && valueChanged;
-        List<WorkflowService.WorkflowStepModel>? rebuiltSteps = null;
-        if (willRebuildSteps)
-        {
-            if (existing.DeclarerUserId is null)
-            {
-                throw DomainException.BadRequest(
-                    "ownerless_workflow",
-                    "Declaration has no linked owner and its workflow cannot be rebuilt");
-            }
-
-            var savedSteps = await workflow.ReadWorkflowStepRowsAsync(connection, existing.Pk, cancellationToken) ?? [];
-            var freshSteps = await workflow.CreateWorkflowStepsAsync(
-                connection, existing.DeclarerUserId.Value, nextValue ?? existing.Value, cancellationToken);
-            var approvedByRole = savedSteps
-                .Where(step => step.Status == "approved")
-                .ToDictionary(step => step.Role, StringComparer.Ordinal);
-            rebuiltSteps = freshSteps
-                .Select(fresh => approvedByRole.TryGetValue(fresh.Role, out var approved)
-                    ? approved with
-                    {
-                        Order = fresh.Order,
-                        Label = fresh.Label,
-                        ApprovedAt = approved.ApprovedAt,
-                    }
-                    : fresh)
-                .ToList();
-        }
 
         var eventDate = request.Date is not null ? WorkflowService.ParseDateSafe(request.Date) : existing.EventDate;
         var submittedAt = request.Submitted is not null ? WorkflowService.ParseDateSafe(request.Submitted) : existing.SubmittedAt;
@@ -240,6 +216,40 @@ public sealed partial class DeclarationService
             if (current.UpdatedAt != existing.UpdatedAt)
             {
                 throw DomainException.Conflict("stale_write", "Declaration changed while you were editing; reload and retry");
+            }
+
+            List<WorkflowService.WorkflowStepModel>? rebuiltSteps = null;
+            if (willRebuildSteps)
+            {
+                if (current.DeclarerUserId is null)
+                {
+                    throw DomainException.BadRequest(
+                        "ownerless_workflow",
+                        "Declaration has no linked owner and its workflow cannot be rebuilt");
+                }
+
+                var savedSteps = await workflow.ReadWorkflowStepRowsAsync(
+                    connection, existing.Pk, cancellationToken, transaction) ?? [];
+                var ruleId = await workflow.ResolveRuleIdAsync(
+                    connection, nextValue ?? current.Value, cancellationToken, transaction);
+                await workflow.LockWorkflowRuleRowAsync(
+                    connection, transaction, ruleId, cancellationToken);
+                var freshSteps = await workflow.CreateWorkflowStepsAsync(
+                    connection, current.DeclarerUserId.Value, nextValue ?? current.Value,
+                    cancellationToken, transaction);
+                var approvedByRole = savedSteps
+                    .Where(step => step.Status == "approved")
+                    .ToDictionary(step => step.Role, StringComparer.Ordinal);
+                rebuiltSteps = freshSteps
+                    .Select(fresh => approvedByRole.TryGetValue(fresh.Role, out var approved)
+                        ? approved with
+                        {
+                            Order = fresh.Order,
+                            Label = fresh.Label,
+                            ApprovedAt = approved.ApprovedAt,
+                        }
+                        : fresh)
+                    .ToList();
             }
 
             long? counterpartyId = null;
@@ -607,49 +617,6 @@ public sealed partial class DeclarationService
         }
 
         var declarerUserId = existing.DeclarerUserId.Value;
-        List<WorkflowService.WorkflowStepModel> steps;
-        if (existing.Status == "Returned" && instanceId is not null)
-        {
-            var savedSteps = await workflow.ReadWorkflowStepRowsAsync(connection, existing.Pk, cancellationToken) ?? [];
-            if (savedSteps.Any(step => step.Status == "returned"))
-            {
-                // Rebuild from the current value so a returned low-value
-                // declaration that becomes high-value gains the HR step.
-                var freshSteps = await workflow.CreateWorkflowStepsAsync(
-                    connection, declarerUserId, existing.Value, cancellationToken);
-                var approvedByRole = savedSteps
-                    .Where(step => step.Status == "approved")
-                    .ToDictionary(step => step.Role, StringComparer.Ordinal);
-                steps = freshSteps
-                    .Select(fresh => approvedByRole.TryGetValue(fresh.Role, out var approved)
-                        ? approved with { Order = fresh.Order, Label = fresh.Label, ApprovedAt = approved.ApprovedAt }
-                        : fresh)
-                    .ToList();
-            }
-            else
-            {
-                steps = await workflow.CreateWorkflowStepsAsync(
-                    connection, declarerUserId, existing.Value, cancellationToken);
-            }
-        }
-        else
-        {
-            steps = await workflow.CreateWorkflowStepsAsync(
-                connection, declarerUserId, existing.Value, cancellationToken);
-        }
-
-        var nextApprover = steps.FirstOrDefault(step => step.Status == "pending");
-        var approverIdValue = nextApprover?.Assignee ?? existing.CurrentApproverUserId;
-        long? submitApproverUser = null;
-        if (approverIdValue is not null)
-        {
-            await using var approverCheck = new NpgsqlCommand(
-                "SELECT id FROM \"User\" WHERE id = $1", connection);
-            approverCheck.Parameters.AddWithValue(approverIdValue.Value);
-            submitApproverUser = await approverCheck.ExecuteScalarAsync(cancellationToken) as long?;
-        }
-
-        var ruleId = await workflow.ResolveRuleIdAsync(connection, existing.Value, cancellationToken);
 
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
         try
@@ -693,6 +660,59 @@ public sealed partial class DeclarationService
             if (DeclarationAccessPolicy.IsCrossDepartmentLineManager(caller, current.SnapshotDepartment))
             {
                 throw DomainException.Forbidden("outside_department", "Access denied: declaration is outside your department");
+            }
+
+            // Workflow resolution happens inside the declaration-locked
+            // transaction: threshold, producing rule, step definitions, and
+            // assignees all come from one snapshot. The FOR SHARE lock on the
+            // producing rule row serializes against admin rule edits, so the
+            // persisted step rows are always one complete rule version
+            // (Phase 6 exit-gate requirement).
+            var ruleId = await workflow.ResolveRuleIdAsync(
+                connection, current.Value, cancellationToken, transaction);
+            await workflow.LockWorkflowRuleRowAsync(
+                connection, transaction, ruleId, cancellationToken);
+
+            List<WorkflowService.WorkflowStepModel> steps;
+            if (current.Status == "Returned" && instanceId is not null)
+            {
+                var savedSteps = await workflow.ReadWorkflowStepRowsAsync(
+                    connection, existing.Pk, cancellationToken, transaction) ?? [];
+                var freshSteps = await workflow.CreateWorkflowStepsAsync(
+                    connection, declarerUserId, current.Value, cancellationToken, transaction);
+                if (savedSteps.Any(step => step.Status == "returned"))
+                {
+                    // Rebuild from the current value so a returned low-value
+                    // declaration that becomes high-value gains the HR step.
+                    var approvedByRole = savedSteps
+                        .Where(step => step.Status == "approved")
+                        .ToDictionary(step => step.Role, StringComparer.Ordinal);
+                    steps = freshSteps
+                        .Select(fresh => approvedByRole.TryGetValue(fresh.Role, out var approved)
+                            ? approved with { Order = fresh.Order, Label = fresh.Label, ApprovedAt = approved.ApprovedAt }
+                            : fresh)
+                        .ToList();
+                }
+                else
+                {
+                    steps = freshSteps;
+                }
+            }
+            else
+            {
+                steps = await workflow.CreateWorkflowStepsAsync(
+                    connection, declarerUserId, current.Value, cancellationToken, transaction);
+            }
+
+            var nextApprover = steps.FirstOrDefault(step => step.Status == "pending");
+            var approverIdValue = nextApprover?.Assignee ?? current.CurrentApproverUserId;
+            long? submitApproverUser = null;
+            if (approverIdValue is not null)
+            {
+                await using var approverCheck = new NpgsqlCommand(
+                    "SELECT id FROM \"User\" WHERE id = $1", connection, transaction);
+                approverCheck.Parameters.AddWithValue(approverIdValue.Value);
+                submitApproverUser = await approverCheck.ExecuteScalarAsync(cancellationToken) as long?;
             }
 
             // Reject stale state: never submit stale value/identity/snapshot

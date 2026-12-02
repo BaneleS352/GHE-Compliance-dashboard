@@ -18,16 +18,18 @@ services:
 
   backend:
     environment:
-      NODE_ENV: development
+      # The isolated Node JWKS stub provider still serves the OIDC metadata;
+      # replacing it with an isolated .NET test host is tracked Phase 3 work
+      # (plan §Phase 1/§3). Node-only boot keys are removed here because the
+      # production backend image is now the ASP.NET service.
+      ASPNETCORE_ENVIRONMENT: Development
       OIDC_AUTHORITY: http://test-idp:55439
       OIDC_ISSUER: http://test-idp:55439
       OIDC_ALLOWED_CLIENT_IDS: docker-test-client
       OIDC_REQUIRED_SCOPE: access_as_user
       OIDC_AUDIENCE: ghe-test-api-audience
       STAFF_PROFILE_SYNC_ENABLED: "false"
-      AUTH_TOKEN: ""
-      GHE_TEST_IDENTITY_SEED: "true"
-      SEED_ON_BOOT: "true"
+      HIS_TOKEN: ""
     depends_on:
       db:
         condition: service_healthy

@@ -475,7 +475,7 @@ public sealed partial class WorkflowService
             await WriteWorkflowStepsAsync(
                 connection, transaction, pk.Value, freshSteps, ruleId: null, updateRule: false, cancellationToken);
             await using (var update = new NpgsqlCommand(
-                "UPDATE \"Declaration\" SET status = $1, \"currentApproverUserId\" = $2 WHERE \"declarationPk\" = $3",
+                "UPDATE \"Declaration\" SET status = $1, \"currentApproverUserId\" = $2, \"updatedAt\" = now() WHERE \"declarationPk\" = $3",
                 connection, transaction))
             {
                 update.Parameters.AddWithValue(newStatus);

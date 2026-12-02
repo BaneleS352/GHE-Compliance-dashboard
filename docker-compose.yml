@@ -15,24 +15,24 @@ services:
     environment:
       BACKEND_URL: ${BACKEND_URL:-http://backend:3001}
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
     restart: unless-stopped
 
   backend:
     image: ghe-compliance-backend:local
     build:
-      context: ./NodejsBackend
+      # ASP.NET backend (Phase 11 cutover): the .NET image is the only
+      # production backend. The Node image remains buildable solely for the
+      # one-off attachment-migration profile below.
+      context: ./Backend
       dockerfile: Dockerfile
-      args:
-        PIP_CA_CERT_BASE64: ${PIP_CA_CERT_BASE64:-}
     ports:
       - "${BACKEND_BIND_ADDRESS:-127.0.0.1}:${BACKEND_PORT:-3001}:3001"
     environment:
-      NODE_ENV: production
-      PORT: 3001
-      # Compose deployment must provide this URL from an explicit secret.
-      # No JWT_SECRET: authentication is provider-managed (Entra ID); no
-      # application secret exists to configure.
+      ASPNETCORE_ENVIRONMENT: Production
+      # Runtime connection uses the least-privilege runtime credential; DDL
+      # belongs exclusively to the schema-migrate one-shot job below.
       DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL from a deployment secret}
       CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:3000}
       OIDC_AUTHORITY: ${OIDC_AUTHORITY:?Set OIDC_AUTHORITY in the root .env file}
@@ -41,23 +41,17 @@ services:
       OIDC_AUDIENCE: ${OIDC_AUDIENCE:?Set OIDC_AUDIENCE in the root .env file}
       OIDC_ISSUER: ${OIDC_ISSUER:-}
       STAFF_PROFILE_SYNC_ENABLED: ${STAFF_PROFILE_SYNC_ENABLED:-false}
-      STAFF_API_ENDPOINT: ${STAFF_API_ENDPOINT:-https://his-api-uat.betsolutions.net/api/Staff/SearchEmployees}
-      STAFF_API_ALLOWED_HOSTS: ${STAFF_API_ALLOWED_HOSTS:-his-api-uat.betsolutions.net}
-      STAFF_BRANCH_ORG_MAP: ${STAFF_BRANCH_ORG_MAP:-}
-      AUTH_TOKEN: ${AUTH_TOKEN:-}
-      AUTH_TOKEN_HEADER: ${AUTH_TOKEN_HEADER:-Authorization}
-      AUTH_TOKEN_SCHEME: ${AUTH_TOKEN_SCHEME:-Bearer}
-      SEED_ON_BOOT: ${SEED_ON_BOOT:-false}
+      HIS_BASE_URL: ${STAFF_API_ENDPOINT:-https://his-api-uat.betsolutions.net/api/Staff/SearchEmployees}
+      HIS_ALLOWED_HOSTS: ${STAFF_API_ALLOWED_HOSTS:-his-api-uat.betsolutions.net}
+      # HIS token is forwarded only when explicitly configured; the stub
+      # overlay clears it (validated in CI).
+      HIS_TOKEN: ${AUTH_TOKEN:-}
       EMAIL_DELIVERY_ENABLED: ${EMAIL_DELIVERY_ENABLED:-false}
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-587}
-      SMTP_SECURE: ${SMTP_SECURE:-false}
-      SMTP_USER: ${SMTP_USER:-}
-      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_USERNAME: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASS:-}
       SMTP_FROM: ${SMTP_FROM:-}
-      EMAIL_WORKER_POLL_INTERVAL_MS: ${EMAIL_WORKER_POLL_INTERVAL_MS:-5000}
-      EMAIL_WORKER_BATCH_SIZE: ${EMAIL_WORKER_BATCH_SIZE:-10}
-      EMAIL_WORKER_LOCK_TIMEOUT_MS: ${EMAIL_WORKER_LOCK_TIMEOUT_MS:-900000}
       AZURITE_CONNECTION_STRING: ${AZURITE_CONNECTION_STRING:?Set the Azurite connection string in the root .env file}
       AZURITE_CONTAINER: ${AZURITE_CONTAINER:-ghe-attachments}
     depends_on:
@@ -67,13 +61,41 @@ services:
         condition: service_healthy
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:3001/api/health || exit 1"]
       interval: 10s
       timeout: 3s
       retries: 12
 
-  attachment-migration:
+  schema-migrate:
+    # Deployment-time schema owner (plan §Phase 2): the only component with
+    # DDL rights, driven with a separate least-privilege migration credential.
+    # Never started with the default profile; run explicitly during the
+    # exclusive cutover window: `docker compose run --rm schema-migrate`.
     image: ghe-compliance-backend:local
+    build:
+      context: ./Backend
+      dockerfile: Dockerfile
+    profiles: ["schema-migrate"]
+    # Local Compose databases are non-TLS; production deployments run with
+    # ASPNETCORE_ENVIRONMENT=Production and a TLS-verified DATABASE_MIGRATION_URL.
+    environment:
+      ASPNETCORE_ENVIRONMENT: ${MIGRATE_ENVIRONMENT:-Development}
+      DATABASE_MIGRATION_URL: ${DATABASE_MIGRATION_URL:?Set DATABASE_MIGRATION_URL from a separate least-privilege DDL credential}
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  attachment-migration:
+    # One-off Node-era tool retained only while live legacy disk rows may
+    # still require migration (plan §Phase 8); builds separately so the
+    # production backend image no longer carries the Node runtime.
+    image: ghe-compliance-node-migration:local
+    build:
+      context: ./NodejsBackend
+      dockerfile: Dockerfile
+      args:
+        PIP_CA_CERT_BASE64: ${PIP_CA_CERT_BASE64:-}
     profiles: ["attachment-migration"]
     entrypoint: ["node", "dist/scripts/migrate-local-attachments-to-azurite.js"]
     environment:
@@ -94,34 +116,6 @@ services:
     volumes:
       # Only this one-off service can see the historical disk volume.
       - uploads:/app/uploads:ro
-
-  email-worker:
-    image: ghe-compliance-backend:local
-    profiles: ["email"]
-    entrypoint: ["/app/entrypoint.sh"]
-    environment:
-      APP_ROLE: email-worker
-      NODE_ENV: production
-      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL from a deployment secret}
-      OIDC_AUTHORITY: ${OIDC_AUTHORITY:?Set OIDC_AUTHORITY in the root .env file}
-      OIDC_ALLOWED_CLIENT_IDS: ${OIDC_ALLOWED_CLIENT_IDS:?Set comma-separated SPA client IDs in the root .env file}
-      OIDC_REQUIRED_SCOPE: ${OIDC_REQUIRED_SCOPE:?Set the delegated API scope name in the root .env file}
-      OIDC_AUDIENCE: ${OIDC_AUDIENCE:?Set OIDC_AUDIENCE in the root .env file}
-      OIDC_ISSUER: ${OIDC_ISSUER:-}
-      EMAIL_DELIVERY_ENABLED: ${EMAIL_DELIVERY_ENABLED:-false}
-      SMTP_HOST: ${SMTP_HOST:-}
-      SMTP_PORT: ${SMTP_PORT:-587}
-      SMTP_SECURE: ${SMTP_SECURE:-false}
-      SMTP_USER: ${SMTP_USER:-}
-      SMTP_PASS: ${SMTP_PASS:-}
-      SMTP_FROM: ${SMTP_FROM:-}
-      EMAIL_WORKER_POLL_INTERVAL_MS: ${EMAIL_WORKER_POLL_INTERVAL_MS:-5000}
-      EMAIL_WORKER_BATCH_SIZE: ${EMAIL_WORKER_BATCH_SIZE:-10}
-      EMAIL_WORKER_LOCK_TIMEOUT_MS: ${EMAIL_WORKER_LOCK_TIMEOUT_MS:-900000}
-    depends_on:
-      backend:
-        condition: service_healthy
-    restart: unless-stopped
 
   azurite:
     image: mcr.microsoft.com/azure-storage/azurite:3.38.0

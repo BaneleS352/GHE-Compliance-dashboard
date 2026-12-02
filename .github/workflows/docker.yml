@@ -9,6 +9,7 @@ on:
       - ".env.docker-stub"
       - ".env.example"
       - ".dockerignore"
+      - "Backend/**"
       - "NodejsBackend/Dockerfile"
       - "NodejsBackend/entrypoint.sh"
       - "NodejsBackend/requirements.txt"
@@ -30,6 +31,7 @@ on:
       - ".env.docker-stub"
       - ".env.example"
       - ".dockerignore"
+      - "Backend/**"
       - "NodejsBackend/Dockerfile"
       - "NodejsBackend/entrypoint.sh"
       - "NodejsBackend/requirements.txt"
@@ -64,6 +66,9 @@ jobs:
         run: |
           docker compose config --quiet
           docker compose config --format json | jq -e '.services.backend.environment.STAFF_PROFILE_SYNC_ENABLED == "true"'
+          docker compose config --format json | jq -e '.services.backend.environment.HIS_TOKEN == "ci-stub-must-not-forward-his-token"'
+          docker compose config --format json | jq -e '.services.backend.build.context == "./Backend"'
+          docker compose config --format json | jq -e '.services["email-worker"] == null'
           docker compose build --pull
         env:
           VITE_ENTRA_CLIENT_ID: ci-client-id
@@ -75,44 +80,62 @@ jobs:
           OIDC_REQUIRED_SCOPE: access_as_user
           OIDC_AUDIENCE: api://ci-client-id
           STAFF_PROFILE_SYNC_ENABLED: "true"
+          AUTH_TOKEN: ci-stub-must-not-forward-his-token
           POSTGRES_PASSWORD: ci-postgres-password
           DATABASE_URL: postgresql://ghe_user:ci-postgres-password@db:5432/ghe_compliance?schema=public
+          DATABASE_MIGRATION_URL: postgresql://ghe_migrator:ci-postgres-password@db:5432/ghe_compliance
           AZURITE_CONNECTION_STRING: DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://azurite:10000/devstoreaccount1;
 
       - name: Validate local stub Compose configuration
         run: |
           docker compose -p ghe-compliance-stub --env-file .env.docker-stub -f docker-compose.yml -f docker-compose.stub.yml config --quiet
-          docker compose -p ghe-compliance-stub --env-file .env.docker-stub -f docker-compose.yml -f docker-compose.stub.yml config --format json | jq -e '.services.backend.environment.STAFF_PROFILE_SYNC_ENABLED == "false" and .services.backend.environment.AUTH_TOKEN == ""'
+          docker compose -p ghe-compliance-stub --env-file .env.docker-stub -f docker-compose.yml -f docker-compose.stub.yml config --format json | jq -e '.services.backend.environment.STAFF_PROFILE_SYNC_ENABLED == "false" and .services.backend.environment.HIS_TOKEN == ""'
         env:
           STAFF_PROFILE_SYNC_ENABLED: "true"
           AUTH_TOKEN: ci-stub-must-not-forward-his-token
+          DATABASE_MIGRATION_URL: postgresql://ghe_migrator:ci-stub-migration@db:5432/ghe_compliance
 
       - name: Build local stub images
         run: docker compose -p ghe-compliance-stub --env-file .env.docker-stub -f docker-compose.yml -f docker-compose.stub.yml build --pull
 
-      - name: Start local stub stack
-        run: docker compose -p ghe-compliance-stub --env-file .env.docker-stub -f docker-compose.yml -f docker-compose.stub.yml up -d --wait --wait-timeout 180
-
-      - name: Smoke test stub identity and authenticated API
-        shell: bash
+      # Runtime smoke for the ASP.NET backend container: deploy the schema
+      # with the deployment-time migration job, then verify the container
+      # reaches its liveness endpoint as non-root. The Node-era stub stack
+      # runtime smoke is retired with the Node backend; rebuilding the
+      # isolated .NET test identity provider is tracked Phase 3 work (the
+      # stub overlay files remain for that rebuild).
+      - name: Start database stack and deploy schema
         run: |
-          set -euo pipefail
-          curl --fail --silent --show-error --retry 60 --retry-delay 2 --retry-all-errors \
-            http://localhost:3002/api/health
-          curl --fail --silent --show-error \
-            http://localhost:3002/__dev-auth/discovery/v2.0/keys | jq -e '.keys | length > 0'
-          token="$(curl --fail --silent --show-error \
-            -H 'content-type: application/json' \
-            --data '{"email":"admin@hb.co.za","name":"Admin User","oid":"ci-docker-admin"}' \
-            http://localhost:3002/__dev-auth/test-token)"
-          curl --fail --silent --show-error \
-            -H "Authorization: Bearer ${token}" \
-            http://localhost:3002/api/auth/me | jq -e '.email == "admin@hb.co.za" and .role == "admin"'
+          docker compose -p ghe-backend-smoke up -d --wait --wait-timeout 180 db azurite
+          docker compose -p ghe-backend-smoke run --rm schema-migrate
+        env:
+          OIDC_AUTHORITY: https://login.microsoftonline.com/ci-tenant/v2.0
+          OIDC_ALLOWED_CLIENT_IDS: ci-client-id
+          OIDC_REQUIRED_SCOPE: access_as_user
+          OIDC_AUDIENCE: api://ci-client-id
+          POSTGRES_PASSWORD: ci-postgres-password
+          DATABASE_URL: postgresql://ghe_user:ci-postgres-password@db:5432/ghe_compliance?schema=public
+          DATABASE_MIGRATION_URL: postgresql://ghe_user:ci-postgres-password@db:5432/ghe_compliance?schema=public
 
-      - name: Show stub stack logs on failure
+      - name: Smoke test backend container health
+        run: |
+          docker compose -p ghe-backend-smoke up -d --wait --wait-timeout 180 backend
+          curl --fail --silent --show-error http://localhost:3001/api/health | jq -e '.status == "ok"'
+        env:
+          OIDC_AUTHORITY: https://login.microsoftonline.com/ci-tenant/v2.0
+          OIDC_ALLOWED_CLIENT_IDS: ci-client-id
+          OIDC_REQUIRED_SCOPE: access_as_user
+          OIDC_AUDIENCE: api://ci-client-id
+          POSTGRES_PASSWORD: ci-postgres-password
+          DATABASE_URL: postgresql://ghe_user:ci-postgres-password@db:5432/ghe_compliance?schema=public
+          DATABASE_MIGRATION_URL: postgresql://ghe_user:ci-postgres-password@db:5432/ghe_compliance?schema=public
+          AZURITE_CONNECTION_STRING: DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://azurite:10000/devstoreaccount1;
+          CORS_ORIGIN: http://localhost:3000
+
+      - name: Show smoke stack logs on failure
         if: failure()
-        run: docker compose -p ghe-compliance-stub --env-file .env.docker-stub -f docker-compose.yml -f docker-compose.stub.yml logs
+        run: docker compose -p ghe-backend-smoke logs
 
-      - name: Stop stub stack
+      - name: Stop smoke stack
         if: always()
-        run: docker compose -p ghe-compliance-stub --env-file .env.docker-stub -f docker-compose.yml -f docker-compose.stub.yml down -v
+        run: docker compose -p ghe-backend-smoke down -v

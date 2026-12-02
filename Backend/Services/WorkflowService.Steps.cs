@@ -59,14 +59,15 @@ public sealed partial class WorkflowService
         value >= highValueThreshold ? 2L : 1L;
 
     internal async Task<long> ResolveRuleIdAsync(
-        NpgsqlConnection connection, decimal value, CancellationToken cancellationToken)
+        NpgsqlConnection connection, decimal value, CancellationToken cancellationToken,
+        NpgsqlTransaction? transaction = null)
     {
         const string sql = """
             SELECT "highValueThreshold", "mediumValueThreshold"
             FROM "SystemConfig" WHERE id = 'default'
             """;
         decimal high = 1000m, medium = 1000m;
-        await using var command = new NpgsqlCommand(sql, connection);
+        await using var command = new NpgsqlCommand(sql, connection, transaction);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         if (await reader.ReadAsync(cancellationToken))
         {
@@ -81,16 +82,36 @@ public sealed partial class WorkflowService
         return DetermineRuleId(value, high);
     }
 
+    /// <summary>Serializes submission against rule edits (documented lock
+    /// order: submissions take FOR SHARE on the producing rule row inside the
+    /// declaration-locked transaction; admin rule edits take FOR UPDATE on
+    /// that row and never take the declaration lock — no deadlock cycle).
+    /// The submission therefore reads one complete rule version while a
+    /// concurrent edit either precedes it or waits for the submission to
+    /// commit (Phase 6 exit-gate requirement).</summary>
+    internal async Task LockWorkflowRuleRowAsync(
+        NpgsqlConnection connection, NpgsqlTransaction transaction, long ruleId,
+        CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(
+            "SELECT id FROM \"WorkflowRule\" WHERE id = $1 FOR SHARE", connection, transaction);
+        command.Parameters.AddWithValue(ruleId);
+        await command.ExecuteScalarAsync(cancellationToken);
+    }
+
     /// <summary>Port of Node `createWorkflowSteps`: resolves the producing
     /// rule, step definitions, and assignees (line manager via the
     /// authoritative `User.managerId` FK; HR via organization/global fallback
-    /// precedence). Missing/self-assignee steps are marked skipped.</summary>
+    /// precedence). Missing/self-assignee steps are marked skipped. When
+    /// called inside a transaction (submission/rebuild), every read shares
+    /// that transaction snapshot.</summary>
     internal async Task<List<WorkflowStepModel>> CreateWorkflowStepsAsync(
-        NpgsqlConnection connection, long employeeId, decimal value, CancellationToken cancellationToken)
+        NpgsqlConnection connection, long employeeId, decimal value, CancellationToken cancellationToken,
+        NpgsqlTransaction? transaction = null)
     {
-        var ruleId = await ResolveRuleIdAsync(connection, value, cancellationToken);
+        var ruleId = await ResolveRuleIdAsync(connection, value, cancellationToken, transaction);
         const string ruleSql = "SELECT 1 FROM \"WorkflowRule\" WHERE id = $1";
-        await using (var ruleCheck = new NpgsqlCommand(ruleSql, connection))
+        await using (var ruleCheck = new NpgsqlCommand(ruleSql, connection, transaction))
         {
             ruleCheck.Parameters.AddWithValue(ruleId);
             if (await ruleCheck.ExecuteScalarAsync(cancellationToken) is null)
@@ -104,7 +125,7 @@ public sealed partial class WorkflowService
             WHERE "ruleId" = $1 ORDER BY "order" ASC
             """;
         var defs = new List<(int Order, string Role, string Label)>();
-        await using (var defsCommand = new NpgsqlCommand(defsSql, connection))
+        await using (var defsCommand = new NpgsqlCommand(defsSql, connection, transaction))
         {
             defsCommand.Parameters.AddWithValue(ruleId);
             await using var reader = await defsCommand.ExecuteReaderAsync(cancellationToken);
@@ -122,7 +143,7 @@ public sealed partial class WorkflowService
         string? employeeOrganizationId = null;
         long? managerId = null;
         await using (var employee = new NpgsqlCommand(
-            "SELECT \"organizationId\", \"managerId\" FROM \"User\" WHERE id = $1", connection))
+            "SELECT \"organizationId\", \"managerId\" FROM \"User\" WHERE id = $1", connection, transaction))
         {
             employee.Parameters.AddWithValue(employeeId);
             await using var reader = await employee.ExecuteReaderAsync(cancellationToken);
@@ -174,7 +195,7 @@ public sealed partial class WorkflowService
 
         async Task<(long? Id, string Name)> TryFirstAsync(string sql, object? parameter)
         {
-            await using var command = new NpgsqlCommand(sql, connection);
+            await using var command = new NpgsqlCommand(sql, connection, transaction);
             if (parameter is not null)
             {
                 command.Parameters.AddWithValue(parameter);
@@ -219,7 +240,7 @@ public sealed partial class WorkflowService
                 {
                     assigneeId = managerId;
                     const string lmSql = "SELECT name FROM \"User\" WHERE id = $1";
-                    await using var lmCommand = new NpgsqlCommand(lmSql, connection);
+                    await using var lmCommand = new NpgsqlCommand(lmSql, connection, transaction);
                     lmCommand.Parameters.AddWithValue(managerId.Value);
                     var lmName = await lmCommand.ExecuteScalarAsync(cancellationToken) as string;
                     if (lmName is null)
@@ -265,7 +286,8 @@ public sealed partial class WorkflowService
     /// <summary>Port of Node `readWorkflowStepRows`/`rowToStep`. Returns null
     /// when the declaration has no step rows.</summary>
     internal async Task<List<WorkflowStepModel>?> ReadWorkflowStepRowsAsync(
-        NpgsqlConnection connection, long declarationPk, CancellationToken cancellationToken)
+        NpgsqlConnection connection, long declarationPk, CancellationToken cancellationToken,
+        NpgsqlTransaction? transaction = null)
     {
         const string sql = """
             SELECT "stepOrder", role, label, "assigneeId", "assigneeName", status,
@@ -275,7 +297,7 @@ public sealed partial class WorkflowService
             ORDER BY "stepOrder" ASC
             """;
         var steps = new List<WorkflowStepModel>();
-        await using var command = new NpgsqlCommand(sql, connection);
+        await using var command = new NpgsqlCommand(sql, connection, transaction);
         command.Parameters.AddWithValue(declarationPk);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))

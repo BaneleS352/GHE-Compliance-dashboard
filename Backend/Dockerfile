@@ -4,9 +4,7 @@
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS base
 USER $APP_UID
 WORKDIR /app
-EXPOSE 8080
-EXPOSE 8081
-
+EXPOSE 3001
 
 # This stage is used to build the service project
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
@@ -27,7 +25,17 @@ RUN dotnet publish "./Backend.csproj" -c $BUILD_CONFIGURATION -o /app/publish /p
 FROM base AS final
 WORKDIR /app
 COPY --from=publish /app/publish .
+# curl is installed for the container healthcheck (the aspnet runtime image
+# ships without an HTTP client binary). Installation needs root; execution
+# stays non-root via $APP_UID.
+USER root
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends curl \
+    && rm -rf /var/lib/apt/lists/*
+USER $APP_UID
 # Keep the external port 3001 stable across the Node → ASP.NET cutover
 # (plan §Phase 1 deployment seam).
 ENV ASPNETCORE_HTTP_PORTS=3001
+HEALTHCHECK --interval=10s --timeout=3s --start-period=20s --retries=12 \
+    CMD curl -fsS http://127.0.0.1:3001/api/health || exit 1
 ENTRYPOINT ["dotnet", "Backend.dll"]

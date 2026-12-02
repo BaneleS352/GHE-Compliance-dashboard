@@ -66,3 +66,50 @@ jobs:
 
       - name: Run PostgreSQL smoke checks
         run: npm run pg:smoke
+
+  dotnet-schema:
+    # ASP.NET schema ownership (plan §Phase 2/§11): the deployment-time
+    # migration job is the sole schema owner from cutover onward. This gate
+    # runs the frozen SQL stream through the .NET runner and asserts the
+    # catalog and ledger — alongside the Node gates above until retirement.
+    name: ASP.NET migration ownership checks
+    runs-on: ubuntu-latest
+    env:
+      TEST_DATABASE_URL: postgresql://ghe_user:ghe_password@localhost:5432/postgres
+      DATABASE_MIGRATION_URL: postgresql://ghe_user:ghe_password@localhost:5432/ghe_dotnet_migration_cli
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: ghe_user
+          POSTGRES_PASSWORD: ghe_password
+          POSTGRES_DB: ghe_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ghe_user -d ghe_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Restore and build
+        run: dotnet build Tests/Tests.csproj -c Release --nologo
+
+      - name: Create CLI migration target database
+        run: psql "postgresql://ghe_user:ghe_password@localhost:5432/postgres" -v ON_ERROR_STOP=1 -c 'CREATE DATABASE "ghe_dotnet_migration_cli";'
+
+      - name: Deploy schema via the deployment-time migration job
+        env:
+          ASPNETCORE_ENVIRONMENT: Development
+        run: dotnet run --project Backend -c Release --no-build -- --migrate
+
+      - name: Run schema ownership gates
+        run: dotnet test Tests/Tests.csproj -c Release --no-build --nologo --filter "Category=Database"

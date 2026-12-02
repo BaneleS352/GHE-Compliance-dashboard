@@ -12,10 +12,9 @@ if not errorlevel 1 set "EMAIL_DELIVERY_ENABLED_LOCAL=true"
 
 :: Use this checkout's env files instead of stale app values inherited
 :: from the shell that launched the batch file. `set "NAME="` removes a var.
-for %%V in (DATABASE_URL OIDC_AUTHORITY OIDC_ISSUER OIDC_AUDIENCE OIDC_ALLOWED_CLIENT_IDS OIDC_REQUIRED_SCOPE CORS_ORIGIN PORT NODE_ENV SEED_ON_BOOT GHE_ALLOW_PROD_SEED GHE_TEST_IDENTITY_SEED LOCAL_AUTH_ENABLED EMAIL_DELIVERY_ENABLED SMTP_HOST SMTP_PORT SMTP_SECURE SMTP_USER SMTP_PASS SMTP_FROM) do set "%%V="
+for %%V in (DATABASE_URL DATABASE_MIGRATION_URL OIDC_AUTHORITY OIDC_ISSUER OIDC_AUDIENCE OIDC_ALLOWED_CLIENT_IDS OIDC_REQUIRED_SCOPE CORS_ORIGIN LOCAL_AUTH_ENABLED EMAIL_DELIVERY_ENABLED SMTP_HOST SMTP_PORT SMTP_FROM SMTP_USERNAME SMTP_PASSWORD HIS_BASE_URL HIS_ALLOWED_HOSTS HIS_TOKEN STAFF_PROFILE_SYNC_ENABLED) do set "%%V="
 for %%V in (VITE_ENABLE_DUMMY_USERS VITE_ENTRA_AUTHORITY VITE_ENTRA_CLIENT_ID VITE_ENTRA_API_SCOPE VITE_ENTRA_REDIRECT_URI E2E_API_URL E2E_JWKS_URL NODE_TLS_REJECT_UNAUTHORIZED ENTRA_GRAPH_ACCESS_TOKEN) do set "%%V="
-for %%V in (STAFF_API_ENDPOINT STAFF_API_ALLOWED_HOSTS AUTH_TOKEN AUTH_TOKEN_HEADER AUTH_TOKEN_SCHEME STAFF_PROFILE_SYNC_ENABLED STAFF_BRANCH_ORG_MAP) do set "%%V="
-for %%V in (AZURITE_CONNECTION_STRING AZURITE_CONTAINER EMAIL_DELIVERY_ENABLED SMTP_HOST SMTP_PORT SMTP_SECURE SMTP_USER SMTP_PASS SMTP_FROM EMAIL_WORKER_POLL_INTERVAL_MS EMAIL_WORKER_BATCH_SIZE EMAIL_WORKER_LOCK_TIMEOUT_MS) do set "%%V="
+for %%V in (AZURITE_CONNECTION_STRING AZURITE_CONTAINER) do set "%%V="
 
 :: ── Prerequisite checks ───────────────────────────────────────────
 echo Checking requirements...
@@ -37,6 +36,15 @@ if errorlevel 1 (
     exit /b 1
 )
 
+where dotnet >nul 2>nul
+if errorlevel 1 (
+    echo.
+    echo ERROR: The .NET SDK was not found. Install .NET 10 from
+    echo https://dotnet.microsoft.com/download, then run dev.bat again.
+    pause
+    exit /b 1
+)
+
 where npm >nul 2>nul
 if errorlevel 1 (
     echo.
@@ -47,19 +55,34 @@ if errorlevel 1 (
 
 :: ── Backend setup ──────────────────────────────────────────────────
 echo.
-echo [1/6] Installing backend dependencies (first run only)...
-cd NodejsBackend
-
-if not exist node_modules\prisma\build\index.js (
-    call npm install
-    if errorlevel 1 (
-        echo.
-        echo ERROR: Backend setup could not download its required files.
-        echo Check your internet connection and run dev.bat again.
-        pause
-        exit /b 1
-    )
+echo [1/6] Building the ASP.NET backend (first run only)...
+cd Backend
+dotnet build -c Debug --nologo >nul 2>nul
+if errorlevel 1 (
+    echo.
+    echo ERROR: The ASP.NET backend could not build. Check your internet
+    echo connection and .NET SDK install, then run dev.bat again.
+    pause
+    exit /b 1
 )
+cd /d "%~dp0"
+
+:: Load this checkout's backend settings into the environment for the .NET
+:: process (ASP.NET reads environment variables, not .env files). `%%~B`
+:: strips the surrounding quotes Prisma-style .env values carry.
+if exist "NodejsBackend\.env" (
+    for /f "usebackq eol=# tokens=1,* delims==" %%A in ("NodejsBackend\.env") do set "%%A=%%~B"
+)
+
+:: Map the deployment variable names to the ASP.NET service settings.
+if defined STAFF_API_ENDPOINT if not defined HIS_BASE_URL set "HIS_BASE_URL=%STAFF_API_ENDPOINT%"
+if defined STAFF_API_ALLOWED_HOSTS if not defined HIS_ALLOWED_HOSTS set "HIS_ALLOWED_HOSTS=%STAFF_API_ALLOWED_HOSTS%"
+if defined AUTH_TOKEN if not defined HIS_TOKEN set "HIS_TOKEN=%AUTH_TOKEN%"
+if defined SMTP_USER if not defined SMTP_USERNAME set "SMTP_USERNAME=%SMTP_USER%"
+if defined SMTP_PASS if not defined SMTP_PASSWORD set "SMTP_PASSWORD=%SMTP_PASS%"
+:: Local development uses one PostgreSQL credential for both runtime and DDL;
+:: production must provision separate least-privilege credentials (plan §Phase 2).
+if not defined DATABASE_MIGRATION_URL set "DATABASE_MIGRATION_URL=%DATABASE_URL%"
 
 echo.
 echo [2/6] Setting up backend settings (if missing)...
@@ -114,32 +137,23 @@ if /I "%DUMMY_USERS_ENABLED%"=="true" (
     set "OIDC_AUDIENCE=ghe-test-api-audience"
     set "OIDC_ALLOWED_CLIENT_IDS=test-spa-client-id"
     set "OIDC_REQUIRED_SCOPE=access_as_user"
-    set "GHE_TEST_IDENTITY_SEED=true"
-    set "SEED_ON_BOOT=true"
     echo Dummy-user mode enabled; backend will use the local OpenID provider.
 )
 
 echo.
-echo [4/6] Checking PostgreSQL and preparing the database...
-set "NODE_ENV=development"
-call npm run db:pg:up
+echo [4/6] Deploying the database schema (deployment-time migration job)...
+cd Backend
+dotnet run --no-build -c Debug -- --migrate
 if errorlevel 1 (
     echo.
     echo ERROR: Database setup could not finish, so the dashboard was not started.
     echo Make sure the PostgreSQL server in NodejsBackend\.env is running and
     echo that its address and login details are correct.
-    echo If the message mentions EPERM or a file in use, close any other
-    echo GHE dashboard or Node.js windows, then run dev.bat again.
     echo For other errors, share this window with your support person.
     pause
     exit /b 1
 )
-
-if /I "%EMAIL_DELIVERY_ENABLED_LOCAL%"=="true" (
-    echo.
-    echo Starting the durable email notification worker...
-    start "GHE Email Worker" cmd /k "cd /d "%~dp0NodejsBackend" && npm run email:worker"
-)
+cd /d "%~dp0"
 
 :: ── Frontend setup ─────────────────────────────────────────────────
 cd /d "%~dp0Enterprise Compliance Platform"
@@ -164,7 +178,9 @@ cd /d "%~dp0"
 echo.
 echo [6/6] Starting servers...
 
-start "Backend" cmd /k "cd /d "%~dp0NodejsBackend" && npx tsx src/index.ts"
+:: Email delivery and attachment cleanup run inside the ASP.NET process
+:: (internal hosted workers; plan §Phase 9 decision).
+start "Backend" cmd /k "cd /d "%~dp0Backend" && set ASPNETCORE_ENVIRONMENT=Development&& set ASPNETCORE_URLS=http://localhost:3001&& dotnet run --no-build -c Debug"
 
 start "Frontend" cmd /k "cd /d "%~dp0Enterprise Compliance Platform" && npx vite"
 
