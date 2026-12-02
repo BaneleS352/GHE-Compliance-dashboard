@@ -92,7 +92,9 @@ public sealed record UpdateUserRequest(
     string? Department,
     string? TeamMemberNumber,
     string? Position,
+    // Manager and organization references bind as raw JSON elements so an
+    // explicit null ("clear") stays distinct from an absent property.
     System.Text.Json.JsonElement? LineManager,
-    long? OrganizationId);
+    System.Text.Json.JsonElement? OrganizationId);
 
 public sealed record IdentityLinkRequest(string ProviderSubject, string EvidenceReference);

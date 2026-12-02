@@ -1,12 +1,12 @@
 using System.Threading.RateLimiting;
 using Backend.Authentication;
-using Backend.Contracts;
 using Backend.Database;
 using Backend.Hosting;
+using Backend.Security;
+using Backend.Services;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.Server.Kestrel.Core.Features;
-using Microsoft.OpenApi.Models;
 
 var migrationJobRequested = args.Contains("--migrate", StringComparer.Ordinal);
 var hostArgs = migrationJobRequested
@@ -56,20 +56,28 @@ builder.Services.AddControllers()
 builder.Services.AddGheOidcBearer(builder.Configuration, builder.Environment);
 builder.Services.AddExceptionHandler<ApiExceptionHandler>();
 builder.Services.AddPostgresDataSource(builder.Configuration, builder.Environment);
-builder.Services.AddScoped<ICurrentUserResolver, CurrentUserResolver>();
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddHttpClient();
+
+builder.Services.AddScoped<ICurrentUserContext, CurrentUserContext>();
+builder.Services.AddScoped<StaffProfileSyncService>();
+builder.Services.AddScoped<AdminConfigService>();
+builder.Services.AddScoped<AdminUserService>();
+builder.Services.AddScoped<WorkflowRuleService>();
+builder.Services.AddScoped<ReportService>();
+builder.Services.AddScoped<DocumentProtectionService>();
+builder.Services.AddScoped<DeclarationService>();
+builder.Services.AddScoped<WorkflowService>();
+builder.Services.AddScoped<FileService>();
+builder.Services.AddSingleton<SmtpEmailSender>();
 builder.Services.AddScoped<IUserLookup, UserLookupService>();
-builder.Services.AddScoped<IUserService, UserService>();
-builder.Services.AddScoped<SecurityUserProjection>();
+builder.Services.AddAttachmentStorage(builder.Configuration, builder.Environment);
+builder.Services.AddHostedService<AttachmentCleanupWorker>();
+builder.Services.AddHostedService<EmailOutboxWorker>();
 
 if (builder.Environment.IsDevelopment())
 {
-    builder.Services.AddOpenApi(options =>
-    {
-        options.DocumentName = "backend";
-        options.Title = "GHE Compliance Dashboard API";
-        options.Description = "GHE Compliance Dashboard .NET 10 Backend API";
-        options.Version = "v1";
-    });
+    builder.Services.AddOpenApi();
 }
 
 builder.Services.AddCors(options => options.AddPolicy("Spa", policy =>
@@ -133,6 +141,20 @@ if (app.Environment.IsDevelopment())
     app.MapOpenApi().AllowAnonymous();
 }
 
+// JSON and URL-encoded bodies are capped at 1 MiB; multipart keeps the
+// separate 10 MiB file/protected-document bound (Node host contract).
+app.Use(async (context, next) =>
+{
+    var requestBodyLimit = context.Features.Get<IHttpMaxRequestBodySizeFeature>();
+    if (requestBodyLimit is { IsReadOnly: false } &&
+        IsSmallJsonOrFormRequest(context.Request.ContentType))
+    {
+        requestBodyLimit.MaxRequestBodySize = 1024 * 1024;
+    }
+
+    await next();
+});
+
 app.UseRouting();
 app.UseCors("Spa");
 app.UseRateLimiter();
@@ -146,11 +168,12 @@ app.MapGet("/api/health", () => Results.Ok(new
 })).AllowAnonymous();
 
 app.MapControllers();
-app.MapFallback(async context =>
+RequestDelegate notFoundHandler = async context =>
 {
     context.Response.StatusCode = StatusCodes.Status404NotFound;
-    await context.Response.WriteAsJsonAsync(new { error = "Not found" }).AllowAnonymous();
-});
+    await context.Response.WriteAsJsonAsync(new { error = "Not found" });
+};
+app.MapFallback(notFoundHandler).AllowAnonymous();
 
 app.Run();
 
@@ -208,5 +231,44 @@ static RateLimitPartition<string> IpPartition(HttpContext context, int permits, 
 static bool IsSmallJsonOrFormRequest(string? contentType) =>
     contentType?.StartsWith("application/json", StringComparison.OrdinalIgnoreCase) == true ||
     contentType?.StartsWith("application/x-www-form-urlencoded", StringComparison.OrdinalIgnoreCase) == true;
+
+internal static class AttachmentStorageRegistration
+{
+    /// <summary>Registers the Azurite attachment storage adapter only when an
+    /// endpoint/connection string is configured. Production storage provider
+    /// remains a deployment decision (plan §Phase 8).</summary>
+    public static IServiceCollection AddAttachmentStorage(
+        this IServiceCollection services, IConfiguration configuration, IHostEnvironment environment)
+    {
+        var connectionString =
+            configuration.GetConnectionString("Azurite") ?? configuration["AZURITE_CONNECTION_STRING"];
+        var containerName = configuration["AZURITE_CONTAINER"] ?? "ghe-attachments";
+
+        if (string.IsNullOrWhiteSpace(connectionString))
+        {
+            if (environment.IsDevelopment())
+            {
+                // Storage unconfigured in Development: upload/download routes
+                // will fail with a clear configuration error at use time.
+                return services;
+            }
+
+            throw new InvalidOperationException(
+                "Azurite connection configuration is required outside Development until a production storage provider is configured.");
+        }
+
+        services.AddSingleton<Azure.Storage.Blobs.BlobServiceClient>(_ =>
+            new Azure.Storage.Blobs.BlobServiceClient(connectionString));
+        services.AddSingleton<Azure.Storage.Blobs.BlobContainerClient>(sp =>
+        {
+            var serviceClient = sp.GetRequiredService<Azure.Storage.Blobs.BlobServiceClient>();
+            var container = serviceClient.GetBlobContainerClient(containerName);
+            container.CreateIfNotExists();
+            return container;
+        });
+        services.AddSingleton<Backend.Integrations.IAttachmentStorage, Backend.Integrations.AzuriteAttachmentStorage>();
+        return services;
+    }
+}
 
 internal sealed record RateLimitSettings(int Global, int Auth, int Upload);

@@ -6,6 +6,7 @@ public sealed record CurrentUser
     public string? Name { get; init; }
     public string? Email { get; init; }
     public string? Role { get; init; }
+    public bool IsActive { get; init; }
     public bool IsAdmin { get; init; }
     public string? OrganizationId { get; init; }
     public string? Department { get; init; }

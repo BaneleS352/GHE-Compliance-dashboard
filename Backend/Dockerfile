@@ -27,4 +27,7 @@ RUN dotnet publish "./Backend.csproj" -c $BUILD_CONFIGURATION -o /app/publish /p
 FROM base AS final
 WORKDIR /app
 COPY --from=publish /app/publish .
+# Keep the external port 3001 stable across the Node → ASP.NET cutover
+# (plan §Phase 1 deployment seam).
+ENV ASPNETCORE_HTTP_PORTS=3001
 ENTRYPOINT ["dotnet", "Backend.dll"]

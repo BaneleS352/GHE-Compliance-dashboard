@@ -176,7 +176,7 @@ public sealed class AdminConfigService(NpgsqlDataSource dataSource)
 
     private static void ValidateMoney(decimal value, string field)
     {
-        if (!decimal.IsFinite(value) || value < 0)
+        if (value < 0)
         {
             throw DomainException.BadRequest("money_out_of_range", $"{field} must be a finite nonnegative amount");
         }

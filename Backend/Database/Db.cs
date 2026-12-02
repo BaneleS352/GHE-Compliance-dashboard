@@ -26,7 +26,7 @@ public static class Db
     /// <summary>Npgsql parameter shorthand for nullable bigint columns.</summary>
     public static object BigInt(long? value) => value.HasValue ? value.Value : DBNull.Value;
 
-    public static object Text(string? value) => value ?? DBNull.Value;
+    public static object Text(string? value) => value is null ? DBNull.Value : value;
 
     public static object Timestamp(DateTime? value) => value.HasValue ? value.Value : DBNull.Value;
 
@@ -66,13 +66,13 @@ public class DomainException : Exception
     }
 
     public static DomainException BadRequest(string code, string? message = null) => new(400, code, message);
-    public static DomainException Unauthorized(string code = "unauthorized") => new(401, code);
-    public static DomainException Forbidden(string code = "forbidden") => new(403, code);
-    public static DomainException NotFound(string code = "not_found") => new(404, code);
-    public static DomainException Conflict(string code = "conflict") => new(409, code);
-    public static DomainException Gone(string code = "gone") => new(410, code);
-    public static DomainException PayloadTooLarge(string code = "payload_too_large") => new(413, code);
-    public static DomainException UnsupportedMedia(string code = "unsupported_media_type") => new(415, code);
-    public static DomainException Unavailable(string code = "temporarily_unavailable") => new(503, code);
-    public static DomainException UpstreamFailure(string code = "upstream_failure") => new(502, code);
+    public static DomainException Unauthorized(string code = "unauthorized", string? message = null) => new(401, code, message);
+    public static DomainException Forbidden(string code = "forbidden", string? message = null) => new(403, code, message);
+    public static DomainException NotFound(string code = "not_found", string? message = null) => new(404, code, message);
+    public static DomainException Conflict(string code = "conflict", string? message = null) => new(409, code, message);
+    public static DomainException Gone(string code = "gone", string? message = null) => new(410, code, message);
+    public static DomainException PayloadTooLarge(string code = "payload_too_large", string? message = null) => new(413, code, message);
+    public static DomainException UnsupportedMedia(string code = "unsupported_media_type", string? message = null) => new(415, code, message);
+    public static DomainException Unavailable(string code = "temporarily_unavailable", string? message = null) => new(503, code, message);
+    public static DomainException UpstreamFailure(string code = "upstream_failure", string? message = null) => new(502, code, message);
 }

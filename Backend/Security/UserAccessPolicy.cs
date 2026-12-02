@@ -75,6 +75,9 @@ public sealed class UserAccessPolicy
     public static bool IsApprover(CurrentUser user) =>
         string.Equals(user.Role, ApproverRole, StringComparison.Ordinal);
 
+    public static bool IsTeamMember(CurrentUser user) =>
+        string.Equals(user.Role, TeamMemberRole, StringComparison.Ordinal);
+
     public static bool IsAdminOrApprover(CurrentUser user) => IsAdmin(user) || IsApprover(user);
 
     /// <summary>Organization boundary: denies mismatch only when both caller
