@@ -1,10 +1,12 @@
 using System.Threading.RateLimiting;
 using Backend.Authentication;
+using Backend.Contracts;
 using Backend.Database;
 using Backend.Hosting;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.Server.Kestrel.Core.Features;
+using Microsoft.OpenApi.Models;
 
 var migrationJobRequested = args.Contains("--migrate", StringComparer.Ordinal);
 var hostArgs = migrationJobRequested
@@ -54,10 +56,20 @@ builder.Services.AddControllers()
 builder.Services.AddGheOidcBearer(builder.Configuration, builder.Environment);
 builder.Services.AddExceptionHandler<ApiExceptionHandler>();
 builder.Services.AddPostgresDataSource(builder.Configuration, builder.Environment);
+builder.Services.AddScoped<ICurrentUserResolver, CurrentUserResolver>();
+builder.Services.AddScoped<IUserLookup, UserLookupService>();
+builder.Services.AddScoped<IUserService, UserService>();
+builder.Services.AddScoped<SecurityUserProjection>();
 
 if (builder.Environment.IsDevelopment())
 {
-    builder.Services.AddOpenApi();
+    builder.Services.AddOpenApi(options =>
+    {
+        options.DocumentName = "backend";
+        options.Title = "GHE Compliance Dashboard API";
+        options.Description = "GHE Compliance Dashboard .NET 10 Backend API";
+        options.Version = "v1";
+    });
 }
 
 builder.Services.AddCors(options => options.AddPolicy("Spa", policy =>
@@ -109,9 +121,9 @@ app.Use(async (context, next) =>
 
     await next();
 });
+
 app.UseExceptionHandler(new ExceptionHandlerOptions
 {
-    // ApiExceptionHandler logs only a sanitized exception type and request ID.
     SuppressDiagnosticsCallback = _ => true,
 });
 
@@ -120,18 +132,6 @@ if (app.Environment.IsDevelopment())
     app.UseHttpsRedirection();
     app.MapOpenApi().AllowAnonymous();
 }
-
-app.Use(async (context, next) =>
-{
-    var requestBodyLimit = context.Features.Get<IHttpMaxRequestBodySizeFeature>();
-    if (requestBodyLimit is { IsReadOnly: false } &&
-        IsSmallJsonOrFormRequest(context.Request.ContentType))
-    {
-        requestBodyLimit.MaxRequestBodySize = 1024 * 1024;
-    }
-
-    await next();
-});
 
 app.UseRouting();
 app.UseCors("Spa");
@@ -149,8 +149,8 @@ app.MapControllers();
 app.MapFallback(async context =>
 {
     context.Response.StatusCode = StatusCodes.Status404NotFound;
-    await context.Response.WriteAsJsonAsync(new { error = "Not found" });
-}).AllowAnonymous();
+    await context.Response.WriteAsJsonAsync(new { error = "Not found" }).AllowAnonymous();
+});
 
 app.Run();
 
@@ -158,14 +158,10 @@ static int PositiveIntegerSetting(IConfiguration configuration, string name, int
 {
     var configured = configuration[name];
     if (string.IsNullOrWhiteSpace(configured))
-    {
         return defaultValue;
-    }
 
     if (!int.TryParse(configured, out var value) || value <= 0)
-    {
         throw new InvalidOperationException($"{name} must be a positive integer.");
-    }
 
     return value;
 }
@@ -174,11 +170,9 @@ static string[] ReadCorsOrigins(IConfiguration configuration, bool isDevelopment
 {
     var configured = configuration["CORS_ORIGIN"];
     if (string.IsNullOrWhiteSpace(configured))
-    {
         return isDevelopment
             ? ["http://localhost:5173", "http://localhost:3000"]
             : [];
-    }
 
     var origins = configured.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
     foreach (var origin in origins)
