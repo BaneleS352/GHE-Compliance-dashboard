@@ -141,6 +141,7 @@ jobs:
           docker compose -p ghe-backend-smoke up -d --wait --wait-timeout 180 backend
           curl --fail --silent --show-error http://localhost:3001/api/health | jq -e '.status == "ok"'
         env:
+          BACKEND_ENVIRONMENT: Development
           OIDC_AUTHORITY: https://login.microsoftonline.com/ci-tenant/v2.0
           OIDC_ALLOWED_CLIENT_IDS: ci-client-id
           OIDC_REQUIRED_SCOPE: access_as_user

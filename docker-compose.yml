@@ -30,7 +30,10 @@ services:
     ports:
       - "${BACKEND_BIND_ADDRESS:-127.0.0.1}:${BACKEND_PORT:-3001}:3001"
     environment:
-      ASPNETCORE_ENVIRONMENT: Production
+      # Production requires TLS-verified PostgreSQL (Npgsql SslMode=VerifyFull
+      # enforced at startup). Non-TLS test stacks (the CI/local Compose
+      # postgres has no server certificate) run BACKEND_ENVIRONMENT=Development.
+      ASPNETCORE_ENVIRONMENT: ${BACKEND_ENVIRONMENT:-Production}
       # Runtime connection uses the least-privilege runtime credential; DDL
       # belongs exclusively to the schema-migrate one-shot job below.
       DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL from a deployment secret}
