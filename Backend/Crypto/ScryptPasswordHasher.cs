@@ -56,17 +56,19 @@ public static class ScryptPasswordHasher
     internal static byte[] Derive(string password, byte[] salt, int keyLength)
     {
         var passwordBytes = System.Text.Encoding.UTF8.GetBytes(password);
+
+        // RFC 7914 §6 step 1: B = PBKDF2-HMAC-SHA256(P, S, 1, p * 128 * r).
         var working = Rfc2898DeriveBytes.Pbkdf2(passwordBytes, salt, 1, HashAlgorithmName.SHA256, 128 * R * P);
 
-        // scryptROMix, per parallel block p (GHE uses p = 1).
+        // RFC 7914 §6 step 2: each block through scryptROMix.
         for (var block = 0; block < P; block++)
         {
             Romix(working.AsSpan(block * 128 * R, 128 * R));
         }
 
-        var result = new byte[keyLength];
-        Array.Copy(working, result, Math.Min(keyLength, working.Length));
-        return result;
+        // RFC 7914 §6 step 3 (missing from the first implementation):
+        // DK = PBKDF2-HMAC-SHA256(P, B, 1, dkLen) over the ROMix output.
+        return Rfc2898DeriveBytes.Pbkdf2(passwordBytes, working, 1, HashAlgorithmName.SHA256, keyLength);
     }
 
     private static void Romix(Span<byte> buffer)
