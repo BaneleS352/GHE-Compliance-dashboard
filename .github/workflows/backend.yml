@@ -117,5 +117,17 @@ jobs:
           ASPNETCORE_ENVIRONMENT: Development
         run: dotnet run --project Backend -c Release --no-build -- --migrate
 
-      - name: Run ASP.NET test gates (unit, API smoke, PostgreSQL migration)
-        run: dotnet test Tests/Tests.csproj -c Release --no-build --nologo
+      - name: Unit gate — scrypt vector (Node compatibility)
+        run: dotnet test Tests/Tests.csproj -c Release --no-build --nologo --filter "FullyQualifiedName~ScryptPasswordHasherTests"
+
+      - name: Unit gate — OIDC production guard
+        run: dotnet test Tests/Tests.csproj -c Release --no-build --nologo --filter "FullyQualifiedName~OidcProductionGuardTests"
+
+      - name: Unit gate — policies, mappers, validators
+        run: dotnet test Tests/Tests.csproj -c Release --no-build --nologo --filter "Category=Unit&FullyQualifiedName!~ScryptPasswordHasherTests&FullyQualifiedName!~OidcProductionGuardTests"
+
+      - name: Integration gate — API smoke
+        run: dotnet test Tests/Tests.csproj -c Release --no-build --nologo --filter "FullyQualifiedName~ApiSmokeTests"
+
+      - name: Integration gate — database schema and races
+        run: dotnet test Tests/Tests.csproj -c Release --no-build --nologo --filter "Category=Database"
