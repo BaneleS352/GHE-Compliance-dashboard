@@ -59,10 +59,14 @@ public static class OidcBearerRegistration
             ConfigureProviderBearer(options, settings);
         });
 
+        // Always registered: inert key material when local auth is disabled,
+        // but LocalAuthService/HisStaffProvisioningService depend on it and
+        // Development validates every registered service at build time.
+        var localIssuer = new LocalTokenIssuer();
+        services.AddSingleton(localIssuer);
+
         if (settings.LocalAuthEnabled)
         {
-            var localIssuer = new LocalTokenIssuer();
-            services.AddSingleton(localIssuer);
             builder.AddJwtBearer(LocalScheme, options =>
             {
                 options.Authority = null;
