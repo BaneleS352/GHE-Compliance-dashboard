@@ -279,12 +279,14 @@ internal static class AttachmentStorageRegistration
 
         services.AddSingleton<Azure.Storage.Blobs.BlobServiceClient>(_ =>
             new Azure.Storage.Blobs.BlobServiceClient(connectionString));
+        // Container creation is deferred to first use and best-effort: a
+        // missing/unreachable Azurite at host startup must not crash the
+        // API (the cleanup worker and upload paths create the container on
+        // demand and tolerate transient absence).
         services.AddSingleton<Azure.Storage.Blobs.BlobContainerClient>(sp =>
         {
             var serviceClient = sp.GetRequiredService<Azure.Storage.Blobs.BlobServiceClient>();
-            var container = serviceClient.GetBlobContainerClient(containerName);
-            container.CreateIfNotExists();
-            return container;
+            return serviceClient.GetBlobContainerClient(containerName);
         });
         services.AddSingleton<Backend.Integrations.IAttachmentStorage, Backend.Integrations.AzuriteAttachmentStorage>();
         return services;

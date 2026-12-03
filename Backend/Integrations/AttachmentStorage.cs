@@ -36,8 +36,26 @@ public sealed class AzuriteAttachmentStorage : IAttachmentStorage
         _container = container;
     }
 
+    private bool _containerEnsured;
+
     public async Task<string> UploadAsync(byte[] content, CancellationToken cancellationToken)
     {
+        if (!_containerEnsured)
+        {
+            // Create the private container on first upload in this process;
+            // host startup must not depend on storage availability.
+            try
+            {
+                await _container.CreateIfNotExistsAsync(cancellationToken: cancellationToken);
+            }
+            catch (Azure.RequestFailedException exception) when (exception.Status == 409)
+            {
+                // Already exists (concurrent start).
+            }
+
+            _containerEnsured = true;
+        }
+
         var key = GenerateKey();
         var blob = _container.GetBlobClient(key);
         await using var payload = new MemoryStream(content);
