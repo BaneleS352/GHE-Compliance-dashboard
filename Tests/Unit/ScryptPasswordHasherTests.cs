@@ -57,7 +57,7 @@ public sealed class ScryptPasswordHasherTests
     [Test]
     public void Salsa20_8_core_matches_rfc7914_section_8_vector()
     {
-        // RFC 7914 Â§8: the input/output pair corresponds to the first
+        // RFC 7914 §8: the input/output pair corresponds to the first
         // scryptBlockMix call of the first scrypt test vector.
         var input = Hex(
             "7e879a214f3ec9867ca940e641718f26" +
@@ -71,20 +71,23 @@ public sealed class ScryptPasswordHasherTests
             "e424cc102c91745c24ad673dc7618f81");
         var block = (byte[])input.Clone();
         InvokeSalsa(block);
-        Assert.That(Convert.ToHexString(block).ToLowerInvariant(), Is.EqualTo(expected));
+        // Byte-array comparison: an earlier version compared a hex STRING
+        // against a byte[] expected value, which fails regardless of the
+        // algorithm under test.
+        Assert.That(block, Is.EqualTo(expected).AsCollection);
     }
 
     [Test]
     public void Derive_matches_rfc7914_section_12_production_parameter_vector()
     {
-        // RFC 7914 Â§12: N=16384, r=8, p=1 â€” the exact local-auth parameters.
+        // RFC 7914 §12: N=16384, r=8, p=1 — the exact local-auth parameters.
         var derived = ScryptPasswordHasher.Derive("pleaseletmein", System.Text.Encoding.UTF8.GetBytes("SodiumChloride"), 64);
         var expected = Hex(
             "7023bdcb3afd7348461c06cd81fd38eb" +
             "fda8fbba904f8e3ea9b543f6545da1f2" +
             "d5432955613f0fcf62d49705242a9af9" +
             "e61e85dc0d651e40dfcf017b45575887");
-        Assert.That(Convert.ToHexString(derived).ToLowerInvariant(), Is.EqualTo(expected));
+        Assert.That(derived, Is.EqualTo(expected).AsCollection);
     }
 
     [TestCase("short12")]
@@ -97,6 +100,12 @@ public sealed class ScryptPasswordHasherTests
     private static string VectorSaltToBase64Url() =>
         Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(VectorSalt)).TrimEnd('=')
             .Replace('+', '-').Replace('/', '_');
+
+    private static byte[] FromBase64Url(string value)
+    {
+        var padded = value.Replace('-', '+').Replace('_', '/');
+        return Convert.FromBase64String(padded.PadRight(padded.Length + ((4 - padded.Length % 4) % 4), '='));
+    }
 
     private static byte[] Hex(string hex)
     {
@@ -118,11 +127,4 @@ public sealed class ScryptPasswordHasherTests
         // project grants to Tests.
         Backend.Crypto.ScryptPasswordHasher.Salsa20_8ForTests(block);
     }
-
-    private static byte[] FromBase64Url(string value)
-    {
-        var padded = value.Replace('-', '+').Replace('_', '/');
-        return Convert.FromBase64String(padded.PadRight(padded.Length + ((4 - padded.Length % 4) % 4), '='));
-    }
 }
-// RFC 7914 vectors pinned 2026-12-03
