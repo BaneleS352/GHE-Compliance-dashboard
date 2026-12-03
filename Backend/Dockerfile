@@ -26,16 +26,24 @@ FROM base AS final
 WORKDIR /app
 COPY --from=publish /app/publish .
 # curl is installed for the container healthcheck (the aspnet runtime image
-# ships without an HTTP client binary). Installation needs root; execution
-# stays non-root via $APP_UID.
+# ships without an HTTP client binary). The pinned Python sidecar powers
+# password-protected export documents (plan §Phase 7/§Stage 2); its pinned
+# dependencies ride with the image so the deployed endpoint works.
 USER root
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends curl \
+    && apt-get install -y --no-install-recommends curl python3 python3-pip \
     && rm -rf /var/lib/apt/lists/*
+COPY NodejsBackend/src/scripts/protect_document.py /app/protect_document.py
+COPY NodejsBackend/requirements.txt /app/protect-requirements.txt
+RUN python3 -m pip install --no-cache-dir --break-system-packages \
+        --requirement /app/protect-requirements.txt \
+    && rm /app/protect-requirements.txt
 USER $APP_UID
 # Keep the external port 3001 stable across the Node → ASP.NET cutover
 # (plan §Phase 1 deployment seam).
 ENV ASPNETCORE_HTTP_PORTS=3001
+ENV GHE_PROTECT_PYTHON=/usr/bin/python3
+ENV GHE_PROTECT_SCRIPT=/app/protect_document.py
 HEALTHCHECK --interval=10s --timeout=3s --start-period=20s --retries=12 \
     CMD curl -fsS http://127.0.0.1:3001/api/health || exit 1
 ENTRYPOINT ["dotnet", "Backend.dll"]

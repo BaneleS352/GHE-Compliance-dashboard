@@ -68,6 +68,8 @@ if (AttachmentStorageRegistration.IsPostgresConfigured(builder.Configuration))
     builder.Services.AddScoped<ICurrentUserContext, CurrentUserContext>();
     builder.Services.AddScoped<IUserLookup, UserLookupService>();
     builder.Services.AddScoped<StaffProfileSyncService>();
+    builder.Services.AddScoped<HisStaffProvisioningService>();
+    builder.Services.AddScoped<LocalAuthService>();
     builder.Services.AddScoped<AdminConfigService>();
     builder.Services.AddScoped<AdminUserService>();
     builder.Services.AddScoped<WorkflowRuleService>();

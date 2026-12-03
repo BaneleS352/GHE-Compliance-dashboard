@@ -1,12 +1,14 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Configuration;
 
 namespace Backend.Security;
 
 /// <summary>
 /// Resolves the authenticated provider identity (validated `oid` claim) to
-/// the local GHE user row. Email/role claims are never used as the authority
-/// for local permissions (see plan §3 "Verified auth boundary").
+/// the local GHE user row. The persisted issuer must equal the configured
+/// issuer and the subject must match; email/role claims are never the
+/// authority for local permissions (plan §Stage 1).
 /// </summary>
 public interface ICurrentUserContext
 {
@@ -16,7 +18,8 @@ public interface ICurrentUserContext
 
 public sealed class CurrentUserContext(
     IHttpContextAccessor httpContextAccessor,
-    IUserLookup userLookup) : ICurrentUserContext
+    IUserLookup userLookup,
+    IConfiguration configuration) : ICurrentUserContext
 {
     public async Task<CurrentUser> RequireUserAsync(CancellationToken cancellationToken = default)
     {
@@ -37,6 +40,30 @@ public sealed class CurrentUserContext(
         if (string.IsNullOrWhiteSpace(objectId))
         {
             return null;
+        }
+
+        // Local dev tokens (issuer `ghe-local`) only exist when local auth is
+        // enabled; the LocalBearer scheme has already validated them, and the
+        // subject is the local numeric user id.
+        if (principal.FindFirst("iss")?.Value == Authentication.LocalTokenIssuer.LocalIssuer)
+        {
+            if (!long.TryParse(objectId, out var localId))
+            {
+                return null;
+            }
+
+            var role = principal.FindFirst(ClaimTypes.Role)?.Value
+                ?? principal.FindFirst("role")?.Value
+                ?? UserAccessPolicy.TeamMemberRole;
+            return new CurrentUser
+            {
+                Id = localId,
+                Name = principal.FindFirst("name")?.Value,
+                Email = principal.FindFirst("email")?.Value,
+                Role = role,
+                IsActive = true,
+                IsAdmin = role == UserAccessPolicy.AdminRole,
+            };
         }
 
         var user = await userLookup.ResolveByProviderSubjectAsync(objectId, cancellationToken);

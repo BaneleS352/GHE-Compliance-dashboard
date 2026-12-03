@@ -2,6 +2,8 @@ using System.Globalization;
 using System.Net.Http;
 using System.Net.Sockets;
 using System.Security.Authentication;
+using System.Text.Json;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.IdentityModel.Tokens;
@@ -10,6 +12,10 @@ namespace Backend.Authentication;
 
 public static class OidcBearerRegistration
 {
+    public const string ProviderScheme = JwtBearerDefaults.AuthenticationScheme;
+    public const string LocalScheme = "LocalBearer";
+    public const string MultiScheme = "MultiBearer";
+
     private const string MissingHeader = "Missing or invalid authorization header";
     private const string InvalidToken = "Invalid or expired token";
     private const string MissingObjectId = "Token is missing the Entra object identifier";
@@ -25,22 +31,51 @@ public static class OidcBearerRegistration
     {
         var settings = ReadSettings(configuration, environment);
 
-        services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
-            .AddJwtBearer(options =>
+        var builder = services.AddAuthentication(options =>
+        {
+            if (settings.LocalAuthEnabled)
             {
-                options.Authority = settings.Authority;
-                options.Audience = settings.Audience;
-                options.RequireHttpsMetadata = settings.AuthorityUri.Scheme == Uri.UriSchemeHttps;
+                // Nonproduction local employee tokens (issuer `ghe-local`) ride
+                // the same Authorization header; scheme selection reads the
+                // unvalidated issuer hint and the selected scheme performs the
+                // real validation (plan §Stage 1).
+                options.DefaultScheme = MultiScheme;
+                options.DefaultChallengeScheme = MultiScheme;
+                options.DefaultSignInScheme = MultiScheme;
+            }
+            else
+            {
+                options.DefaultScheme = ProviderScheme;
+                options.DefaultChallengeScheme = ProviderScheme;
+                options.DefaultSignInScheme = ProviderScheme;
+            }
+        })
+        .AddPolicyScheme(MultiScheme, "GHE bearer", options =>
+        {
+            options.ForwardDefaultSelector = context => SelectScheme(context, settings.LocalAuthEnabled);
+        })
+        .AddJwtBearer(ProviderScheme, options =>
+        {
+            ConfigureProviderBearer(options, settings);
+        });
+
+        if (settings.LocalAuthEnabled)
+        {
+            var localIssuer = new LocalTokenIssuer();
+            services.AddSingleton(localIssuer);
+            builder.AddJwtBearer(LocalScheme, options =>
+            {
+                options.Authority = null;
                 options.MapInboundClaims = false;
                 options.SaveToken = false;
-                options.RefreshOnIssuerKeyNotFound = true;
                 options.TokenValidationParameters = new TokenValidationParameters
                 {
                     ValidateIssuerSigningKey = true,
+                    IssuerSigningKey = localIssuer.PublicKey,
                     ValidateIssuer = true,
-                    ValidIssuer = settings.Issuer,
+                    ValidIssuer = LocalTokenIssuer.LocalIssuer,
                     ValidateAudience = true,
-                    ValidAudience = settings.Audience,
+                    ValidAudience = LocalTokenIssuer.LocalAudience,
                     ValidateLifetime = true,
                     RequireExpirationTime = true,
                     RequireSignedTokens = true,
@@ -49,65 +84,16 @@ public static class OidcBearerRegistration
                 };
                 options.Events = new JwtBearerEvents
                 {
-                    OnTokenValidated = context =>
-                    {
-                        var principal = context.Principal;
-                        var objectId = principal?.FindFirst("oid")?.Value;
-                        if (string.IsNullOrWhiteSpace(objectId))
-                        {
-                            context.Fail(MissingObjectId);
-                            return Task.CompletedTask;
-                        }
-
-                        var issuedAt = principal?.FindFirst("iat")?.Value;
-                        if (!long.TryParse(issuedAt, NumberStyles.None, CultureInfo.InvariantCulture, out _))
-                        {
-                            context.Fail("Token issued-at claim is missing or invalid");
-                            return Task.CompletedTask;
-                        }
-
-                        var clientId = principal?.FindFirst("azp")?.Value;
-                        if (string.IsNullOrWhiteSpace(clientId) || !settings.AllowedClientIds.Contains(clientId))
-                        {
-                            context.Fail(UntrustedClient);
-                            return Task.CompletedTask;
-                        }
-
-                        var scopes = principal?.FindFirst("scp")?.Value
-                            .Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                            ?? [];
-                        if (!scopes.Contains(settings.RequiredScope, StringComparer.Ordinal))
-                        {
-                            context.Fail(MissingScope);
-                        }
-
-                        return Task.CompletedTask;
-                    },
                     OnChallenge = async context =>
                     {
                         context.HandleResponse();
-                        var failure = context.AuthenticateFailure;
-                        var transient = HasTransientProviderFailure(failure);
-                        var error = transient
-                            ? ProviderUnavailable
-                            : failure?.Message switch
-                            {
-                                MissingObjectId => MissingObjectId,
-                                UntrustedClient => UntrustedClient,
-                                MissingScope => MissingScope,
-                                "Token issued-at claim is missing or invalid" => "Invalid or expired token",
-                                _ when HasUnknownSigningKey(failure) => UnknownSigningKey,
-                                _ when string.IsNullOrWhiteSpace(context.Request.Headers.Authorization) => MissingHeader,
-                                _ => InvalidToken,
-                            };
-
-                        context.Response.StatusCode = transient
-                            ? StatusCodes.Status503ServiceUnavailable
-                            : StatusCodes.Status401Unauthorized;
-                        await context.Response.WriteAsJsonAsync(new { error }, context.HttpContext.RequestAborted);
+                        context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                        await context.Response.WriteAsJsonAsync(
+                            new { error = InvalidToken }, context.HttpContext.RequestAborted);
                     },
                 };
             });
+        }
 
         services.AddAuthorization(options =>
         {
@@ -117,6 +103,134 @@ public static class OidcBearerRegistration
         });
 
         return services;
+    }
+
+    private static string SelectScheme(HttpContext context, bool localAuthEnabled)
+    {
+        var authorization = context.Request.Headers.Authorization.FirstOrDefault();
+        if (string.IsNullOrWhiteSpace(authorization) || localAuthEnabled is false)
+        {
+            return ProviderScheme;
+        }
+
+        // Scheme routing only: the selected scheme performs full validation.
+        var token = authorization.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)
+            ? authorization["Bearer ".Length..].Trim()
+            : authorization.Trim();
+        var issuerHint = TryReadIssuerClaim(token);
+        return issuerHint == LocalTokenIssuer.LocalIssuer ? LocalScheme : ProviderScheme;
+    }
+
+    private static string? TryReadIssuerClaim(string token)
+    {
+        if (string.IsNullOrWhiteSpace(token) || token.Count(character => character == '.') != 2)
+        {
+            return null;
+        }
+
+        try
+        {
+            var payload = token.Split('.')[1];
+            var padded = payload.Replace('-', '+').Replace('_', '/');
+            var json = System.Text.Encoding.UTF8.GetString(
+                Convert.FromBase64String(padded.PadRight(padded.Length + ((4 - padded.Length % 4) % 4), '=')));
+            using var document = JsonDocument.Parse(json);
+            return document.RootElement.TryGetProperty("iss", out var issuer) &&
+                issuer.ValueKind == JsonValueKind.String
+                ? issuer.GetString()
+                : null;
+        }
+        catch (FormatException)
+        {
+            return null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static void ConfigureProviderBearer(JwtBearerOptions options, OidcSettings settings)
+    {
+        options.Authority = settings.Authority;
+        options.Audience = settings.Audience;
+        options.RequireHttpsMetadata = settings.AuthorityUri.Scheme == Uri.UriSchemeHttps;
+        options.MapInboundClaims = false;
+        options.SaveToken = false;
+        options.RefreshOnIssuerKeyNotFound = true;
+        options.TokenValidationParameters = new TokenValidationParameters
+        {
+            ValidateIssuerSigningKey = true,
+            ValidateIssuer = true,
+            ValidIssuer = settings.Issuer,
+            ValidateAudience = true,
+            ValidAudience = settings.Audience,
+            ValidateLifetime = true,
+            RequireExpirationTime = true,
+            RequireSignedTokens = true,
+            ValidAlgorithms = [SecurityAlgorithms.RsaSha256],
+            ClockSkew = TimeSpan.Zero,
+        };
+        options.Events = new JwtBearerEvents
+        {
+            OnTokenValidated = context =>
+            {
+                var principal = context.Principal;
+                var objectId = principal?.FindFirst("oid")?.Value;
+                if (string.IsNullOrWhiteSpace(objectId))
+                {
+                    context.Fail(MissingObjectId);
+                    return Task.CompletedTask;
+                }
+
+                var issuedAt = principal?.FindFirst("iat")?.Value;
+                if (!long.TryParse(issuedAt, NumberStyles.None, CultureInfo.InvariantCulture, out _))
+                {
+                    context.Fail("Token issued-at claim is missing or invalid");
+                    return Task.CompletedTask;
+                }
+
+                var clientId = principal?.FindFirst("azp")?.Value;
+                if (string.IsNullOrWhiteSpace(clientId) || !settings.AllowedClientIds.Contains(clientId))
+                {
+                    context.Fail(UntrustedClient);
+                    return Task.CompletedTask;
+                }
+
+                var scopes = principal?.FindFirst("scp")?.Value
+                    .Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    ?? [];
+                if (!scopes.Contains(settings.RequiredScope, StringComparer.Ordinal))
+                {
+                    context.Fail(MissingScope);
+                }
+
+                return Task.CompletedTask;
+            },
+            OnChallenge = async context =>
+            {
+                context.HandleResponse();
+                var failure = context.AuthenticateFailure;
+                var transient = HasTransientProviderFailure(failure);
+                var error = transient
+                    ? ProviderUnavailable
+                    : failure?.Message switch
+                    {
+                        MissingObjectId => MissingObjectId,
+                        UntrustedClient => UntrustedClient,
+                        MissingScope => MissingScope,
+                        "Token issued-at claim is missing or invalid" => "Invalid or expired token",
+                        _ when HasUnknownSigningKey(failure) => UnknownSigningKey,
+                        _ when string.IsNullOrWhiteSpace(context.Request.Headers.Authorization) => MissingHeader,
+                        _ => InvalidToken,
+                    };
+
+                context.Response.StatusCode = transient
+                    ? StatusCodes.Status503ServiceUnavailable
+                    : StatusCodes.Status401Unauthorized;
+                await context.Response.WriteAsJsonAsync(new { error }, context.HttpContext.RequestAborted);
+            },
+        };
     }
 
     private static OidcSettings ReadSettings(IConfiguration configuration, IHostEnvironment environment)
@@ -146,7 +260,8 @@ public static class OidcBearerRegistration
         ValidateTransport(authorityUri, "OIDC_AUTHORITY", environment);
         ValidateTransport(issuerUri, "OIDC_ISSUER", environment);
 
-        return new OidcSettings(authority, audience, issuer, allowedClientIds, requiredScope, authorityUri);
+        return new OidcSettings(
+            authority, audience, issuer, allowedClientIds, requiredScope, authorityUri, localAuthEnabled);
     }
 
     private static Uri ParseIdentityUrl(string value, string settingName)
@@ -237,5 +352,6 @@ public static class OidcBearerRegistration
         string Issuer,
         string[] AllowedClientIds,
         string RequiredScope,
-        Uri AuthorityUri);
+        Uri AuthorityUri,
+        bool LocalAuthEnabled);
 }

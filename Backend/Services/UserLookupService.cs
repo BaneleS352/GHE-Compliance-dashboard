@@ -7,10 +7,15 @@ namespace Backend.Services;
 public sealed class UserLookupService : IUserLookup
 {
     private readonly NpgsqlDataSource _dataSource;
+    private readonly string _expectedIssuer;
 
-    public UserLookupService(NpgsqlDataSource dataSource)
+    public UserLookupService(NpgsqlDataSource dataSource, IConfiguration configuration)
     {
         _dataSource = dataSource;
+        // Local permissions bind to the persisted issuer AND subject; email
+        // and role claims are never the authority (plan §Stage 1 item 5).
+        _expectedIssuer = configuration["OIDC_ISSUER"] ?? configuration["OIDC_AUTHORITY"]
+            ?? throw new InvalidOperationException("OIDC issuer configuration is required.");
     }
 
     public async Task<CurrentUser?> ResolveByProviderSubjectAsync(
@@ -26,11 +31,12 @@ public sealed class UserLookupService : IUserLookup
             FROM "User" u
             LEFT JOIN "Department" d ON d.id = u."departmentId"
             LEFT JOIN "User" m ON m.id = u."managerId"
-            WHERE u."providerSubject" = $1
+            WHERE u."providerSubject" = $1 AND u."providerIssuer" = $2
             """;
 
         await using var cmd = new NpgsqlCommand(sql, conn);
         cmd.Parameters.AddWithValue(providerSubject);
+        cmd.Parameters.AddWithValue(_expectedIssuer);
 
         await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
         if (!await reader.ReadAsync(cancellationToken))
