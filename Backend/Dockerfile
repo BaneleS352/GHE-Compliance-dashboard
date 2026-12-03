@@ -28,13 +28,15 @@ COPY --from=publish /app/publish .
 # curl is installed for the container healthcheck (the aspnet runtime image
 # ships without an HTTP client binary). The pinned Python sidecar powers
 # password-protected export documents (plan §Phase 7/§Stage 2); its pinned
-# dependencies ride with the image so the deployed endpoint works.
+# dependencies ride with the image so the deployed endpoint works. The
+# sidecar lives inside the Backend build context (Docker cannot COPY paths
+# outside the context); it is a provenance copy of the Node script.
 USER root
 RUN apt-get update \
     && apt-get install -y --no-install-recommends curl python3 python3-pip \
     && rm -rf /var/lib/apt/lists/*
-COPY NodejsBackend/src/scripts/protect_document.py /app/protect_document.py
-COPY NodejsBackend/requirements.txt /app/protect-requirements.txt
+COPY DocumentProtection/protect_document.py /app/protect_document.py
+COPY DocumentProtection/requirements.txt /app/protect-requirements.txt
 RUN python3 -m pip install --no-cache-dir --break-system-packages \
         --requirement /app/protect-requirements.txt \
     && rm /app/protect-requirements.txt
