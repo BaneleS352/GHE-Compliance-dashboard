@@ -98,8 +98,14 @@ jobs:
         # omits inactive-profile services unless the profile is enabled.
         run: docker compose --profile schema-migrate config --format json | jq -e '.services["schema-migrate"].environment.DATABASE_MIGRATION_URL != null'
 
-      - name: Compose build — main images
-        run: docker compose build --pull
+      - name: Compose build — frontend image
+        run: docker compose build --pull frontend
+
+      - name: Compose build — backend image
+        run: docker compose build --pull backend
+
+      - name: Compose build — schema-migrate image
+        run: docker compose --profile schema-migrate build --pull schema-migrate
 
       - name: Stub compose validate — config
         run: docker compose -p ghe-compliance-stub --env-file .env.docker-stub -f docker-compose.yml -f docker-compose.stub.yml config --quiet
