@@ -10,6 +10,11 @@ vi.mock("../app/auth/msal", () => ({
   getApiToken: vi.fn(() => Promise.resolve("msal-test-token")),
   getGraphAccessToken: vi.fn(() => Promise.resolve("graph-test-token")),
   initializeIdentity: vi.fn(() => Promise.resolve()),
+  // fetchCurrentUser probes the local-employee session before calling
+  // /api/auth/me; the factory must provide these or the identity load
+  // throws and the provider renders its error screen.
+  hasLocalEmployeeSession: vi.fn(() => false),
+  clearLocalEmployeeToken: vi.fn(),
 }));
 
 function mockFetch(status: number, body: unknown) {

@@ -63,6 +63,10 @@ beforeEach(() => {
     id: 1, name: "Test User", email: "test@hb.co.za", role: "teamMember",
     teamMemberNumber: "HB-10001", department: "Marketing", position: "Brand Manager",
     lineManager: "Sipho Nkosi",
+    // The screen blocks team-member submission without a linked manager
+    // (mirrors the backend rule); the linked-manager profile state requires
+    // the numeric id to be present.
+    managerId: 2,
   };
   setupResponsiveLayout(400, 600);
   Element.prototype.scrollIntoView = vi.fn();
@@ -124,6 +128,10 @@ describe("NewDeclarationScreen", () => {
       teamMemberNumber: "",
       position: "",
       lineManager: null,
+      // No manager link either: the authoritative managerId FK is what the
+      // screen uses to resolve (via fetchUserById) and display the manager,
+      // so absence of the display name alone no longer flags the field.
+      managerId: undefined,
     };
     render(<NewDeclarationScreen onSubmitSuccess={vi.fn()} onDraftSaved={vi.fn()} />);
     expect(await screen.findByRole("alert")).toHaveTextContent(/missing employee code, position, line manager/i);

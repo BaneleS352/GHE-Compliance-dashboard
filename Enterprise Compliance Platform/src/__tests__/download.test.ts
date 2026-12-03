@@ -17,8 +17,12 @@ beforeEach(() => {
 });
 
 function mockBlobFetch(status: number) {
+  // A string body avoids the cross-realm Blob pitfall: constructing a
+  // Response from a jsdom-realm Blob (which lacks .stream()) fails on some
+  // Node versions ("object.stream is not a function"). The service only
+  // reads response.blob(), which works for a string body.
   return vi.spyOn(globalThis, "fetch").mockResolvedValue(
-    new Response(new Blob(["data"], { type: "application/pdf" }), { status }),
+    new Response("data", { status, headers: { "content-type": "application/pdf" } }),
   );
 }
 
