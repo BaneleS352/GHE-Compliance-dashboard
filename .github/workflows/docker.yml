@@ -55,6 +55,22 @@ jobs:
   build-images:
     name: Validate Docker Compose images
     runs-on: ubuntu-latest
+    env:
+      VITE_ENTRA_CLIENT_ID: ci-client-id
+      VITE_ENTRA_AUTHORITY: https://login.microsoftonline.com/ci-tenant
+      VITE_ENTRA_API_SCOPE: api://ci-client-id/access_as_user
+      VITE_ENTRA_REDIRECT_URI: http://localhost:3000
+      OIDC_AUTHORITY: https://login.microsoftonline.com/ci-tenant/v2.0
+      OIDC_ALLOWED_CLIENT_IDS: ci-client-id
+      OIDC_REQUIRED_SCOPE: access_as_user
+      OIDC_AUDIENCE: api://ci-client-id
+      STAFF_PROFILE_SYNC_ENABLED: "true"
+      AUTH_TOKEN: ci-stub-must-not-forward-his-token
+      POSTGRES_PASSWORD: ci-postgres-password
+      DATABASE_URL: postgresql://ghe_user:ci-postgres-password@db:5432/ghe_compliance?schema=public
+      DATABASE_MIGRATION_URL: postgresql://ghe_migrator:ci-postgres-password@db:5432/ghe_compliance
+      AZURITE_CONNECTION_STRING: DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://azurite:10000/devstoreaccount1;
+      CORS_ORIGIN: http://localhost:3000
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -62,41 +78,28 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Validate Compose configuration and build application images
+      - name: Compose validate — config
+        run: docker compose config --quiet
+
+      - name: Compose validate — backend env assertions
         run: |
-          docker compose config --quiet
           docker compose config --format json | jq -e '.services.backend.environment.STAFF_PROFILE_SYNC_ENABLED == "true"'
           docker compose config --format json | jq -e '.services.backend.environment.HIS_TOKEN == "ci-stub-must-not-forward-his-token"'
           docker compose config --format json | jq -e '.services.backend.build.context | endswith("Backend")'
           docker compose config --format json | jq -e '.services["email-worker"] == null'
           docker compose config --format json | jq -e '.services["schema-migrate"].environment.DATABASE_MIGRATION_URL != null'
-          docker compose build --pull
-        env:
-          VITE_ENTRA_CLIENT_ID: ci-client-id
-          VITE_ENTRA_AUTHORITY: https://login.microsoftonline.com/ci-tenant
-          VITE_ENTRA_API_SCOPE: api://ci-client-id/access_as_user
-          VITE_ENTRA_REDIRECT_URI: http://localhost:3000
-          OIDC_AUTHORITY: https://login.microsoftonline.com/ci-tenant/v2.0
-          OIDC_ALLOWED_CLIENT_IDS: ci-client-id
-          OIDC_REQUIRED_SCOPE: access_as_user
-          OIDC_AUDIENCE: api://ci-client-id
-          STAFF_PROFILE_SYNC_ENABLED: "true"
-          AUTH_TOKEN: ci-stub-must-not-forward-his-token
-          POSTGRES_PASSWORD: ci-postgres-password
-          DATABASE_URL: postgresql://ghe_user:ci-postgres-password@db:5432/ghe_compliance?schema=public
-          DATABASE_MIGRATION_URL: postgresql://ghe_migrator:ci-postgres-password@db:5432/ghe_compliance
-          AZURITE_CONNECTION_STRING: DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://azurite:10000/devstoreaccount1;
 
-      - name: Validate local stub Compose configuration
+      - name: Compose build — main images
+        run: docker compose build --pull
+
+      - name: Stub compose validate — config
+        run: docker compose -p ghe-compliance-stub --env-file .env.docker-stub -f docker-compose.yml -f docker-compose.stub.yml config --quiet
+
+      - name: Stub compose validate — assertions
         run: |
-          docker compose -p ghe-compliance-stub --env-file .env.docker-stub -f docker-compose.yml -f docker-compose.stub.yml config --quiet
           docker compose -p ghe-compliance-stub --env-file .env.docker-stub -f docker-compose.yml -f docker-compose.stub.yml config --format json | jq -e '.services.backend.environment.STAFF_PROFILE_SYNC_ENABLED == "false" and .services.backend.environment.HIS_TOKEN == ""'
-        env:
-          STAFF_PROFILE_SYNC_ENABLED: "true"
-          AUTH_TOKEN: ci-stub-must-not-forward-his-token
-          DATABASE_MIGRATION_URL: postgresql://ghe_migrator:ci-stub-migration@db:5432/ghe_compliance
 
-      - name: Build local stub images
+      - name: Stub compose build — images
         run: docker compose -p ghe-compliance-stub --env-file .env.docker-stub -f docker-compose.yml -f docker-compose.stub.yml build --pull
 
       # Runtime smoke for the ASP.NET backend container: deploy the schema
