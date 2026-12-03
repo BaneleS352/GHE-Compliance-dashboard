@@ -81,13 +81,20 @@ jobs:
       - name: Compose validate — config
         run: docker compose config --quiet
 
-      - name: Compose validate — backend env assertions
-        run: |
-          docker compose config --format json | jq -e '.services.backend.environment.STAFF_PROFILE_SYNC_ENABLED == "true"'
-          docker compose config --format json | jq -e '.services.backend.environment.HIS_TOKEN == "ci-stub-must-not-forward-his-token"'
-          docker compose config --format json | jq -e '.services.backend.build.context | endswith("Backend")'
-          docker compose config --format json | jq -e '.services["email-worker"] == null'
-          docker compose config --format json | jq -e '.services["schema-migrate"].environment.DATABASE_MIGRATION_URL != null'
+      - name: Compose validate — assertion STAFF_PROFILE_SYNC_ENABLED
+        run: docker compose config --format json | jq -e '.services.backend.environment.STAFF_PROFILE_SYNC_ENABLED == "true"'
+
+      - name: Compose validate — assertion HIS_TOKEN
+        run: docker compose config --format json | jq -e '.services.backend.environment.HIS_TOKEN == "ci-stub-must-not-forward-his-token"'
+
+      - name: Compose validate — assertion build context
+        run: docker compose config --format json | jq -e '.services.backend.build.context | endswith("Backend")'
+
+      - name: Compose validate — assertion email-worker removed
+        run: docker compose config --format json | jq -e '.services["email-worker"] == null'
+
+      - name: Compose validate — assertion schema-migrate credential
+        run: docker compose config --format json | jq -e '.services["schema-migrate"].environment.DATABASE_MIGRATION_URL != null'
 
       - name: Compose build — main images
         run: docker compose build --pull
