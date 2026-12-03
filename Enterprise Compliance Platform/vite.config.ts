@@ -47,7 +47,6 @@ export default defineConfig({
         manualChunks: {
           charts: ['recharts'],
           excel: ['xlsx'],
-          motion: ['framer-motion'],
         },
       },
     },
