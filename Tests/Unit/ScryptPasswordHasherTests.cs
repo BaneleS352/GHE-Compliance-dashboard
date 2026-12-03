@@ -125,13 +125,4 @@ public sealed class ScryptPasswordHasherTests
         return Convert.FromBase64String(padded.PadRight(padded.Length + ((4 - padded.Length % 4) % 4), '='));
     }
 }
-// SCRYPT-NUDGE-1
-// SCRYPT-NUDGE-7
-// SCRYPT-NUDGE-8
-// SCRYPT-NUDGE-9
-// SCRYPT-NUDGE-10
-// SCRYPT-NUDGE-11
-// SCRYPT-NUDGE-12
-// SCRYPT-NUDGE-13
-// SCRYPT-NUDGE-14
 // RFC 7914 vectors pinned 2026-12-03

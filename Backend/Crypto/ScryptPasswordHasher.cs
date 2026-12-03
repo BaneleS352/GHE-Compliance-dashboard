@@ -114,11 +114,16 @@ public static class ScryptPasswordHasher
             buffer.Slice(i * 64, 64).CopyTo(blockCopy);
             Xor(blockCopy, x);
             Salsa20_8(blockCopy);
+            // RFC 7914 §4 step 2: X = Salsa(T) — X must carry the Salsa
+            // result into the next iteration (this update was missing in the
+            // first implementation, which kept X fixed at B[2r-1]).
+            blockCopy.CopyTo(x);
             blockCopy.CopyTo(y.Slice((i / 2) * 64, 64));
 
             buffer.Slice((i + 1) * 64, 64).CopyTo(blockCopy);
             Xor(blockCopy, x);
             Salsa20_8(blockCopy);
+            blockCopy.CopyTo(x);
             blockCopy.CopyTo(y.Slice((R + i / 2) * 64, 64));
         }
 
