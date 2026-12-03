@@ -133,7 +133,9 @@ public static class ScryptPasswordHasher
             state[index] = original[index] = BitConverter.ToUInt32(block.Slice(index * 4, 4));
         }
 
-        for (var round = 0; round < 8; round++)
+        // Salsa20/8 = 8 rounds total: the RFC loop `for (i = 8; i > 0; i -= 2)`
+        // executes the column+row pair 4 times.
+        for (var round = 0; round < 4; round++)
         {
             // ColumnRound.
             QuarterRound(state, 0, 4, 8, 12);
@@ -178,6 +180,13 @@ public static class ScryptPasswordHasher
         {
             target[index] ^= other[index];
         }
+    }
+
+    /// <summary>Test-only seam for the RFC 7914 §8 Salsa20/8 core vector
+    /// (Tests assembly holds InternalsVisibleTo).</summary>
+    internal static void Salsa20_8ForTests(byte[] block)
+    {
+        Salsa20_8(block);
     }
 
     private static string ToBase64Url(byte[] value) =>
