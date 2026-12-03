@@ -81,6 +81,9 @@ services:
     environment:
       ASPNETCORE_ENVIRONMENT: ${MIGRATE_ENVIRONMENT:-Development}
       DATABASE_MIGRATION_URL: ${DATABASE_MIGRATION_URL:?Set DATABASE_MIGRATION_URL from a separate least-privilege DDL credential}
+    # The image entrypoint is the API host; append the migration-job mode so
+    # `docker compose run --rm schema-migrate` runs the migration job.
+    command: ["--migrate"]
     depends_on:
       db:
         condition: service_healthy
