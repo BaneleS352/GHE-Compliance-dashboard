@@ -94,7 +94,9 @@ jobs:
         run: docker compose config --format json | jq -e '.services["email-worker"] == null'
 
       - name: Compose validate — assertion schema-migrate credential
-        run: docker compose config --format json | jq -e '.services["schema-migrate"].environment.DATABASE_MIGRATION_URL != null'
+        # The migration service is behind the schema-migrate profile; config
+        # omits inactive-profile services unless the profile is enabled.
+        run: docker compose --profile schema-migrate config --format json | jq -e '.services["schema-migrate"].environment.DATABASE_MIGRATION_URL != null'
 
       - name: Compose build — main images
         run: docker compose build --pull
