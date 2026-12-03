@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { NewDeclarationScreen } from "../app/pages/NewDeclarationScreen";
 import { createDeclaration, submitDeclaration, updateDeclaration, uploadDeclarationFile } from "../services/api";
-import type { Declaration, UploadedFile } from "../types/declaration";
+import type { Declaration, UploadedFile, User } from "../types/declaration";
 import type { SelProps } from "../app/components/Sel";
 
 const mockUserContext = vi.hoisted(() => ({
@@ -11,7 +11,7 @@ const mockUserContext = vi.hoisted(() => ({
     id: 1, name: "Test User", email: "test@hb.co.za", role: "teamMember" as const,
     teamMemberNumber: "HB-10001", department: "Marketing", position: "Brand Manager",
     lineManager: "Sipho Nkosi" as string | null,
-  },
+  } as User,
 }));
 
 vi.mock("../services/api", () => ({
