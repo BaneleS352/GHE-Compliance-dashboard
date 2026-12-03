@@ -67,8 +67,9 @@ jobs:
           docker compose config --quiet
           docker compose config --format json | jq -e '.services.backend.environment.STAFF_PROFILE_SYNC_ENABLED == "true"'
           docker compose config --format json | jq -e '.services.backend.environment.HIS_TOKEN == "ci-stub-must-not-forward-his-token"'
-          docker compose config --format json | jq -e '.services.backend.build.context == "./Backend"'
+          docker compose config --format json | jq -e '.services.backend.build.context | endswith("Backend")'
           docker compose config --format json | jq -e '.services["email-worker"] == null'
+          docker compose config --format json | jq -e '.services["schema-migrate"].environment.DATABASE_MIGRATION_URL != null'
           docker compose build --pull
         env:
           VITE_ENTRA_CLIENT_ID: ci-client-id

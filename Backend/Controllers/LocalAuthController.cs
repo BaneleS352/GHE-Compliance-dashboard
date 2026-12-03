@@ -2,6 +2,7 @@ using Backend.Authentication;
 using Backend.Contracts;
 using Backend.Database;
 using Backend.Services;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 
@@ -16,6 +17,7 @@ namespace Backend.Controllers;
 [ApiController]
 [Route("api/auth/local")]
 [EnableRateLimiting("local-auth")]
+[AllowAnonymous]
 public sealed class LocalAuthController(
     LocalAuthService localAuth,
     HisStaffProvisioningService provisioning) : ControllerBase
@@ -68,7 +70,7 @@ public sealed class LocalAuthController(
     }
 
     [HttpPost("forgot-password/verify")]
-    public async Task<ActionResult<LocalAuthTokenResponse>> CompletePasswordReset(
+    public async Task<IActionResult> CompletePasswordReset(
         [FromBody] LocalAuthResetVerifyRequest request, CancellationToken cancellationToken)
     {
         if (!RouteEnabled)
@@ -78,7 +80,8 @@ public sealed class LocalAuthController(
 
         var token = await localAuth.CompletePasswordResetAsync(
             request.ChallengeId, request.Code, request.NewPassword, cancellationToken);
-        return Ok(new LocalAuthTokenResponse(token, false));
+        // Frontend contract: LocalAuthSession { accessToken }.
+        return Ok(new { accessToken = token });
     }
 
     [HttpPost("verify")]
@@ -100,7 +103,7 @@ public sealed class LocalAuthController(
     }
 
     [HttpPost("enroll")]
-    public async Task<ActionResult<LocalAuthTokenResponse>> Enroll(
+    public async Task<IActionResult> Enroll(
         [FromBody] LocalAuthEnrollRequest request, CancellationToken cancellationToken)
     {
         if (!RouteEnabled)
@@ -109,7 +112,8 @@ public sealed class LocalAuthController(
         }
 
         var token = await localAuth.EnrollAsync(request.EnrollmentToken, request.NewPassword, cancellationToken);
-        return Ok(new LocalAuthTokenResponse(token, false));
+        // Frontend contract: LocalAuthSession { accessToken }.
+        return Ok(new { accessToken = token });
     }
 }
 

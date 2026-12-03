@@ -206,6 +206,29 @@ export async function startTestJwksServer(port = TEST_JWKS_PORT): Promise<{
       res.end(JSON.stringify(material.publicJwks));
       return;
     }
+    // OIDC discovery metadata so the ASP.NET JwtBearer `Authority` path can
+    // validate against this throwaway provider exactly as it would against
+    // Entra (plan §Stage 1 item 6 — adapt the test utility, not the runtime).
+    if (req.method === "GET" && url.pathname === "/.well-known/openid-configuration") {
+      res.setHeader("content-type", "application/json");
+      res.setHeader("cache-control", "no-store");
+      res.end(JSON.stringify({
+        issuer,
+        jwks_uri: `${issuer}/.well-known/jwks.json`,
+        id_token_signing_alg_values_supported: ["RS256"],
+        token_endpoint_auth_methods_supported: ["none"],
+        claims_supported: ["iss", "aud", "exp", "iat", "oid", "email", "name", "azp", "scp"],
+        response_types_supported: ["id_token"],
+        subject_types_supported: ["public"],
+      }));
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/.well-known/jwks.json") {
+      res.setHeader("content-type", "application/json");
+      res.setHeader("cache-control", "no-store");
+      res.end(JSON.stringify(material.publicJwks));
+      return;
+    }
     if (req.method === "POST" && url.pathname === "/test-token") {
       const body = await readBody(req);
       const token = signTestJwt(material, {
