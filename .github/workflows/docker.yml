@@ -141,6 +141,13 @@ jobs:
         env:
           BACKEND_ENVIRONMENT: Development
 
+      - name: Smoke — backend diagnostics (annotations)
+        if: always()
+        run: |
+          echo "::error::container-state::$(docker inspect --format '{{.State.Status}} exit={{.State.ExitCode}} restarts={{.RestartCount}} health={{.State.Health.Status}}' ghe-backend-smoke-backend-1 2>&1 | head -c 900)"
+          docker compose -p ghe-backend-smoke logs backend --tail 40 2>&1 | grep -E "error|Exception|warn|FATAL|fail|Now listening|Application started" | tail -20 | while IFS= read -r line; do echo "::error::log::${line:0:500}"; done
+          docker compose -p ghe-backend-smoke logs backend --tail 5 2>&1 | while IFS= read -r line; do echo "::error::tail::${line:0:500}"; done
+
       - name: Smoke — backend health endpoint
         run: curl --fail --silent --show-error http://localhost:3001/api/health | jq -e '.status == "ok"'
 
