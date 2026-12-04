@@ -146,6 +146,7 @@ jobs:
         run: |
           echo "::error::container-state::$(docker inspect --format '{{.State.Status}} exit={{.State.ExitCode}} restarts={{.RestartCount}} health={{.State.Health.Status}}' ghe-backend-smoke-backend-1 2>&1 | head -c 900)"
           echo "::error::resolved-env::$(docker compose -p ghe-backend-smoke config --format json 2>&1 | jq -c '.services.backend.environment' | head -c 900)"
+          docker inspect ghe-backend-smoke-backend-1 --format '{{range .Config.Env}}{{println .}}{{end}}' 2>&1 | grep -E "OIDC|LOCAL_AUTH|ASPNETCORE" | while IFS= read -r line; do echo "::error::container-env::${line:0:400}"; done
           docker logs ghe-backend-smoke-backend-1 --tail 10 2>&1 | while IFS= read -r line; do echo "::error::crash::${line:0:500}"; done
 
       - name: Smoke â€” backend health endpoint
