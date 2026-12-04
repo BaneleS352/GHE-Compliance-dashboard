@@ -102,11 +102,14 @@ public sealed class AdminConfigService(NpgsqlDataSource dataSource)
     public async Task<SystemConfigDto> UpdateConfigAsync(
         UpdateSystemConfigRequest request, CancellationToken cancellationToken)
     {
+        // Node schema: maximumValue is optional and defaults to 1,000,000
+        // when omitted; explicit values must be positive.
+        var maximumValue = request.MaximumValue ?? 1_000_000m;
         ValidateMoney(request.HighValueThreshold, nameof(request.HighValueThreshold));
         ValidateMoney(request.MediumValueThreshold, nameof(request.MediumValueThreshold));
-        ValidateMoney(request.MaximumValue, nameof(request.MaximumValue));
+        ValidateMoney(maximumValue, nameof(request.MaximumValue));
 
-        if (request.MaximumValue <= 0)
+        if (maximumValue <= 0)
         {
             throw DomainException.BadRequest("maximum_value_positive", "Maximum value must be positive");
         }
@@ -158,7 +161,7 @@ public sealed class AdminConfigService(NpgsqlDataSource dataSource)
         command.Parameters.AddWithValue(request.MediumValueThreshold);
         command.Parameters.AddWithValue(request.SlaEscalationDays);
         command.Parameters.AddWithValue(request.MaxDeclarationsPerCounterparty);
-        command.Parameters.AddWithValue(request.MaximumValue);
+        command.Parameters.AddWithValue(maximumValue);
         command.Parameters.AddWithValue(request.EmailTemplate);
         command.Parameters.AddWithValue(notificationTemplates);
 

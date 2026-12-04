@@ -39,11 +39,15 @@ public sealed class AuthController(
 
     private async Task<AuthMeResponse?> LoadProfileAsync(long userId, CancellationToken cancellationToken)
     {
+        // Field names follow the Node /me contract: the frontend User type
+        // reads managerId, employmentStatus, and employmentType.
         const string sql = """
             SELECT u.id, u.name, u.email, u.role, u."isActive", u."teamMemberNumber",
                    d.name AS department, u.position, m.name AS lineManager,
-                   u."organizationId", u."staffBranchCode", u."staffEmploymentStatus",
-                   u."staffEmploymentType", u."staffProfileSyncedAt", u."staffTerminationDate",
+                   u."managerId", u."organizationId", u."staffBranchCode",
+                   u."staffEmploymentStatus" AS employmentStatus,
+                   u."staffEmploymentType" AS employmentType,
+                   u."staffProfileSyncedAt", u."staffTerminationDate",
                    u."localAuthEnabled", u."passwordEnrollmentRequired"
             FROM "User" u
             LEFT JOIN "Department" d ON d.id = u."departmentId"
@@ -69,14 +73,15 @@ public sealed class AuthController(
             Db.GetNullableString(reader, 6),
             Db.GetNullableString(reader, 7),
             Db.GetNullableString(reader, 8),
-            Db.GetNullableInt64(reader, 9)?.ToString(System.Globalization.CultureInfo.InvariantCulture),
-            Db.GetNullableString(reader, 10),
+            Db.GetNullableInt64(reader, 9),
+            Db.GetNullableInt64(reader, 10)?.ToString(System.Globalization.CultureInfo.InvariantCulture),
             Db.GetNullableString(reader, 11),
             Db.GetNullableString(reader, 12),
-            Db.GetNullableDateTime(reader, 13),
+            Db.GetNullableString(reader, 13),
             Db.GetNullableDateTime(reader, 14),
-            reader.GetBoolean(15),
-            reader.GetBoolean(16));
+            Db.GetNullableDateTime(reader, 15),
+            reader.GetBoolean(16),
+            reader.GetBoolean(17));
     }
 }
 

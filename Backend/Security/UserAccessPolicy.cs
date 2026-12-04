@@ -117,19 +117,24 @@ public sealed class UserAccessPolicy
             StringComparison.Ordinal);
     }
 
+    /// <summary>Node `authorize("admin")` parity: 403 with the established
+    /// client-facing body { error: "Insufficient permissions" }.</summary>
     public static void RequireAdmin(CurrentUser user)
     {
         if (!IsAdmin(user))
         {
-            throw new Database.DomainException(StatusCodes.Status403Forbidden, "admin_only");
+            throw new Database.DomainException(
+                StatusCodes.Status403Forbidden, "admin_only", "Insufficient permissions");
         }
     }
 
+    /// <summary>Node `authorize("admin", "approver")` parity.</summary>
     public static void RequireAdminOrApprover(CurrentUser user)
     {
         if (!IsAdminOrApprover(user))
         {
-            throw new Database.DomainException(StatusCodes.Status403Forbidden, "admin_or_approver_only");
+            throw new Database.DomainException(
+                StatusCodes.Status403Forbidden, "admin_or_approver_only", "Insufficient permissions");
         }
     }
 }

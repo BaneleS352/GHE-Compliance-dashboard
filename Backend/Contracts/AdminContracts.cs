@@ -30,7 +30,8 @@ public sealed record UpdateSystemConfigRequest(
     decimal MediumValueThreshold,
     int SlaEscalationDays,
     int MaxDeclarationsPerCounterparty,
-    decimal MaximumValue,
+    // Node schema: optional, defaults to 1,000,000 when omitted.
+    decimal? MaximumValue,
     string EmailTemplate,
     string? NotificationTemplates);
 
