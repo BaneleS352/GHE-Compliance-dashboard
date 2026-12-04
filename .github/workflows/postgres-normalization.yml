@@ -86,9 +86,19 @@ jobs:
 
       - name: Run Playwright tests
         working-directory: Enterprise Compliance Platform
-        run: npx playwright test --retries=0 --trace=retain-on-failure
+        run: npx playwright test --retries=0 --trace=retain-on-failure --reporter=list,json
         env:
           E2E_PG_DATABASE_URL: postgresql://ghe_user:ghe_password@localhost:5432/ghe_e2e?schema=public
+          PLAYWRIGHT_JSON_OUTPUT_NAME: ../playwright-summary.json
+
+      - name: Emit Playwright results as annotations
+        if: always()
+        working-directory: Enterprise Compliance Platform
+        run: |
+          if [ ! -f playwright-summary.json ]; then echo "::error::no playwright-summary.json produced"; exit 0; fi
+          jq -r '"::error::stats::expected=\(.stats.expected) unexpected=\(.stats.unexpected) skipped=\(.stats.skipped) flaky=\(.stats.flaky)"' playwright-summary.json || true
+          jq -r '.. | objects | select(.ok == false and .title?) | "::error::failed::" + ((.path // []) | join("/")) + " :: " + .title' playwright-summary.json 2>/dev/null | head -40 || true
+          jq -r '.errors[]? | "::error::runner::" + ((.message // "") | gsub("\n"; " ") | .[0:400])' playwright-summary.json 2>/dev/null | head -5 || true
 
       - name: Upload Playwright HTML report
         if: always()
