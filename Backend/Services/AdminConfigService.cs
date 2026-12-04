@@ -44,6 +44,9 @@ public sealed class AdminConfigService(NpgsqlDataSource dataSource)
             """;
 
         await using var command = new NpgsqlCommand(sql, await dataSource.OpenConnectionAsync(cancellationToken));
+        // Disposing the command does not dispose the connection it was built
+        // with; without this the pooled connection is never returned.
+        await using var _conn = command.Connection;
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         if (!await reader.ReadAsync(cancellationToken))
         {
@@ -67,6 +70,9 @@ public sealed class AdminConfigService(NpgsqlDataSource dataSource)
             """;
 
         await using var command = new NpgsqlCommand(sql, await dataSource.OpenConnectionAsync(cancellationToken));
+        // Disposing the command does not dispose the connection it was built
+        // with; without this the pooled connection is never returned.
+        await using var _conn = command.Connection;
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         if (!await reader.ReadAsync(cancellationToken))
         {
@@ -87,6 +93,9 @@ public sealed class AdminConfigService(NpgsqlDataSource dataSource)
             """;
 
         await using var command = new NpgsqlCommand(sql, await dataSource.OpenConnectionAsync(cancellationToken));
+        // Disposing the command does not dispose the connection it was built
+        // with; without this the pooled connection is never returned.
+        await using var _conn = command.Connection;
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         if (!await reader.ReadAsync(cancellationToken))
         {
@@ -243,6 +252,9 @@ public sealed class AdminConfigService(NpgsqlDataSource dataSource)
 
         var departments = new List<string>();
         await using var command = new NpgsqlCommand(sql, await dataSource.OpenConnectionAsync(cancellationToken));
+        // Disposing the command does not dispose the connection it was built
+        // with; without this the pooled connection is never returned.
+        await using var _conn = command.Connection;
         command.Parameters.AddWithValue(Db.BigInt(organizationId));
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
@@ -260,6 +272,9 @@ public sealed class AdminConfigService(NpgsqlDataSource dataSource)
         const string sql = "SELECT id, value, label FROM \"ApprovalOption\" ORDER BY id ASC";
         var options = new List<ApprovalOptionDto>();
         await using var command = new NpgsqlCommand(sql, await dataSource.OpenConnectionAsync(cancellationToken));
+        // Disposing the command does not dispose the connection it was built
+        // with; without this the pooled connection is never returned.
+        await using var _conn = command.Connection;
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
         {
@@ -370,6 +385,9 @@ public sealed class AdminConfigService(NpgsqlDataSource dataSource)
         const string sql = "SELECT id, name, \"shortCode\" FROM \"Organization\" ORDER BY name ASC";
         var organizations = new List<OrganizationDto>();
         await using var command = new NpgsqlCommand(sql, await dataSource.OpenConnectionAsync(cancellationToken));
+        // Disposing the command does not dispose the connection it was built
+        // with; without this the pooled connection is never returned.
+        await using var _conn = command.Connection;
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
         {

@@ -59,26 +59,47 @@ async function waitForSidebar(page: Page) {
   } catch (error) {
     const state = await page.evaluate(async () => {
       const token = sessionStorage.getItem("e2e.auth.token");
-      let meStatus = "not-attempted";
-      let meBody = "";
+      // Probe three things at once: /me tells us whether identity resolved,
+      // /api/health tells us whether the backend is even up, and the rate
+      // limit headers say whether the per-IP budget was exhausted. Together
+      // they separate 429 (budget), 401 (token/JWKS), 403 (provisioning) and
+      // 500 (server fault) without needing signed-in CI logs.
+      const probe = async (path: string, headers: Record<string, string> = {}) => {
+        try {
+          const response = await fetch(path, { headers });
+          return {
+            status: String(response.status),
+            retryAfter: response.headers.get("retry-after"),
+            rateRemaining:
+              response.headers.get("ratelimit-remaining") ??
+              response.headers.get("x-ratelimit-remaining"),
+            body: (await response.text()).slice(0, 200),
+          };
+        } catch (err) {
+          return { status: `fetch-error ${(err as Error).message}`, retryAfter: null, rateRemaining: null, body: "" };
+        }
+      };
+      const me = await probe("/api/auth/me", token ? { Authorization: `Bearer ${token}` } : {});
+      const health = await probe("/api/health");
+      let jwks = "not-checked";
       try {
-        const response = await fetch("/api/auth/me", {
-          headers: token ? { Authorization: `Bearer ${token}` } : {},
-        });
-        meStatus = String(response.status);
-        meBody = (await response.text()).slice(0, 300);
+        // The provider is spawned by global-setup; if it died mid-run every
+        // later token fails validation and the whole suite fails identically.
+        await fetch("http://127.0.0.1:55439/discovery/v2.0/keys", { mode: "no-cors" });
+        jwks = "reachable";
       } catch (err) {
-        meStatus = `fetch-error ${(err as Error).message}`;
+        jwks = `unreachable ${(err as Error).message}`;
       }
       return {
+        me,
+        health,
+        jwks,
         href: location.href,
         hasToken: Boolean(token),
-        bodyText: (document.body?.innerText || "").replace(/\s+/g, " ").slice(0, 400),
-        meStatus,
-        meBody,
+        bodyText: (document.body?.innerText || "").replace(/\s+/g, " ").slice(0, 250),
       };
     });
-    throw new Error(`sidebar never rendered: ${JSON.stringify(state)} :: ${(error as Error).message}`);
+    throw new Error(`sidebar never rendered ${JSON.stringify(state)} :: ${(error as Error).message}`);
   }
 }
 

@@ -420,6 +420,7 @@ public sealed partial class DeclarationService
         }
 
         await using var command = new NpgsqlCommand(sql, await dataSource.OpenConnectionAsync(cancellationToken));
+        await using var _conn = command.Connection;
         if (organizationId is not null)
         {
             command.Parameters.AddWithValue(organizationId.Value);
@@ -446,6 +447,7 @@ public sealed partial class DeclarationService
 
         sql += " ORDER BY \"month\" ASC";
         await using var command = new NpgsqlCommand(sql, await dataSource.OpenConnectionAsync(cancellationToken));
+        await using var _conn = command.Connection;
         if (organizationId is not null)
         {
             command.Parameters.AddWithValue(organizationId.Value);
@@ -471,6 +473,7 @@ public sealed partial class DeclarationService
         }
 
         await using var command = new NpgsqlCommand(sql, await dataSource.OpenConnectionAsync(cancellationToken));
+        await using var _conn = command.Connection;
         if (organizationId is not null)
         {
             command.Parameters.AddWithValue(organizationId.Value);

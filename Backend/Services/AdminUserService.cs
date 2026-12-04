@@ -85,6 +85,7 @@ public sealed class AdminUserService(NpgsqlDataSource dataSource, IConfiguration
 
         var users = new List<AdminUserDto>();
         await using var command = new NpgsqlCommand(sql, await dataSource.OpenConnectionAsync(cancellationToken));
+        await using var _conn = command.Connection;
         command.Parameters.AddWithValue(Db.Text(likePattern));
         command.Parameters.AddWithValue(Db.BigInt(numericSearch));
         command.Parameters.AddWithValue(Db.Text(storedRole));
@@ -102,6 +103,7 @@ public sealed class AdminUserService(NpgsqlDataSource dataSource, IConfiguration
     public async Task<AdminUserDto?> GetUserAsync(long id, CancellationToken cancellationToken)
     {
         await using var command = new NpgsqlCommand(UserResponseSql, await dataSource.OpenConnectionAsync(cancellationToken));
+        await using var _conn = command.Connection;
         command.Parameters.AddWithValue(id);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         return await reader.ReadAsync(cancellationToken) ? ReadUserDto(reader) : null;

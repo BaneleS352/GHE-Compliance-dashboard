@@ -59,6 +59,13 @@ export default defineConfig({
         ASPNETCORE_ENVIRONMENT: "Development",
         ASPNETCORE_URLS: API_URL,
         DATABASE_URL: TEST_DATABASE_URL,
+        // The whole browser suite reaches the API through one vite proxy, so
+        // it shares a single IP partition. The production default (1000 per
+        // 15 minutes) is a per-deployment budget for many real clients and
+        // would throttle a 66-test serial run; this is the documented
+        // single-peer-IP escape hatch (see NodejsBackend/src/index.ts) and
+        // does not weaken any assertion, since throttling is not under test.
+        RATE_LIMIT_MAX: "100000",
         CORS_ORIGIN: WEB_URL,
         OIDC_AUTHORITY: TEST_JWKS_URL,
         OIDC_ISSUER: TEST_JWKS_URL,
