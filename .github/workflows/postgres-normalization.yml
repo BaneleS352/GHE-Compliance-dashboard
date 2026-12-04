@@ -86,10 +86,14 @@ jobs:
 
       - name: Run Playwright tests
         working-directory: Enterprise Compliance Platform
-        run: npx playwright test --retries=0 --trace=retain-on-failure --reporter=list,json
+        # list+json+html: the config default is list+html; the CLI reporter list
+        # replaces it, so html must be re-listed to keep the report artifact.
+        # The JSON summary must land in this working directory because the
+        # annotation step below resolves the bare filename from the same cwd.
+        run: npx playwright test --retries=0 --trace=retain-on-failure --reporter=list,json,html
         env:
           E2E_PG_DATABASE_URL: postgresql://ghe_user:ghe_password@localhost:5432/ghe_e2e?schema=public
-          PLAYWRIGHT_JSON_OUTPUT_NAME: ../playwright-summary.json
+          PLAYWRIGHT_JSON_OUTPUT_NAME: playwright-summary.json
 
       - name: Emit Playwright results as annotations
         if: always()

@@ -51,12 +51,27 @@ jobs:
         run: npm ci
 
       - name: Create empty PostgreSQL smoke database
-        run: psql "$POSTGRES_MAINTENANCE_URL" -v ON_ERROR_STOP=1 -c 'CREATE DATABASE ghe_smoke;'
+        run: |
+          if ! create_out=$(psql "$POSTGRES_MAINTENANCE_URL" -v ON_ERROR_STOP=1 -c 'CREATE DATABASE ghe_smoke;' 2>&1); then
+            echo "::error::smoke-create-exit=$? :: ${create_out:0:500}"
+            exit 1
+          fi
 
       - name: Verify smoke database is empty
         run: |
-          table_count=$(psql "$POSTGRES_MAINTENANCE_URL" -d ghe_smoke -Atqc "SELECT count(*) FROM pg_catalog.pg_tables WHERE schemaname = 'public';")
-          test "$table_count" = "0"
+          set +e
+          table_count=$(psql "$POSTGRES_MAINTENANCE_URL" -d ghe_smoke -Atqc "SELECT count(*) FROM pg_catalog.pg_tables WHERE schemaname = 'public';" 2>&1)
+          rc=$?
+          set -e
+          echo "psql exit=$rc output=[$table_count]"
+          if [ "$rc" -ne 0 ]; then
+            echo "::error::smoke-empty-psql-exit=$rc :: ${table_count:0:500}"
+            echo "::error::pg-isready::$(pg_isready -h localhost -p 5432 2>&1 | head -c 300)"
+            echo "::error::databases::$(psql "$POSTGRES_MAINTENANCE_URL" -Atqc 'SELECT datname FROM pg_database;' 2>&1 | head -c 500)"
+            echo "::error::server-version::$(psql "$POSTGRES_MAINTENANCE_URL" -Atqc 'SHOW server_version;' 2>&1 | head -c 200)"
+            exit "$rc"
+          fi
+          test "$table_count" = "0" || { echo "::error::smoke-not-empty-count::$table_count"; exit 1; }
 
       - name: Run PostgreSQL integration checks
         run: npm run pg:test

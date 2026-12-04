@@ -104,13 +104,18 @@ describe("HIS staff profile sync", () => {
       graphAccessToken: "graph-token",
     });
 
-    expect(fetchStub).toHaveBeenCalledTimes(2);
+    // Graph identity lookup + the primary HIS lookup + the manager HIS
+    // re-verification: resolveManager re-verifies the manager against HIS
+    // before it will keep trusting the already-linked manager row.
+    expect(fetchStub).toHaveBeenCalledTimes(3);
     const graphUrl = new URL(fetchStub.mock.calls[0][0] as string);
     expect(graphUrl.href).toBe("https://graph.microsoft.com/v1.0/me?$select=id,employeeId");
     expect(fetchStub.mock.calls[0][1].headers.authorization).toBe("Bearer graph-token");
     const requestUrl = new URL(fetchStub.mock.calls[1][0] as string);
     expect(requestUrl.searchParams.get("employeeId")).toBe(employeeCodes.primary);
     expect(requestUrl.searchParams.has("name")).toBe(false);
+    const managerUrl = new URL(fetchStub.mock.calls[2][0] as string);
+    expect(managerUrl.searchParams.get("employeeId")).toBe(managerEmployeeCode);
     expect(created).toMatchObject({
       providerSubject: subject,
       providerIssuer: issuer,
@@ -149,19 +154,15 @@ describe("HIS staff profile sync", () => {
     expect(refreshed.staffProfileSyncedAt!.getTime()).toBeGreaterThanOrEqual(existing.staffProfileSyncedAt!.getTime());
   });
 
-  it("falls back to a minimal profile for ambiguous HIS results but blocks employee-code mismatches", async () => {
+  it("refuses ambiguous HIS results and blocks employee-code mismatches", async () => {
     const ambiguousSubject = "d2760938-d9b2-4f67-8c9d-7a8fca3b7f56";
     const ambiguousEmail = "staff-sync-ambiguous@example.test";
     mockResponses([staffRecord(), staffRecord({ employeeCode: employeeCodes.ambiguous })], { graphId: ambiguousSubject, employeeId: employeeCodes.ambiguous });
-    const minimal = await syncStaffProfile({ providerSubject: ambiguousSubject, claims: { email: ambiguousEmail, oid: ambiguousSubject }, graphAccessToken: "graph-token" });
-    expect(minimal).toMatchObject({
-      providerSubject: ambiguousSubject,
-      email: ambiguousEmail,
-      teamMemberNumber: employeeCodes.ambiguous,
-      position: "",
-      organizationId: null,
-      departmentId: null,
-    });
+    // Two HIS rows for one verified employee code are not a unique match, so no
+    // account may be provisioned for the subject.
+    await expect(syncStaffProfile({ providerSubject: ambiguousSubject, claims: { email: ambiguousEmail, oid: ambiguousSubject }, graphAccessToken: "graph-token" }))
+      .rejects.toMatchObject({ reason: "ambiguous" });
+    expect(await prisma.user.findUnique({ where: { providerSubject: ambiguousSubject } })).toBeNull();
 
     const mismatchSubject = "e38783a2-3b02-4c09-aacc-2ecbf69a04e8";
     const mismatchEmail = "staff-sync-mismatch@example.test";
@@ -174,7 +175,7 @@ describe("HIS staff profile sync", () => {
   it.each([
     { status: 404, subject: "c3c2c2a4-8f6e-41a9-9f3e-fb470dd8ca11", email: "staff-sync-miss@example.test", employeeId: employeeCodes.notFound, reason: "not_found" },
     { status: 503, subject: "7be768f6-d419-497a-a071-95f56efac402", email: "staff-sync-outage@example.test", employeeId: employeeCodes.unavailable, reason: "his_server_error" },
-  ])("keeps login profile creation available when HIS returns $status", async ({ status, subject: providerSubject, email: userEmail, employeeId, reason }) => {
+  ])("fails closed for an unprovisioned subject when HIS returns $status", async ({ status, subject: providerSubject, email: userEmail, employeeId, reason }) => {
     fetchStub.mockClear();
     fetchStub.mockImplementation(async (input: URL | string) => {
       const url = new URL(String(input));
@@ -185,14 +186,16 @@ describe("HIS staff profile sync", () => {
       });
     });
     const skipped = vi.fn();
-    const user = await syncStaffProfile({
+    // Without an existing linked row there is nothing to preserve, so the
+    // optional-failure path must not invent a minimal account.
+    await expect(syncStaffProfile({
       providerSubject,
       claims: { email: userEmail, oid: providerSubject },
       graphAccessToken: "graph-token",
       onProfileSyncSkipped: skipped,
-    });
-    expect(user).toMatchObject({ providerSubject, email: userEmail, teamMemberNumber: employeeId, organizationId: null });
+    })).rejects.toMatchObject({ reason });
     expect(skipped).toHaveBeenCalledWith(reason, undefined);
+    expect(await prisma.user.findUnique({ where: { providerSubject } })).toBeNull();
   });
 
   it("updates an existing profile's Team Member Code from verified Graph data when HIS is unavailable", async () => {

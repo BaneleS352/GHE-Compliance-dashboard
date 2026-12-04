@@ -5,6 +5,21 @@ import { prisma } from "../config/prisma";
 import { hashLocalPassword } from "../services/localAuth";
 import * as emailWorker from "../services/emailOutboxWorker";
 
+// /local/start provisions from HIS before it issues an OTP, and the fixture
+// admin has no live HIS record. Serve the exact row the route consumes so the
+// recovery flow is exercised without an upstream dependency; everything else
+// in staffProfileSync (error class, syncStaffProfile) stays real.
+vi.mock("../services/staffProfileSync", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../services/staffProfileSync")>();
+  return {
+    ...actual,
+    provisionStaffFromHIS: vi.fn(async () => {
+      const { prisma: db } = await import("../config/prisma");
+      return db.user.findUniqueOrThrow({ where: { id: 1n } });
+    }),
+  };
+});
+
 describe("local password recovery", () => {
   const app = buildApp();
   let emailBody = "";
