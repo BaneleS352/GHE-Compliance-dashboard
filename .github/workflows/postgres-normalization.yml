@@ -124,17 +124,34 @@ jobs:
           };
           walk(report.suites);
           const failed = specs.filter((spec) => spec.ok === false);
-          for (const spec of failed.slice(0, 60)) {
-            const messages = [];
+          const firstError = (spec) => {
             for (const test of spec.tests || []) {
               for (const result of test.results || []) {
-                if (result && result.error && result.error.message) messages.push(result.error.message);
+                if (result && result.error && result.error.message) return result.error.message;
               }
             }
-            const where = `${spec.file || "?"}${spec.line ? ":" + spec.line : ""}`;
-            emit(`failed::${where} :: ${spec.title}${messages.length ? " :: " + clean(messages[0]) : ""}`);
+            return "";
+          };
+          // GitHub keeps only about ten annotations per step, so every failure
+          // is first summarised into one grouped line; individual failures
+          // follow for readability of the most common cases.
+          const groups = new Map();
+          for (const spec of failed) {
+            const message = firstError(spec) || "(no error captured)";
+            const signature = message.replace(/\s+/g, " ").replace(/\d+/g, "N").trim().slice(0, 110);
+            const group = groups.get(signature) || { count: 0, example: `${spec.file}:${spec.line}` };
+            group.count += 1;
+            groups.set(signature, group);
           }
-          emit(`failed-count::${failed.length} of ${specs.length} specs`);
+          const digest = [...groups]
+            .sort((a, b) => b[1].count - a[1].count)
+            .map(([signature, group]) => `x${group.count} ${signature} [${group.example}]`)
+            .join(" || ");
+          emit(`digest::${failed.length}/${specs.length} failed :: ${digest}`.slice(0, 3000));
+          for (const spec of failed.slice(0, 8)) {
+            const where = `${spec.file || "?"}${spec.line ? ":" + spec.line : ""}`;
+            emit(`failed::${where} :: ${spec.title}${firstError(spec) ? " :: " + clean(firstError(spec)) : ""}`);
+          }
           PLAYWRIGHT_ANNOTATIONS
           rc=$?
           if [ "$rc" -ne 0 ]; then echo "::error::annotation-script-failed exit=$rc"; fi
