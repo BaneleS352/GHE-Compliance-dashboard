@@ -80,8 +80,8 @@ public sealed class WorkflowRuleService(NpgsqlDataSource dataSource)
         long ruleId;
         await using (var create = new NpgsqlCommand(
             """
-            INSERT INTO "WorkflowRule" (name, condition, priority)
-            VALUES ($1, $2, $3)
+            INSERT INTO "WorkflowRule" (name, condition, priority, "updatedAt")
+            VALUES ($1, $2, $3, now())
             RETURNING id
             """, connection, transaction))
         {
@@ -170,6 +170,8 @@ public sealed class WorkflowRuleService(NpgsqlDataSource dataSource)
         if (updates.Count > 0)
         {
             var setClause = string.Join(", ", updates.Select((update, index) => $"{update.Column} = ${index + 1}"));
+            // Prisma @updatedAt parity: every rule update refreshes the timestamp.
+            setClause += ", \"updatedAt\" = now()";
             await using var updateCommand = new NpgsqlCommand(
                 $"UPDATE \"WorkflowRule\" SET {setClause} WHERE id = ${updates.Count + 1} RETURNING id", connection, transaction);
             foreach (var update in updates)

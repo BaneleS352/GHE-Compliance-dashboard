@@ -389,8 +389,8 @@ public sealed class AdminConfigService(NpgsqlDataSource dataSource)
         var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var _ = connection;
         const string sql = """
-            INSERT INTO "Organization" (name, "shortCode")
-            VALUES ($1, $2)
+            INSERT INTO "Organization" (name, "shortCode", "updatedAt")
+            VALUES ($1, $2, now())
             RETURNING id, name, "shortCode"
             """;
 
@@ -420,7 +420,7 @@ public sealed class AdminConfigService(NpgsqlDataSource dataSource)
         var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var _ = connection;
         const string sql = """
-            UPDATE "Organization" SET name = $1, "shortCode" = $2
+            UPDATE "Organization" SET name = $1, "shortCode" = $2, "updatedAt" = now()
             WHERE id = $3
             RETURNING id, name, "shortCode"
             """;

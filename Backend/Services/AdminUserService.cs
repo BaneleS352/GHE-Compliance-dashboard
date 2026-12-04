@@ -150,8 +150,8 @@ public sealed class AdminUserService(NpgsqlDataSource dataSource, IConfiguration
             request.Department, request.OrganizationId, connection, transaction, cancellationToken);
 
         const string insertSql = """
-            INSERT INTO "User" (name, email, role, "isActive", "teamMemberNumber", position, "managerId", "organizationId", "departmentId")
-            VALUES ($1, $2, $3, true, $4, $5, $6, $7, $8)
+            INSERT INTO "User" (name, email, role, "isActive", "teamMemberNumber", position, "managerId", "organizationId", "departmentId", "updatedAt")
+            VALUES ($1, $2, $3, true, $4, $5, $6, $7, $8, now())
             RETURNING id
             """;
         long newId;
@@ -299,6 +299,8 @@ public sealed class AdminUserService(NpgsqlDataSource dataSource, IConfiguration
         }
 
         var setClause = string.Join(", ", updates.Select((update, index) => $"{update.Column} = ${index + 1}"));
+        // Prisma @updatedAt parity: every user update refreshes the timestamp.
+        setClause += $", \"updatedAt\" = now()";
         await using var updateCommand = new NpgsqlCommand(
             $"UPDATE \"User\" SET {setClause} WHERE id = ${updates.Count + 1}", connection, transaction);
         foreach (var update in updates)
@@ -628,8 +630,8 @@ public sealed class AdminUserService(NpgsqlDataSource dataSource, IConfiguration
 
         await using var create = new NpgsqlCommand(
             """
-            INSERT INTO "Department" (name, "organizationId")
-            VALUES ($1, $2)
+            INSERT INTO "Department" (name, "organizationId", "updatedAt")
+            VALUES ($1, $2, now())
             RETURNING id
             """, connection, transaction);
         create.Parameters.AddWithValue(clean);

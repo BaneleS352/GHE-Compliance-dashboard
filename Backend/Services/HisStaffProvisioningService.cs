@@ -176,6 +176,7 @@ public sealed class HisStaffProvisioningService(
                     "staffProfileSyncedAt" = now(), "staffTerminationDate" = $10,
                     "managerId" = $11,
                     "localAuthEnabled" = true,
+                    "updatedAt" = now(),
                     "passwordEnrollmentRequired" = CASE WHEN "passwordHash" IS NULL THEN true ELSE "passwordEnrollmentRequired" END
                 WHERE id = $12
                 RETURNING id, email, name, role, "localAuthEnabled", "isActive",
@@ -326,8 +327,8 @@ public sealed class HisStaffProvisioningService(
 
         await using var create = new NpgsqlCommand(
             """
-            INSERT INTO "Department" (name, "organizationId")
-            VALUES ($1, $2)
+            INSERT INTO "Department" (name, "organizationId", "updatedAt")
+            VALUES ($1, $2, now())
             RETURNING id
             """, connection);
         create.Parameters.AddWithValue(clean);

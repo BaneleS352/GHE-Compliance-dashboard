@@ -39,8 +39,8 @@ public static class AttachmentCleanupQueue
         }
 
         const string sql = """
-            INSERT INTO "AttachmentCleanupOutbox" ("storageReference")
-            VALUES ($1)
+            INSERT INTO "AttachmentCleanupOutbox" ("storageReference", "updatedAt")
+            VALUES ($1, now())
             ON CONFLICT ("storageReference") DO NOTHING
             """;
         await using var command = new NpgsqlCommand(sql, connection, transaction);

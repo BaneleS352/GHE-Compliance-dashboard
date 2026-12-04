@@ -259,7 +259,7 @@ public sealed class LocalAuthService(NpgsqlDataSource dataSource, LocalTokenIssu
 
         await using (var setUser = new NpgsqlCommand(
             """
-            UPDATE "User" SET "passwordHash" = $1, "passwordEnrollmentRequired" = false
+            UPDATE "User" SET "passwordHash" = $1, "passwordEnrollmentRequired" = false, "updatedAt" = now()
             WHERE id = $2 AND "localAuthEnabled" = true AND "isActive" = true
             """, connection, transaction))
         {
@@ -458,7 +458,7 @@ public sealed class LocalAuthService(NpgsqlDataSource dataSource, LocalTokenIssu
 
         await using (var setUser = new NpgsqlCommand(
             """
-            UPDATE "User" SET "passwordHash" = $1, "passwordEnrollmentRequired" = false WHERE id = $2
+            UPDATE "User" SET "passwordHash" = $1, "passwordEnrollmentRequired" = false, "updatedAt" = now() WHERE id = $2
               AND ("passwordEnrollmentRequired" = true OR "passwordHash" IS NULL)
               AND "localAuthEnabled" = true AND "isActive" = true
             RETURNING id, email, name, role
