@@ -98,11 +98,47 @@ jobs:
       - name: Emit Playwright results as annotations
         if: always()
         working-directory: Enterprise Compliance Platform
+        # Node instead of jq: the report schema is walked directly and the
+        # identical script can be validated locally. Per-test error messages
+        # are included because this repository is private, so the annotations
+        # are the only failure detail readable without signed-in logs.
         run: |
+          set +e
           if [ ! -f playwright-summary.json ]; then echo "::error::no playwright-summary.json produced"; exit 0; fi
-          jq -r '"::error::stats::expected=\(.stats.expected) unexpected=\(.stats.unexpected) skipped=\(.stats.skipped) flaky=\(.stats.flaky)"' playwright-summary.json || true
-          jq -r '.. | objects | select(.ok == false and .title?) | "::error::failed::" + ((.path // []) | join("/")) + " :: " + .title' playwright-summary.json 2>/dev/null | head -40 || true
-          jq -r '.errors[]? | "::error::runner::" + ((.message // "") | gsub("\n"; " ") | .[0:400])' playwright-summary.json 2>/dev/null | head -5 || true
+          node <<'PLAYWRIGHT_ANNOTATIONS'
+          const fs = require("fs");
+          const report = JSON.parse(fs.readFileSync("playwright-summary.json", "utf8"));
+          const stats = report.stats || {};
+          const clean = (value) => String(value).replace(/[\r\n]+/g, " ").trim().slice(0, 300);
+          const emit = (message) => console.log("::error::" + message);
+          emit(`stats::expected=${stats.expected} unexpected=${stats.unexpected} skipped=${stats.skipped} flaky=${stats.flaky}`);
+          for (const error of report.errors || []) {
+            if (error && error.message) emit(`runner::${clean(error.message)}`);
+          }
+          const specs = [];
+          const walk = (node) => {
+            if (!node || typeof node !== "object") return;
+            if (Array.isArray(node)) { node.forEach(walk); return; }
+            if (Array.isArray(node.specs)) specs.push(...node.specs);
+            Object.values(node).forEach(walk);
+          };
+          walk(report.suites);
+          const failed = specs.filter((spec) => spec.ok === false);
+          for (const spec of failed.slice(0, 60)) {
+            const messages = [];
+            for (const test of spec.tests || []) {
+              for (const result of test.results || []) {
+                if (result && result.error && result.error.message) messages.push(result.error.message);
+              }
+            }
+            const where = `${spec.file || "?"}${spec.line ? ":" + spec.line : ""}`;
+            emit(`failed::${where} :: ${spec.title}${messages.length ? " :: " + clean(messages[0]) : ""}`);
+          }
+          emit(`failed-count::${failed.length} of ${specs.length} specs`);
+          PLAYWRIGHT_ANNOTATIONS
+          rc=$?
+          if [ "$rc" -ne 0 ]; then echo "::error::annotation-script-failed exit=$rc"; fi
+          exit 0
 
       - name: Upload Playwright HTML report
         if: always()
