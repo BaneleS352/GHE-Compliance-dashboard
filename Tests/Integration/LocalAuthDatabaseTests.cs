@@ -73,9 +73,9 @@ public sealed class LocalAuthDatabaseTests
             """
             INSERT INTO "User"
                 (id, name, email, role, "teamMemberNumber", position, "localAuthEnabled",
-                 "passwordHash", "passwordEnrollmentRequired", "isActive")
+                 "passwordHash", "passwordEnrollmentRequired", "isActive", "updatedAt")
             VALUES ($1, 'Local Auth Test', 'local-auth-test@verify.test', 'teamMember',
-                    'LOCAL-9801', 'Analyst', true, 'unused', false, true)
+                    'LOCAL-9801', 'Analyst', true, 'unused', false, true, now())
             """, connection);
         seed.Parameters.AddWithValue(UserId);
         await seed.ExecuteNonQueryAsync();
@@ -156,7 +156,7 @@ public sealed class LocalAuthDatabaseTests
         Assert.That(exception!.StatusCode, Is.EqualTo(401));
     }
 
-    private static async Task<string> InsertChallengeAsync(string purpose, string code = "000000")
+    private static async Task<string> InsertChallengeAsync(string purpose, string code = ValidCode)
     {
         var id = Guid.NewGuid().ToString("N");
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(code))).ToLowerInvariant();

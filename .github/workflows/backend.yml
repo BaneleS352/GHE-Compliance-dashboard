@@ -66,9 +66,9 @@ jobs:
     name: ASP.NET backend checks
     runs-on: ubuntu-latest
     env:
-      # Cluster URL with CREATEDB rights; the test fixture derives disposable
+      # ADO.NET cluster connection string with CREATEDB rights; the test fixture derives disposable
       # databases (fresh deploy, unmigrated fail-closed, CLI evidence).
-      TEST_DATABASE_URL: postgresql://ghe_user:ghe_password@localhost:5432/postgres
+      TEST_DATABASE_URL: Host=localhost;Port=5432;Username=ghe_user;Password=ghe_password;Database=postgres
       DATABASE_MIGRATION_URL: postgresql://ghe_user:ghe_password@localhost:5432/ghe_dotnet_migration_cli
     services:
       postgres:

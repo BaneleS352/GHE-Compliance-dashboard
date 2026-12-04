@@ -37,6 +37,11 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v4
 
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
@@ -47,11 +52,27 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install document-protection sidecars
-        working-directory: NodejsBackend
-        run: python -m pip install --no-cache-dir -r requirements.txt
+      - name: Build ASP.NET API for browser tests
+        run: dotnet build Backend/Backend.csproj --configuration Release --nologo
 
-      - name: Install backend dependencies
+      - name: Create and trust ephemeral SMTP test certificate
+        shell: bash
+        run: |
+          cert="$RUNNER_TEMP/ghe-e2e-smtp.crt"
+          key="$RUNNER_TEMP/ghe-e2e-smtp.key"
+          openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 1 \
+            -keyout "$key" -out "$cert" -subj "/CN=127.0.0.1" \
+            -addext "subjectAltName=IP:127.0.0.1"
+          chmod 600 "$key"
+          sudo install -m 0644 "$cert" /usr/local/share/ca-certificates/ghe-e2e-smtp.crt
+          sudo update-ca-certificates
+          echo "GHE_E2E_SMTP_CERT=$cert" >> "$GITHUB_ENV"
+          echo "GHE_E2E_SMTP_KEY=$key" >> "$GITHUB_ENV"
+
+      - name: Install document-protection sidecars
+        run: python -m pip install --no-cache-dir -r Backend/DocumentProtection/requirements.txt
+
+      - name: Install temporary Node test fixture tools
         working-directory: NodejsBackend
         run: npm ci
 

@@ -11,7 +11,7 @@ superseded runs for the same ref and calls four gates:
 | Backend | `backend.yml` | Installs Node and Python document-protection dependencies; runs the backend Vitest suite and TypeScript/Prisma build. |
 | PostgreSQL | `database.yml` | Uses an ephemeral PostgreSQL 16 service for integration checks, backend build, and clean-database smoke checks. |
 | Frontend | `frontend.yml` | Runs typecheck, quality gate, Vitest, and production Vite build. |
-| Browser | `postgres-normalization.yml` | Migrates and seeds a fresh PostgreSQL service, starts the throwaway JWKS provider and app servers, and runs desktop/mobile Playwright flows including developer quick login. |
+| Browser | `postgres-normalization.yml` | Builds the ASP.NET API, creates an ephemeral SMTP TLS certificate trusted by the runner, runs ASP.NET's deployment migration job, and then uses the temporary Node seed/JWKS fixture plus HTTPS HIS and STARTTLS SMTP stubs to run desktop/mobile Playwright flows against the ASP.NET API. The new target is not accepted until CI runs it green; historical browser results ran against Node. |
 
 `docker.yml` runs on pushes or pull requests to any branch when Docker inputs
 change, and can also be started manually.

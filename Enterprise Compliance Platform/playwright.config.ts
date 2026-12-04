@@ -1,4 +1,6 @@
 import { defineConfig, devices } from "@playwright/test";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const TEST_JWKS_URL = process.env.E2E_JWKS_URL || "http://127.0.0.1:55439";
 const TEST_EMAIL_CAPTURE_URL = process.env.E2E_EMAIL_CAPTURE_URL || "http://127.0.0.1:55444";
@@ -7,6 +9,7 @@ const API_PORT = process.env.E2E_API_PORT || "3001";
 const WEB_PORT = process.env.E2E_WEB_PORT || "5173";
 const API_URL = `http://127.0.0.1:${API_PORT}`;
 const WEB_URL = `http://localhost:${WEB_PORT}`;
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 export default defineConfig({
   testDir: "./e2e",
@@ -43,18 +46,18 @@ export default defineConfig({
   ],
   webServer: [
     {
-      command: "npx tsx src/index.ts",
-      cwd: "../NodejsBackend",
+      command: `dotnet run --no-launch-profile --project "${resolve(REPO_ROOT, "Backend/Backend.csproj")}" --configuration Release --no-build`,
+      cwd: REPO_ROOT,
       port: Number(API_PORT),
       timeout: 30000,
       reuseExistingServer: false,
-      // The API validates bearer tokens against this throwaway provider
-      // (booted by e2e/global-setup.ts); e2e specs mint per-user tokens
-      // from it. Use the same isolated database global setup migrated and
-      // seeded; otherwise the backend silently falls back to NodejsBackend/.env.
+      // The API validates bearer tokens against the isolated OIDC test
+      // provider and connects only to the disposable PostgreSQL database
+      // prepared by e2e/global-setup.ts.
       env: {
+        ASPNETCORE_ENVIRONMENT: "Development",
+        ASPNETCORE_URLS: API_URL,
         DATABASE_URL: TEST_DATABASE_URL,
-        PORT: API_PORT,
         CORS_ORIGIN: WEB_URL,
         OIDC_AUTHORITY: TEST_JWKS_URL,
         OIDC_ISSUER: TEST_JWKS_URL,
@@ -62,7 +65,15 @@ export default defineConfig({
         OIDC_ALLOWED_CLIENT_IDS: "test-spa-client-id",
         OIDC_REQUIRED_SCOPE: "access_as_user",
         LOCAL_AUTH_ENABLED: "true",
-        EMAIL_API: `${TEST_EMAIL_CAPTURE_URL}/messages`,
+        SMTP_HOST: "127.0.0.1",
+        SMTP_PORT: process.env.E2E_SMTP_PORT || "2525",
+        SMTP_FROM: "ghe-e2e@example.invalid",
+        HIS_BASE_URL: `https://127.0.0.1:${process.env.E2E_HIS_PORT || "55446"}/staff`,
+        HIS_ALLOWED_HOSTS: "127.0.0.1",
+        HIS_TOKEN: "ghe-e2e-test-token",
+        STAFF_BRANCH_ORG_MAP: JSON.stringify({ HOLLYWOODBETS: "HB" }),
+        GHE_PROTECT_PYTHON: process.env.E2E_PROTECT_PYTHON || (process.platform === "win32" ? "python" : "python3"),
+        GHE_PROTECT_SCRIPT: resolve(REPO_ROOT, "Backend/DocumentProtection/protect_document.py"),
         AZURITE_CONNECTION_STRING: process.env.AZURITE_CONNECTION_STRING || "",
         AZURITE_CONTAINER: process.env.E2E_AZURITE_CONTAINER || "ghe-e2e",
       },

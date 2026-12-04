@@ -121,8 +121,8 @@ public sealed partial class DeclarationService
 
         await using var create = new NpgsqlCommand(
             """
-            INSERT INTO "Counterparty" (name, "organizationId", "contactName")
-            VALUES ($1, $2, $3)
+            INSERT INTO "Counterparty" (name, "organizationId", "contactName", "updatedAt")
+            VALUES ($1, $2, $3, now())
             """, connection, transaction);
         create.Parameters.AddWithValue(clean);
         create.Parameters.AddWithValue(Db.BigInt(organizationId));
@@ -348,8 +348,8 @@ public sealed partial class DeclarationService
             const string insertSql = """
                 INSERT INTO "Declaration"
                     (id, type, value, status, priority, "organizationId", "eventDate", "submittedAt",
-                     "declarerUserId", "currentApproverUserId", "counterpartyId")
-                VALUES ($1, $2, $3, 'Draft', $4, $5, $6, $7, $8, $9, $10)
+                     "declarerUserId", "currentApproverUserId", "counterpartyId", "updatedAt")
+                VALUES ($1, $2, $3, 'Draft', $4, $5, $6, $7, $8, $9, $10, now())
                 RETURNING "declarationPk"
                 """;
             await using var insert = new NpgsqlCommand(insertSql, connection, transaction);

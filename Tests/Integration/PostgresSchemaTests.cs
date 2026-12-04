@@ -389,7 +389,10 @@ public sealed class PostgresSchemaTests
         NpgsqlDataSource dataSource, string sql, string description)
     {
         var result = await ExecuteScalarAsync(dataSource, sql);
-        Assert.That(result, Is.True, description);
+        var isTrue = result is bool boolean
+            ? boolean
+            : result is not null && Convert.ToInt64(result, System.Globalization.CultureInfo.InvariantCulture) > 0;
+        Assert.That(isTrue, Is.True, description);
     }
 
     private static async Task<object?> ExecuteScalarAsync(NpgsqlDataSource dataSource, string sql)

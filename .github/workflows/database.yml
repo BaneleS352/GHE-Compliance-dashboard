@@ -75,7 +75,7 @@ jobs:
     name: ASP.NET migration ownership checks
     runs-on: ubuntu-latest
     env:
-      TEST_DATABASE_URL: postgresql://ghe_user:ghe_password@localhost:5432/postgres
+      TEST_DATABASE_URL: Host=localhost;Port=5432;Username=ghe_user;Password=ghe_password;Database=postgres
       DATABASE_MIGRATION_URL: postgresql://ghe_user:ghe_password@localhost:5432/ghe_dotnet_migration_cli
     services:
       postgres:

@@ -368,7 +368,8 @@ public sealed partial class WorkflowService
                 if (updateRule)
                 {
                     await using var updateRuleCommand = new NpgsqlCommand(
-                        "UPDATE \"WorkflowInstance\" SET \"ruleId\" = $1 WHERE id = $2", connection, transaction);
+                        "UPDATE \"WorkflowInstance\" SET \"ruleId\" = $1, \"updatedAt\" = now() WHERE id = $2",
+                        connection, transaction);
                     updateRuleCommand.Parameters.AddWithValue(Db.BigInt(ruleId));
                     updateRuleCommand.Parameters.AddWithValue(instanceId);
                     await updateRuleCommand.ExecuteNonQueryAsync(cancellationToken);
@@ -377,7 +378,7 @@ public sealed partial class WorkflowService
             else
             {
                 await using var createInstance = new NpgsqlCommand(
-                    "INSERT INTO \"WorkflowInstance\" (\"declarationPk\", \"ruleId\") VALUES ($1, $2) RETURNING id",
+                    "INSERT INTO \"WorkflowInstance\" (\"declarationPk\", \"ruleId\", \"updatedAt\") VALUES ($1, $2, now()) RETURNING id",
                     connection, transaction);
                 createInstance.Parameters.AddWithValue(declarationPk);
                 createInstance.Parameters.AddWithValue(Db.BigInt(ruleId));
@@ -390,14 +391,14 @@ public sealed partial class WorkflowService
             const string upsertSql = """
                 INSERT INTO "WorkflowInstanceStep"
                     ("instanceId", "declarationPk", "stepOrder", role, label, "assigneeId", "assigneeName",
-                     status, decision, notes, "decidedAt", "decidedById", "decidedByName")
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+                     status, decision, notes, "decidedAt", "decidedById", "decidedByName", "updatedAt")
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, now())
                 ON CONFLICT ("instanceId", "stepOrder") DO UPDATE SET
                     role = EXCLUDED.role, label = EXCLUDED.label,
                     "assigneeId" = EXCLUDED."assigneeId", "assigneeName" = EXCLUDED."assigneeName",
                     status = EXCLUDED.status, decision = EXCLUDED.decision, notes = EXCLUDED.notes,
                     "decidedAt" = EXCLUDED."decidedAt", "decidedById" = EXCLUDED."decidedById",
-                    "decidedByName" = EXCLUDED."decidedByName"
+                    "decidedByName" = EXCLUDED."decidedByName", "updatedAt" = now()
                 """;
             await using var upsert = new NpgsqlCommand(upsertSql, connection, transaction);
             upsert.Parameters.AddWithValue(instanceId);

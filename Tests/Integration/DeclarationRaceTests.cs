@@ -100,21 +100,21 @@ public sealed class DeclarationRaceTests
     private static async Task SeedAsync(NpgsqlDataSource dataSource)
     {
         const string seedSql = """
-            INSERT INTO "Organization" (id, name, "shortCode")
-            VALUES (9001, 'Verify Org', 'VO') ON CONFLICT (id) DO NOTHING;
+            INSERT INTO "Organization" (id, name, "shortCode", "updatedAt")
+            VALUES (9001, 'Verify Org', 'VO', now()) ON CONFLICT (id) DO NOTHING;
 
-            INSERT INTO "Department" (id, "organizationId", name)
-            VALUES (9201, 9001, 'Marketing'), (9202, 9001, 'HR')
+            INSERT INTO "Department" (id, "organizationId", name, "updatedAt")
+            VALUES (9201, 9001, 'Marketing', now()), (9202, 9001, 'HR', now())
             ON CONFLICT (id) DO NOTHING;
 
             INSERT INTO "User" (id, name, email, role, "isActive", "teamMemberNumber",
-                                position, "organizationId", "departmentId", "managerId")
+                                position, "organizationId", "departmentId", "managerId", "updatedAt")
             VALUES
-                (9101, 'Admin One', 'admin9001@verify.test', 'admin', true, 'A-9001', 'Administrator', 9001, 9201, NULL),
-                (9102, 'Line Manager', 'lm9001@verify.test', 'approver', true, 'A-9002', 'Line Manager', 9001, 9201, NULL),
-                (9103, 'Team Member', 'tm9001@verify.test', 'teamMember', true, 'T-9003', 'Analyst', 9001, 9201, 9102),
-                (9104, 'HR Approver', 'hr9001@verify.test', 'approver', true, 'A-9004', 'HR Officer', 9001, 9202, NULL),
-                (9151, 'Admin Two', 'admin9151@verify.test', 'admin', true, 'A-9151', 'Administrator', 9001, 9201, NULL)
+                (9101, 'Admin One', 'admin9001@verify.test', 'admin', true, 'A-9001', 'Administrator', 9001, 9201, NULL, now()),
+                (9102, 'Line Manager', 'lm9001@verify.test', 'approver', true, 'A-9002', 'Line Manager', 9001, 9201, NULL, now()),
+                (9103, 'Team Member', 'tm9001@verify.test', 'teamMember', true, 'T-9003', 'Analyst', 9001, 9201, 9102, now()),
+                (9104, 'HR Approver', 'hr9001@verify.test', 'approver', true, 'A-9004', 'HR Officer', 9001, 9202, NULL, now()),
+                (9151, 'Admin Two', 'admin9151@verify.test', 'admin', true, 'A-9151', 'Administrator', 9001, 9201, NULL, now())
             ON CONFLICT (id) DO NOTHING;
 
             INSERT INTO "SystemConfig" (id, "highValueThreshold", "mediumValueThreshold",
@@ -129,8 +129,8 @@ public sealed class DeclarationRaceTests
                    ('opt-return', 'return', 'Returned')
             ON CONFLICT (id) DO NOTHING;
 
-            INSERT INTO "WorkflowRule" (id, name, condition, priority)
-            VALUES (1, 'Standard approval', 'gift', 1), (2, 'High value approval', 'gift', 2)
+            INSERT INTO "WorkflowRule" (id, name, condition, priority, "updatedAt")
+            VALUES (1, 'Standard approval', 'gift', 1, now()), (2, 'High value approval', 'gift', 2, now())
             ON CONFLICT (id) DO NOTHING;
 
             INSERT INTO "WorkflowRuleStep" ("ruleId", "order", role, label)
@@ -297,7 +297,7 @@ public sealed class DeclarationRaceTests
                     new UpdateDeclarationRequest(
                         Value: System.Text.Json.JsonDocument.Parse("300").RootElement,
                         Type: null, Counterparty: null, Submitted: null, ApproverId: null,
-                        Priority: null, Description: "edited", Relationship: null,
+                        Priority: "low", Description: "edited", Relationship: null,
                         ReceivedGiven: null, From: null, ContactPerson: null,
                         BiddingProcess: null, ContractNegotiation: null, Occasion: null,
                         Date: null, Instances: null, PublicOfficial: null,

@@ -1,79 +1,12 @@
 import { execFileSync, spawn } from "child_process";
-import { createServer } from "node:http";
+import { createServer as createHttpsServer } from "node:https";
 import { createConnection } from "node:net";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
-
-interface CapturedEmail {
-  toEmail: string;
-  emailSubject: string;
-  emailBody: string;
-  receivedAt: string;
-}
-
-async function startEmailCapture(): Promise<{
-  baseUrl: string;
-  close: () => Promise<void>;
-}> {
-  const url = new URL(process.env.E2E_EMAIL_CAPTURE_URL || "http://127.0.0.1:55444");
-  const port = Number(url.port || 80);
-  const messages: CapturedEmail[] = [];
-  const server = createServer((request, response) => {
-    response.setHeader("content-type", "application/json");
-    if (request.method === "GET" && request.url === "/messages") {
-      response.end(JSON.stringify(messages));
-      return;
-    }
-    if (request.method === "DELETE" && request.url === "/messages") {
-      messages.length = 0;
-      response.end(JSON.stringify({ cleared: true }));
-      return;
-    }
-    if (request.method === "POST" && request.url === "/messages") {
-      let body = "";
-      request.setEncoding("utf8");
-      request.on("data", (chunk: string) => { body += chunk; });
-      request.on("end", () => {
-        try {
-          const parsed = JSON.parse(body) as Partial<CapturedEmail>;
-          if (typeof parsed.toEmail !== "string" || typeof parsed.emailSubject !== "string" || typeof parsed.emailBody !== "string") {
-            response.statusCode = 400;
-            response.end(JSON.stringify({ error: "Invalid email message" }));
-            return;
-          }
-          messages.push({
-            toEmail: parsed.toEmail,
-            emailSubject: parsed.emailSubject,
-            emailBody: parsed.emailBody,
-            receivedAt: new Date().toISOString(),
-          });
-          if (messages.length > 50) messages.shift();
-          response.end(JSON.stringify({ messageId: `e2e-${messages.length}` }));
-        } catch {
-          response.statusCode = 400;
-          response.end(JSON.stringify({ error: "Invalid JSON" }));
-        }
-      });
-      return;
-    }
-    response.statusCode = 404;
-    response.end(JSON.stringify({ error: "Not found" }));
-  });
-  await new Promise<void>((resolveListening, reject) => {
-    server.once("error", reject);
-    server.listen(port, "127.0.0.1", resolveListening);
-  });
-  return {
-    baseUrl: `http://127.0.0.1:${port}`,
-    close: () => new Promise<void>((resolveClosed) => {
-      server.close(() => resolveClosed());
-      server.closeAllConnections();
-    }),
-  };
-}
 
 async function assertAzuriteReady(): Promise<void> {
   const connectionString = process.env.AZURITE_CONNECTION_STRING || "";
@@ -100,10 +33,70 @@ async function assertAzuriteReady(): Promise<void> {
   });
 }
 
+async function startHisFixture(certPath: string, keyPath: string): Promise<{
+  close: () => Promise<void>;
+}> {
+  const port = Number(process.env.E2E_HIS_PORT || 55446);
+  const server = createHttpsServer({
+    cert: readFileSync(certPath),
+    key: readFileSync(keyPath),
+  }, (request, response) => {
+    response.setHeader("content-type", "application/json");
+    const requestUrl = new URL(request.url || "/", `https://127.0.0.1:${port}`);
+    const employeeCode = requestUrl.searchParams.get("employeeId") || requestUrl.searchParams.get("employeeCode");
+    if (request.method !== "GET" || requestUrl.pathname !== "/staff" ||
+        request.headers.authorization !== "Bearer ghe-e2e-test-token") {
+      response.statusCode = 404;
+      response.end(JSON.stringify({ success: false, data: [] }));
+      return;
+    }
+    const profiles: Record<string, Record<string, string>> = {
+      "HB-204478": {
+        employeeCode: "HB-204478",
+        fullName: "Nomvula Dlamini",
+        email: "nomvula@hb.co.za",
+        departmentName: "Marketing",
+        jobTitle: "Senior Brand Manager",
+        branchName: "HOLLYWOODBETS",
+        managerEmployeeCode: "HB-10001",
+      },
+      "HB-10001": {
+        employeeCode: "HB-10001",
+        fullName: "Sipho Nkosi",
+        email: "sipho@hb.co.za",
+        departmentName: "Marketing",
+        jobTitle: "Line Manager",
+        branchName: "HOLLYWOODBETS",
+        managerEmployeeCode: "",
+      },
+    };
+    const profile = employeeCode ? profiles[employeeCode] : undefined;
+    if (!profile) {
+      response.end(JSON.stringify({ success: false, data: [] }));
+      return;
+    }
+    response.end(JSON.stringify({
+      success: true,
+      data: [{ ...profile, employmentStatus: "Active", employmentType: "Permanent" }],
+    }));
+  });
+  await new Promise<void>((resolveListening, reject) => {
+    server.once("error", reject);
+    server.listen(port, "127.0.0.1", resolveListening);
+  });
+  return {
+    close: () => new Promise<void>((resolveClosed, reject) => {
+      server.close((error) => error ? reject(error) : resolveClosed());
+      server.closeAllConnections();
+    }),
+  };
+}
+
 // Playwright E2E runs against PostgreSQL (numeric identifier cutover —
 // SQLite is no longer supported). Provide a dedicated database via
 // E2E_PG_DATABASE_URL (CI) or DATABASE_URL (local `docker compose up -d db`).
 async function globalSetup() {
+  const repoRoot = resolve(__dirname, "../..");
   const backendDir = resolve(__dirname, "../../NodejsBackend");
   const pgUrl = process.env.E2E_PG_DATABASE_URL || process.env.DATABASE_URL || "";
   if (!pgUrl.startsWith("postgres")) {
@@ -127,13 +120,29 @@ async function globalSetup() {
   await assertAzuriteReady();
   const prismaBin = resolve(backendDir, "node_modules/prisma/build/index.js");
   const tsxBin = resolve(backendDir, "node_modules/tsx/dist/cli.mjs");
-  execFileSync(process.execPath, [prismaBin, "migrate", "deploy"], { cwd: backendDir, stdio: "inherit", env });
-  execFileSync(process.execPath, [tsxBin, "src/seed.ts"], { cwd: backendDir, stdio: "inherit", env });
-  const emailCapture = await startEmailCapture();
+  const migrationEnv = {
+    ...env,
+    ASPNETCORE_ENVIRONMENT: "Development",
+    DATABASE_MIGRATION_URL: pgUrl,
+  };
+  execFileSync("dotnet", [
+    "run", "--no-launch-profile", "--project", resolve(repoRoot, "Backend/Backend.csproj"),
+    "--configuration", "Release", "--no-build", "--", "--migrate",
+  ], { cwd: repoRoot, stdio: "inherit", env: migrationEnv });
 
-  // Start the test identity provider through the backend's own tsx runtime.
-  // Invoke the local CLI directly so teardown kills the provider process, not
-  // an npx/cmd wrapper that can leave an orphaned listener behind.
+  // The seed remains a temporary migration fixture: it writes deterministic
+  // browser data and provider identity links after the .NET migration job has
+  // created the schema. It does not start or serve the Node API.
+  execFileSync(process.execPath, [tsxBin, "src/seed.ts"], { cwd: backendDir, stdio: "inherit", env });
+
+  // Until the provider itself is ported to .NET, use the Node test utility as
+  // an isolated OIDC/JWKS helper. The bearer tokens are validated by ASP.NET.
+  const smtpCert = process.env.GHE_E2E_SMTP_CERT;
+  const smtpKey = process.env.GHE_E2E_SMTP_KEY;
+  if (!smtpCert || !smtpKey || !existsSync(smtpCert) || !existsSync(smtpKey)) {
+    throw new Error("E2E requires the test-only SMTP TLS certificate and key from GHE_E2E_SMTP_CERT/GHE_E2E_SMTP_KEY");
+  }
+  const hisFixture = await startHisFixture(smtpCert, smtpKey);
   const jwksUrl = process.env.E2E_JWKS_URL || "http://127.0.0.1:55439";
   const jwksEndpoint = new URL("/discovery/v2.0/keys", jwksUrl);
   const jwksPort = jwksEndpoint.port || (jwksEndpoint.protocol === "https:" ? "443" : "80");
@@ -142,43 +151,72 @@ async function globalSetup() {
     env: { ...env, TEST_JWKS_PORT: jwksPort },
     stdio: "ignore",
   });
+  const emailProcess = spawn(process.execPath, [tsxBin, "src/scripts/local-email-emulator.ts"], {
+    cwd: backendDir,
+    env: {
+      ...env,
+      LOCAL_SMTP_PORT: process.env.E2E_SMTP_PORT || "2525",
+      LOCAL_EMAIL_INBOX_PORT: new URL(emailCaptureUrl).port || "80",
+      LOCAL_SMTP_TLS_CERT: smtpCert,
+      LOCAL_SMTP_TLS_KEY: smtpKey,
+    },
+    stdio: "ignore",
+  });
   let launchError: Error | undefined;
   jwksProcess.once("error", (error) => {
     launchError = error;
   });
+  emailProcess.once("error", (error) => {
+    launchError = error;
+  });
   const deadline = Date.now() + 30000;
   let providerReady = false;
+  let emailReady = false;
   try {
-    while (Date.now() < deadline) {
+    while (Date.now() < deadline && (!providerReady || !emailReady)) {
       if (launchError) throw launchError;
       if (jwksProcess.exitCode !== null || jwksProcess.signalCode !== null) {
         throw new Error(
           `Test JWKS provider exited (code ${jwksProcess.exitCode}, signal ${jwksProcess.signalCode})`
         );
       }
-      try {
-        const response = await fetch(jwksEndpoint);
-        if (response.ok) {
-          providerReady = true;
-          break;
-        }
-      } catch {
-        // The provider may need a moment to start listening.
+      if (emailProcess.exitCode !== null || emailProcess.signalCode !== null) {
+        throw new Error(
+          `Test SMTP/email helper exited (code ${emailProcess.exitCode}, signal ${emailProcess.signalCode})`
+        );
       }
+      if (!providerReady) {
+        try {
+          providerReady = (await fetch(jwksEndpoint)).ok;
+        } catch {
+          // The provider may need a moment to start listening.
+        }
+      }
+      if (!emailReady) {
+        try {
+          emailReady = (await fetch(`${emailCaptureUrl}/messages`)).ok;
+        } catch {
+          // The SMTP/email capture helper may need a moment to start.
+        }
+      }
+      if (providerReady && emailReady) break;
       await new Promise((resolve) => setTimeout(resolve, 250));
     }
     if (!providerReady) {
       throw new Error(`Test JWKS provider did not start at ${jwksEndpoint}`);
     }
+    if (!emailReady) throw new Error(`Test SMTP/email capture helper did not start at ${emailCaptureUrl}`);
   } catch (error) {
     jwksProcess.kill();
-    await emailCapture.close();
+    emailProcess.kill();
+    await hisFixture.close();
     throw error;
   }
 
   return async () => {
     jwksProcess.kill();
-    await emailCapture.close();
+    emailProcess.kill();
+    await hisFixture.close();
   };
 }
 

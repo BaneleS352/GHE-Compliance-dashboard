@@ -6,12 +6,11 @@ const EMAIL_CAPTURE_URL = process.env.E2E_EMAIL_CAPTURE_URL || "http://127.0.0.1
 const SEED_PASSWORD = "LocalDevPassword!2026";
 const ENROLLED_PASSWORD = "E2E-Enrolled-Password-2026";
 const RESET_PASSWORD = "E2E-Reset-Password-2026";
+const EMPLOYEE_CODE = "HB-204478";
 
 interface CapturedEmail {
-  toEmail: string;
-  emailSubject: string;
-  emailBody: string;
   receivedAt: string;
+  raw: string;
 }
 
 async function clearMessages() {
@@ -25,8 +24,8 @@ async function latestCode(subject: string): Promise<string> {
     const response = await fetch(`${EMAIL_CAPTURE_URL}/messages`);
     expect(response.ok).toBeTruthy();
     const messages = await response.json() as CapturedEmail[];
-    const message = [...messages].reverse().find((item) => item.emailSubject.includes(subject));
-    code = message?.emailBody.match(/code is (\d{6})/)?.[1] ?? "";
+    const message = [...messages].reverse().find((item) => item.raw.toLowerCase().includes(subject.toLowerCase()));
+    code = message?.raw.match(/code is (\d{6})/)?.[1] ?? "";
     return code;
   }, { timeout: 15000 }).not.toBe("");
   return code;
@@ -35,7 +34,7 @@ async function latestCode(subject: string): Promise<string> {
 async function openEmployeeSignIn(page: Page) {
   await page.goto("/", { waitUntil: "domcontentloaded" });
   await page.getByRole("button", { name: /Or sign in with your employee code/ }).click();
-  await page.getByLabel("Employee Code", { exact: true }).fill("ADM-001");
+  await page.getByLabel("Employee Code", { exact: true }).fill(EMPLOYEE_CODE);
   await page.getByLabel("Password", { exact: true }).fill(SEED_PASSWORD);
   await page.getByRole("button", { name: "Continue", exact: true }).click();
   await expect(page.getByLabel("Verification code", { exact: true })).toBeVisible();
@@ -76,7 +75,7 @@ test("employee-code OTP enrollment, recovery, and sign-out", async ({ page }) =>
 
   await page.getByRole("button", { name: /Or sign in with your employee code/ }).click();
   await page.getByRole("button", { name: "Forgot password?", exact: true }).click();
-  await page.getByLabel("Recovery employee code", { exact: true }).fill("ADM-001");
+  await page.getByLabel("Recovery employee code", { exact: true }).fill(EMPLOYEE_CODE);
   await page.getByRole("button", { name: "Send code", exact: true }).click();
   await expect(page.getByLabel("Recovery code", { exact: true })).toBeVisible();
   const resetCode = await latestCode("password reset verification code");
@@ -101,7 +100,7 @@ test("employee-code OTP enrollment, recovery, and sign-out", async ({ page }) =>
   await signOut(page);
 
   await page.getByRole("button", { name: /Or sign in with your employee code/ }).click();
-  await page.getByLabel("Employee Code", { exact: true }).fill("ADM-001");
+  await page.getByLabel("Employee Code", { exact: true }).fill(EMPLOYEE_CODE);
   await page.getByLabel("Password", { exact: true }).fill(RESET_PASSWORD);
   await page.getByRole("button", { name: "Continue", exact: true }).click();
   await expect(page.getByLabel("Verification code", { exact: true })).toBeVisible();
