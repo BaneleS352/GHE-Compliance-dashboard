@@ -7,6 +7,7 @@ import { existsSync, readFileSync } from "node:fs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
+const HIS_HOST = process.env.E2E_HIS_HOST === "localhost" ? "localhost" : "127.0.0.1";
 
 async function assertAzuriteReady(): Promise<void> {
   const connectionString = process.env.AZURITE_CONNECTION_STRING || "";
@@ -42,7 +43,7 @@ async function startHisFixture(certPath: string, keyPath: string): Promise<{
     key: readFileSync(keyPath),
   }, (request, response) => {
     response.setHeader("content-type", "application/json");
-    const requestUrl = new URL(request.url || "/", `https://127.0.0.1:${port}`);
+    const requestUrl = new URL(request.url || "/", `https://${HIS_HOST}:${port}`);
     const employeeCode = requestUrl.searchParams.get("employeeId") || requestUrl.searchParams.get("employeeCode");
     if (request.method !== "GET" || requestUrl.pathname !== "/staff" ||
         request.headers.authorization !== "Bearer ghe-e2e-test-token") {
@@ -82,7 +83,7 @@ async function startHisFixture(certPath: string, keyPath: string): Promise<{
   });
   await new Promise<void>((resolveListening, reject) => {
     server.once("error", reject);
-    server.listen(port, "127.0.0.1", resolveListening);
+    server.listen(port, HIS_HOST, resolveListening);
   });
   return {
     close: () => new Promise<void>((resolveClosed, reject) => {

@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 const TEST_JWKS_URL = process.env.E2E_JWKS_URL || "http://127.0.0.1:55439";
 const TEST_EMAIL_CAPTURE_URL = process.env.E2E_EMAIL_CAPTURE_URL || "http://127.0.0.1:55444";
 const TEST_DATABASE_URL = process.env.E2E_PG_DATABASE_URL || process.env.DATABASE_URL || "";
+const HIS_HOST = process.env.E2E_HIS_HOST === "localhost" ? "localhost" : "127.0.0.1";
 const API_PORT = process.env.E2E_API_PORT || "3001";
 const WEB_PORT = process.env.E2E_WEB_PORT || "5173";
 const API_URL = `http://127.0.0.1:${API_PORT}`;
@@ -68,8 +69,8 @@ export default defineConfig({
         SMTP_HOST: "127.0.0.1",
         SMTP_PORT: process.env.E2E_SMTP_PORT || "2525",
         SMTP_FROM: "ghe-e2e@example.invalid",
-        HIS_BASE_URL: `https://127.0.0.1:${process.env.E2E_HIS_PORT || "55446"}/staff`,
-        HIS_ALLOWED_HOSTS: "127.0.0.1",
+        HIS_BASE_URL: `https://${HIS_HOST}:${process.env.E2E_HIS_PORT || "55446"}/staff`,
+        HIS_ALLOWED_HOSTS: HIS_HOST,
         HIS_TOKEN: "ghe-e2e-test-token",
         STAFF_BRANCH_ORG_MAP: JSON.stringify({ HOLLYWOODBETS: "HB" }),
         GHE_PROTECT_PYTHON: process.env.E2E_PROTECT_PYTHON || (process.platform === "win32" ? "python" : "python3"),
