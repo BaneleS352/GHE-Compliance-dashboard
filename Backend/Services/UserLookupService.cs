@@ -24,8 +24,12 @@ public sealed class UserLookupService : IUserLookup
         _dataSource = dataSource;
         // Local permissions bind to the persisted issuer AND subject; email
         // and role claims are never the authority (plan §Stage 1 item 5).
-        _expectedIssuer = configuration["OIDC_ISSUER"] ?? configuration["OIDC_AUTHORITY"]
-            ?? throw new InvalidOperationException("OIDC issuer configuration is required.");
+        // Empty-string env values fall back like unset ones (Node || parity).
+        var issuer = configuration["OIDC_ISSUER"];
+        if (string.IsNullOrWhiteSpace(issuer)) issuer = configuration["OIDC_AUTHORITY"];
+        _expectedIssuer = string.IsNullOrWhiteSpace(issuer)
+            ? throw new InvalidOperationException("OIDC issuer configuration is required.")
+            : issuer;
     }
 
     public async Task<CurrentUser?> ResolveByProviderSubjectAsync(

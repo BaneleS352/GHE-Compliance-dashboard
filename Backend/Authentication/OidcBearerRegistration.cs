@@ -241,7 +241,7 @@ public static class OidcBearerRegistration
     {
         var authority = Required(configuration, "OIDC_AUTHORITY").Trim().TrimEnd('/');
         var audience = Required(configuration, "OIDC_AUDIENCE").Trim();
-        var issuer = (configuration["OIDC_ISSUER"] ?? authority).Trim();
+        var issuer = RequiredOrFallback(configuration, "OIDC_ISSUER", authority).Trim();
         var allowedClientIds = Required(configuration, "OIDC_ALLOWED_CLIENT_IDS")
             .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Distinct(StringComparer.Ordinal)
@@ -266,6 +266,15 @@ public static class OidcBearerRegistration
 
         return new OidcSettings(
             authority, audience, issuer, allowedClientIds, requiredScope, authorityUri, localAuthEnabled);
+    }
+
+    /// <summary>Node parity: an empty-string environment variable must fall
+    /// back like an unset one (process.env.X || fallback semantics); C#
+    /// null-coalescing does not treat "" as absent.</summary>
+    private static string RequiredOrFallback(IConfiguration configuration, string name, string fallback)
+    {
+        var value = configuration[name];
+        return string.IsNullOrWhiteSpace(value) ? fallback : value;
     }
 
     private static Uri ParseIdentityUrl(string value, string settingName)

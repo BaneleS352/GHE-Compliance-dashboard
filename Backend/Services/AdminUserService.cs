@@ -13,9 +13,22 @@ namespace Backend.Services;
 /// </summary>
 public sealed class AdminUserService(NpgsqlDataSource dataSource, IConfiguration configuration)
 {
-    private string OidcIssuer =>
-        configuration["OIDC_ISSUER"] ?? configuration["OIDC_AUTHORITY"]
-        ?? throw new InvalidOperationException("OIDC issuer configuration is required.");
+    private string OidcIssuer
+    {
+        get
+        {
+            // Empty-string env values must fall back like unset ones (Node
+            // process.env || semantics).
+            var issuer = configuration["OIDC_ISSUER"];
+            if (string.IsNullOrWhiteSpace(issuer)) issuer = configuration["OIDC_AUTHORITY"];
+            if (string.IsNullOrWhiteSpace(issuer))
+            {
+                throw new InvalidOperationException("OIDC issuer configuration is required.");
+            }
+
+            return issuer;
+        }
+    }
 
     private const string UserResponseSql = """
         SELECT u.id, u.name, u.email, u.role, u."isActive",
