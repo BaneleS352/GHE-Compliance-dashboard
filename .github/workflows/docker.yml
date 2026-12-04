@@ -78,43 +78,43 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Compose validate — config
+      - name: Compose validate â€” config
         run: docker compose config --quiet
 
-      - name: Compose validate — assertion STAFF_PROFILE_SYNC_ENABLED
+      - name: Compose validate â€” assertion STAFF_PROFILE_SYNC_ENABLED
         run: docker compose config --format json | jq -e '.services.backend.environment.STAFF_PROFILE_SYNC_ENABLED == "true"'
 
-      - name: Compose validate — assertion HIS_TOKEN
+      - name: Compose validate â€” assertion HIS_TOKEN
         run: docker compose config --format json | jq -e '.services.backend.environment.HIS_TOKEN == "ci-stub-must-not-forward-his-token"'
 
-      - name: Compose validate — assertion build context
+      - name: Compose validate â€” assertion build context
         run: docker compose config --format json | jq -e '.services.backend.build.context | endswith("Backend")'
 
-      - name: Compose validate — assertion email-worker removed
+      - name: Compose validate â€” assertion email-worker removed
         run: docker compose config --format json | jq -e '.services["email-worker"] == null'
 
-      - name: Compose validate — assertion schema-migrate credential
+      - name: Compose validate â€” assertion schema-migrate credential
         # The migration service is behind the schema-migrate profile; config
         # omits inactive-profile services unless the profile is enabled.
         run: docker compose --profile schema-migrate config --format json | jq -e '.services["schema-migrate"].environment.DATABASE_MIGRATION_URL != null'
 
-      - name: Compose build — frontend image
+      - name: Compose build â€” frontend image
         run: docker compose build --pull frontend
 
-      - name: Compose build — backend image
+      - name: Compose build â€” backend image
         run: docker compose build --pull backend
 
-      - name: Compose build — schema-migrate image
+      - name: Compose build â€” schema-migrate image
         run: docker compose --profile schema-migrate build --pull schema-migrate
 
-      - name: Stub compose validate — config
+      - name: Stub compose validate â€” config
         run: docker compose -p ghe-compliance-stub --env-file .env.docker-stub -f docker-compose.yml -f docker-compose.stub.yml config --quiet
 
-      - name: Stub compose validate — assertions
+      - name: Stub compose validate â€” assertions
         run: |
           docker compose -p ghe-compliance-stub --env-file .env.docker-stub -f docker-compose.yml -f docker-compose.stub.yml config --format json | jq -e '.services.backend.environment.STAFF_PROFILE_SYNC_ENABLED == "false" and .services.backend.environment.HIS_TOKEN == ""'
 
-      - name: Stub compose build — images
+      - name: Stub compose build â€” images
         run: docker compose -p ghe-compliance-stub --env-file .env.docker-stub -f docker-compose.yml -f docker-compose.stub.yml build --pull
 
       # Runtime smoke for the ASP.NET backend container: deploy the schema
@@ -136,19 +136,19 @@ jobs:
           DATABASE_URL: postgresql://ghe_user:ci-postgres-password@db:5432/ghe_compliance?schema=public
           DATABASE_MIGRATION_URL: postgresql://ghe_user:ci-postgres-password@db:5432/ghe_compliance?schema=public
 
-      - name: Smoke — backend container up
+      - name: Smoke â€” backend container up
         run: docker compose -p ghe-backend-smoke up -d --wait --wait-timeout 180 backend
         env:
           BACKEND_ENVIRONMENT: Development
 
-      - name: Smoke — backend diagnostics (annotations)
+      - name: Smoke â€” backend diagnostics (annotations)
         if: always()
         run: |
           echo "::error::container-state::$(docker inspect --format '{{.State.Status}} exit={{.State.ExitCode}} restarts={{.RestartCount}} health={{.State.Health.Status}}' ghe-backend-smoke-backend-1 2>&1 | head -c 900)"
           echo "::error::resolved-env::$(docker compose -p ghe-backend-smoke config --format json 2>&1 | jq -c '.services.backend.environment' | head -c 900)"
-          docker inspect ghe-backend-smoke-backend-1 --format '{{range .Config.Env}}{{println .}}{{end}}' 2>&1 | grep -E "OIDC|DATABASE|BACKEND_ENV" | while IFS= read -r line; do echo "::error::container-env::${line:0:400}"; done
+          docker logs ghe-backend-smoke-backend-1 --tail 10 2>&1 | while IFS= read -r line; do echo "::error::crash::${line:0:500}"; done
 
-      - name: Smoke — backend health endpoint
+      - name: Smoke â€” backend health endpoint
         run: curl --fail --silent --show-error http://localhost:3001/api/health | jq -e '.status == "ok"'
 
       - name: Show smoke stack logs on failure
