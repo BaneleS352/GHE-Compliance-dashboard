@@ -1,70 +1,50 @@
-# Docker deployment
+# Docker Guide
 
-The root `docker-compose.yml` runs the core services:
+## Current Compose services
 
-| Service | Container | Host | Purpose |
-|---|---:|---:|---|
-| `frontend` | 80 | 3000 | Vite build served by Nginx; proxies API requests |
-| `backend` | 3001 | 3001 | Express API |
-| `db` | 5432 | 5432 | PostgreSQL 16 |
-| `azurite` | 10000 | 10000 | Private attachment blob storage for local development |
+| Service/profile | Purpose |
+|---|---|
+| `frontend` | React SPA served by Nginx; proxies same-origin `/api` to ASP.NET |
+| `backend` | ASP.NET Core API on port 3001; runs email and attachment-cleanup hosted services |
+| `db` | PostgreSQL 16 |
+| `azurite` | Local/controlled-test blob storage; not the selected production provider |
+| `schema-migrate` profile | One-shot ASP.NET SQL migration job with a separate DDL connection |
+| `attachment-migration` profile | Temporary Node-based tool for legacy local-disk uploads; not an API service |
 
-The `email-worker` service is opt-in through the `email` profile. The
-`attachment-migration` profile is a one-time bridge for historical local-disk
-uploads; the API itself does not mount or read the legacy `uploads` volume.
-`pgdata` and `azurite_data` persist database and attachment data. `uploads` is
-retained only for the one-time migration. The compose file publishes local
-development ports and contains example credentials, so it is not a hardened
-internet-facing deployment configuration.
+The production attachment provider and hosting environment remain undecided. Treat the checked-in Compose topology as local or controlled-test configuration until those decisions and production security/operations checks are complete.
 
-Published ports bind to loopback by default. For remote users, place a TLS
-reverse proxy in front of the frontend; expose the frontend port explicitly
-only when required, and keep the API and database ports private.
+## Configure and start
 
-## Start
+Copy `.env.example` to `.env` and set database, Entra, frontend, and storage values. Never commit real credentials. Production database connections must verify TLS certificates; the local PostgreSQL container is non-TLS and therefore needs an explicitly nonproduction environment setting.
 
-For a real Entra configuration, copy `.env.example` to `.env` and replace
-its placeholders before building. For local sign-in without Entra, follow
-the isolated stub-stack instructions in `docs/DEPLOY.md`.
+Apply migrations as a separate step before starting the API:
 
-```bash
+```powershell
+docker compose --profile schema-migrate run --rm schema-migrate
 docker compose up -d --build
 docker compose ps
 docker compose logs -f backend
 ```
 
-Open <http://localhost:3000>. Health is at <http://localhost:3001/api/health>; Swagger UI is at <http://localhost:3001/api/docs>.
+The migration job uses `DATABASE_MIGRATION_URL`; the API uses `DATABASE_URL`. Provision separate credentials so only the migration job can change schema. API and worker startup do not migrate the database. The frontend is published on port 3000 and the API on port 3001 by default; both bind to loopback unless deliberately changed.
 
-To seed an empty database on first start, set `SEED_ON_BOOT=true` in the root
-`.env` before running Compose. The entrypoint uses `seed-if-empty`; it skips
-seeding when users, organizations, or declarations already exist.
+Health check: `GET /api/health`. It reports liveness, not full database, SMTP, HIS, or storage readiness. OpenAPI is development-only.
 
-The backend entrypoint runs `prisma migrate deploy` before starting — versioned
-migrations only, failing fast with no `db push` fallback — seeds an empty
-database only when `SEED_ON_BOOT=true`, then starts the API. The Prisma schema
-is PostgreSQL-native (BIGINT keys; no provider rewrite at build time).
-Pre-migration databases must use the one-time baseline procedure in
-`NodejsBackend/prisma/BASELINE.md` (see also
-`NodejsBackend/prisma/RETIREMENT.md` for the completed cutovers).
+## Local identity stub
 
-## Configuration and operations
+Use the opt-in `docker-compose.stub.yml` overlay and `.env.docker-stub` only for isolated local testing. The overlay uses a throwaway test issuer and isolated data. It must never be deployed or connected to production data. Confirm the current ASP.NET OIDC discovery/JWKS flow through the migration plan's test-provider acceptance gate.
 
-Replace OIDC settings, database credentials, and `CORS_ORIGIN` before
-deployment. `BACKEND_URL` controls the Nginx upstream and defaults to
-`http://backend:3001`. Attachments use the Azurite emulator in this Compose
-setup; it does not provide production cloud-storage durability or availability
-guarantees. Notifications are queued in PostgreSQL. To deliver them, enable
-`EMAIL_DELIVERY_ENABLED`, configure the `SMTP_*` settings, and run the optional
-email worker.
+## Legacy attachment migration
 
-```bash
-docker compose logs -f frontend backend db
+The opt-in `attachment-migration` profile builds the Node utility solely to copy historical local-disk uploads. It mounts the old `uploads` volume read-only and writes to the configured Azurite container. Inventory the source rows, verify copied bytes/references, and retain source files until recovery is no longer needed. Once all legacy rows are migrated and verified, remove this profile and the Node image dependency.
+
+## Data and production cautions
+
+`pgdata` and `azurite_data` are persistent volumes. Removing volumes destroys their data:
+
+```powershell
 docker compose down       # keeps volumes
-docker compose down -v    # destructive: removes PostgreSQL, Azurite, and legacy upload volumes
-docker compose build --no-cache
+docker compose down -v    # destructive: removes database, Azurite, and legacy upload volumes
 ```
 
-Use TLS and edge authentication, restrict CORS, back up PostgreSQL and Azurite
-data, and do not publicly expose database or blob ports in production. Replace
-the Azurite emulator with a supported production storage service before
-relying on cloud durability or availability.
+Do not expose PostgreSQL or Azurite ports publicly. Use a TLS reverse proxy and restrict trusted forwarded headers to known proxy ranges. Before production use, choose a supported attachment provider, define database/blob backup and restore, configure secret delivery and monitoring, and rehearse exclusive cutover/rollback. Never run Node and ASP.NET against the same live production database or route production traffic to both.

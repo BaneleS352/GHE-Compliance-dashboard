@@ -2,143 +2,48 @@
 
 Gift, Hospitality & Entertainment compliance declaration management system.
 
-## Structure
+## Current services
 
-| Directory | Description |
-|-----------|-------------|
-| `NodejsBackend/` | REST API (Express + Prisma + PostgreSQL) — port 3001 |
-| `Enterprise Compliance Platform/` | React frontend (Vite + TypeScript) — port 5173 (dev) / 80 (Docker) |
+| Path | Responsibility | Stack |
+|---|---|---|
+| `Backend/` | Current API and deployment-time PostgreSQL migration job | ASP.NET Core 10, SQL-first Npgsql |
+| `Enterprise Compliance Platform/` | Single-page application | React, Vite, TypeScript |
+| `NodejsBackend/` | Migration reference, remaining comparison tooling, and legacy attachment migration utility | Express, Prisma, PostgreSQL |
 
-## Quick Start
+The intended end state is ASP.NET as the only backend. Production must never run Node and ASP.NET against the same live database or split traffic between them. Node remains in the repository only until the retirement benchmark and remaining legacy-tool work are accepted. See [the migration plan](docs/ASP.NET-MIGRATION-PLAN.md) for current blockers and exit criteria.
 
-### Local development
+## Local development
 
-```bash
-dev.bat          # Starts both backend and frontend
-```
-
-Or start individually:
-
-```bash
-cd NodejsBackend
-npm install && npx prisma generate && npm run db:pg:up && npm run dev
-```
-
-```bash
-cd "Enterprise Compliance Platform"
-npm install && npm run dev
-```
-
-### Docker (production-like)
-
-```bash
-# Copy .env.example to .env and replace the Entra and database placeholders.
-cp .env.example .env
-# Set SEED_ON_BOOT=true for the first start of an empty database.
-docker compose up -d --build
-open http://localhost:3000
-```
-
-For local testing without Entra credentials, use the isolated stub stack
-documented in [`docs/DEPLOY.md`](./docs/DEPLOY.md#local-docker-stub-sign-in).
-It starts with a separate database volume and binds its ports to loopback.
+`dev.bat` builds and starts the ASP.NET API and React frontend. It still uses Node 22/npm for Azurite and test-provider helpers while those utilities are being retired; that does not start the Node API.
 
 ```powershell
-docker compose -p ghe-compliance-stub --env-file .env.docker-stub -f docker-compose.yml -f docker-compose.stub.yml up -d --build
+dev.bat
 ```
 
-Open `http://localhost:3002` and use **Quick login**.
+The API listens on port 3001 and the Vite frontend on port 5173. Configure local database, OIDC, Azurite, and optional integration settings in the root `.env` and frontend `.env.local`. Local employee authentication is available only when explicitly enabled outside Production.
 
 ## Docker
 
-A 3-container setup is defined in [`docker-compose.yml`](./docker-compose.yml):
+`docker-compose.yml` builds the ASP.NET API, frontend, PostgreSQL, and Azurite. The separate `schema-migrate` profile runs the ASP.NET deployment-time migration job; migrations do not run when the API starts. Email and attachment cleanup workers run inside the API process.
 
-- **Frontend** (Nginx, port 3000) — serves the built SPA and proxies API requests to the backend; files are accessed through authenticated `/api/files/:id`
-- **Backend** (Node, port 3001) — Express API with Prisma and PostgreSQL migrations
-- **Database** (PostgreSQL 16, port 5432) — persistent volume
-
-See [`DOCKER.md`](./DOCKER.md) and [`docs/DEPLOY.md`](./docs/DEPLOY.md) for
-configuration, first-start seeding, and local stub sign-in details.
-
-## Theme
-
-All status, priority, and brand colours are centralized in `src/config/theme.ts` and `src/styles/theme.css` — the single source of truth. See [`Enterprise Compliance Platform/src/config/theme.ts`](./Enterprise%20Compliance%20Platform/src/config/theme.ts).
-
-## Testing
-
-```bash
-# Backend (current suite; run command for live count)
-cd NodejsBackend && npm test
-
-# Frontend (Vitest + Testing Library)
-cd "Enterprise Compliance Platform" && npm test
-
-# E2E (Playwright)
-cd "Enterprise Compliance Platform"
-npx playwright install chromium
-npx playwright test
+```powershell
+docker compose --profile schema-migrate run --rm schema-migrate
+docker compose up -d --build
 ```
 
-Run the commands above for the current test count; counts are intentionally not pinned in this document.
+The current Compose storage adapter requires Azurite. Production attachment storage and hosting constraints are still open decisions, so this Compose configuration is not a production-readiness claim. Review [the deployment guide](docs/DEPLOY.md) before using it beyond local or controlled environments.
 
-### Playwright E2E Tests
+## Verification
 
-The E2E test suite covers key user flows:
-
-- Full approval workflows (Line Manager, with HR added for high-value declarations)
-- Rejections and returns with resubmit
-- Declaration creation and submission
-- Admin user management
-- Dashboard and KPIs
-- Reports access
-- Edge cases and error handling
-
-Tests run against the dev server (frontend at `:5173`, backend at `:3001`).
-The `global-setup.ts` seeds the database before running E2E tests.
-
-### E2E Test Commands
-
-```bash
-# Run all E2E tests (headed)
-npx playwright test --headed
-
-# Run specific test file
-npx playwright test e2e/approval-flows.spec.ts
-
-# Run mobile viewport tests
-npx playwright test --project=mobile
-
-# Debug a specific test
-npx playwright test --debug
-
-# Show test trace
-npx playwright show-trace
+```powershell
+dotnet test Tests/Tests.csproj
 ```
 
-The Approver Dashboard KPI cards are Pending Queue, Approved, Returned, Declined, and Total Value. Escalated remains a declaration status and queue/report filter, but is not displayed as a dashboard KPI card.
-
-## Audit Status
-
-All 34 documented audit findings across four recorded severity levels have been resolved:
-
-| Severity | Count | Status |
-|----------|-------|--------|
-| CRITICAL | 7 | ✅ All fixed |
-| HIGH | 8 | ✅ All fixed |
-| MEDIUM | 15 | ✅ All fixed |
-| LOW | 4 | ✅ All fixed |
-
-See [`docs/SECURITY.md`](./docs/SECURITY.md) for the detailed fix log.
+PostgreSQL integration gates require the documented disposable test database configuration. Frontend checks are in `Enterprise Compliance Platform/`. The Node test suite remains a migration comparison source until the replacement benchmark is accepted; it does not make Node a production backend.
 
 ## Documentation
 
-| File | Description |
-|------|-------------|
-| [`docs/README.md`](docs/README.md) | Documentation index |
-| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | System architecture |
-| [`docs/SETUP.md`](docs/SETUP.md) | Development setup |
-| [`docs/DEPLOY.md`](docs/DEPLOY.md) | Production deployment |
-| [`docs/SECURITY.md`](docs/SECURITY.md) | Security audit fix log |
-| [`docs/API.md`](docs/API.md) | API reference |
-| [`docs/SCHEMA.md`](docs/SCHEMA.md) | Database schema |
-| [`AGENTS.md`](AGENTS.md) | Agent memory & known patterns |
+- [Migration plan and Node retirement benchmark](docs/ASP.NET-MIGRATION-PLAN.md)
+- [Deployment guide](docs/DEPLOY.md)
+- [Architecture](docs/ARCHITECTURE.md)
+- [Docker guide](DOCKER.md)

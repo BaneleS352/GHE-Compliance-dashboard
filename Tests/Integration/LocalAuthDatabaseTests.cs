@@ -1,0 +1,215 @@
+using System.Security.Cryptography;
+using System.Text;
+using Backend.Authentication;
+using Backend.Database;
+using Backend.Services;
+using Microsoft.Extensions.Logging.Abstractions;
+using Npgsql;
+
+namespace Tests.Integration;
+
+[Category("Integration")]
+[Category("Database")]
+public sealed class LocalAuthDatabaseTests
+{
+    private const string DatabaseName = "ghe_dotnet_local_auth";
+    private const long UserId = 9801;
+    private const string ValidCode = "417263";
+    private static NpgsqlDataSource? _dataSource;
+    private static bool _clusterIgnored;
+    private static string _ignoreReason = "TEST_DATABASE_URL not configured; skipping local-auth database tests.";
+
+    [OneTimeSetUp]
+    public async Task DeploySchemaAndSeedAsync()
+    {
+        var clusterUrl = Environment.GetEnvironmentVariable("TEST_DATABASE_URL");
+        if (string.IsNullOrWhiteSpace(clusterUrl))
+        {
+            _clusterIgnored = true;
+            return;
+        }
+
+        NpgsqlConnectionStringBuilder cluster;
+        try
+        {
+            var parsed = new NpgsqlConnectionStringBuilder(clusterUrl);
+            if (string.IsNullOrWhiteSpace(parsed.Host))
+            {
+                throw new InvalidOperationException("no host");
+            }
+
+            cluster = WithDatabase(parsed, "postgres");
+        }
+        catch (Exception exception)
+        {
+            _clusterIgnored = true;
+            _ignoreReason = $"TEST_DATABASE_URL is not a usable PostgreSQL URL ({exception.GetType().Name}).";
+            return;
+        }
+
+        try
+        {
+            await using var admin = await NpgsqlDataSource.Create(cluster.ConnectionString).OpenConnectionAsync();
+            await using (var drop = new NpgsqlCommand(
+                $"DROP DATABASE IF EXISTS \"{DatabaseName}\" WITH (FORCE)", admin))
+            {
+                await drop.ExecuteNonQueryAsync();
+            }
+
+            await using var create = new NpgsqlCommand($"CREATE DATABASE \"{DatabaseName}\"", admin);
+            await create.ExecuteNonQueryAsync();
+        }
+        catch (PostgresException exception) when (exception.SqlState == "42501")
+        {
+            _clusterIgnored = true;
+            _ignoreReason = "TEST_DATABASE_URL credentials cannot create disposable databases (CREATEDB required).";
+            return;
+        }
+
+        _dataSource = NpgsqlDataSource.Create(WithDatabase(cluster, DatabaseName).ConnectionString);
+        await PostgresMigrationRunner.RunAsync(_dataSource, NullLogger.Instance, CancellationToken.None);
+        await using var connection = await _dataSource.OpenConnectionAsync();
+        await using var seed = new NpgsqlCommand(
+            """
+            INSERT INTO "User"
+                (id, name, email, role, "teamMemberNumber", position, "localAuthEnabled",
+                 "passwordHash", "passwordEnrollmentRequired", "isActive")
+            VALUES ($1, 'Local Auth Test', 'local-auth-test@verify.test', 'teamMember',
+                    'LOCAL-9801', 'Analyst', true, 'unused', false, true)
+            """, connection);
+        seed.Parameters.AddWithValue(UserId);
+        await seed.ExecuteNonQueryAsync();
+    }
+
+    [OneTimeTearDown]
+    public async Task DisposeAsync()
+    {
+        if (_dataSource is not null)
+        {
+            await _dataSource.DisposeAsync();
+        }
+    }
+
+    [Test]
+    public async Task Login_wrong_codes_persist_attempts_and_audit_events()
+    {
+        SkipIfUnavailable();
+        var challengeId = await InsertChallengeAsync("login");
+        var service = NewService();
+
+        for (var attempt = 0; attempt < 5; attempt++)
+        {
+            AssertUnauthorized(() => service.VerifyAsync(challengeId, "000000", CancellationToken.None));
+        }
+
+        AssertUnauthorized(() => service.VerifyAsync(challengeId, ValidCode, CancellationToken.None));
+        Assert.That(await ReadAttemptsAsync(challengeId), Is.EqualTo(5));
+        Assert.That(await ReadFailedAuditCountAsync(), Is.EqualTo(5));
+    }
+
+    [Test]
+    public async Task Password_reset_rejects_login_challenge_without_consuming_it()
+    {
+        SkipIfUnavailable();
+        var challengeId = await InsertChallengeAsync("login", ValidCode);
+        var service = NewService();
+
+        AssertUnauthorized(() => service.CompletePasswordResetAsync(
+            challengeId, ValidCode, "NewSafePassword!2026", CancellationToken.None));
+
+        Assert.That(await ReadAttemptsAsync(challengeId), Is.Zero);
+        Assert.That(await ReadConsumedAsync(challengeId), Is.False);
+    }
+
+    [Test]
+    public async Task Password_reset_wrong_codes_persist_attempts_and_enforce_cap()
+    {
+        SkipIfUnavailable();
+        var challengeId = await InsertChallengeAsync("password_reset");
+        var service = NewService();
+
+        for (var attempt = 0; attempt < 10; attempt++)
+        {
+            AssertUnauthorized(() => service.CompletePasswordResetAsync(
+                challengeId, "000000", "NewSafePassword!2026", CancellationToken.None));
+        }
+
+        AssertUnauthorized(() => service.CompletePasswordResetAsync(
+            challengeId, ValidCode, "NewSafePassword!2026", CancellationToken.None));
+        Assert.That(await ReadAttemptsAsync(challengeId), Is.EqualTo(10));
+        Assert.That(await ReadConsumedAsync(challengeId), Is.False);
+    }
+
+    private static LocalAuthService NewService() => new(_dataSource!, new LocalTokenIssuer());
+
+    private static void SkipIfUnavailable()
+    {
+        if (_clusterIgnored)
+        {
+            Assert.Ignore(_ignoreReason);
+        }
+    }
+
+    private static void AssertUnauthorized(Func<Task> action)
+    {
+        var exception = Assert.ThrowsAsync<DomainException>(async () => await action());
+        Assert.That(exception!.StatusCode, Is.EqualTo(401));
+    }
+
+    private static async Task<string> InsertChallengeAsync(string purpose, string code = "000000")
+    {
+        var id = Guid.NewGuid().ToString("N");
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(code))).ToLowerInvariant();
+        await using var connection = await _dataSource!.OpenConnectionAsync();
+        await using var insert = new NpgsqlCommand(
+            """
+            INSERT INTO "LocalAuthChallenge" (id, "userId", "otpHash", purpose, "expiresAt")
+            VALUES ($1, $2, $3, $4, now() + interval '5 minutes')
+            """, connection);
+        insert.Parameters.AddWithValue(id);
+        insert.Parameters.AddWithValue(UserId);
+        insert.Parameters.AddWithValue(hash);
+        insert.Parameters.AddWithValue(purpose);
+        await insert.ExecuteNonQueryAsync();
+        return id;
+    }
+
+    private static async Task<int> ReadAttemptsAsync(string challengeId)
+    {
+        await using var connection = await _dataSource!.OpenConnectionAsync();
+        await using var command = new NpgsqlCommand(
+            "SELECT attempts FROM \"LocalAuthChallenge\" WHERE id = $1", connection);
+        command.Parameters.AddWithValue(challengeId);
+        return Convert.ToInt32(await command.ExecuteScalarAsync(), System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    private static async Task<bool> ReadConsumedAsync(string challengeId)
+    {
+        await using var connection = await _dataSource!.OpenConnectionAsync();
+        await using var command = new NpgsqlCommand(
+            "SELECT \"consumedAt\" IS NOT NULL FROM \"LocalAuthChallenge\" WHERE id = $1", connection);
+        command.Parameters.AddWithValue(challengeId);
+        return (bool)(await command.ExecuteScalarAsync())!;
+    }
+
+    private static async Task<int> ReadFailedAuditCountAsync()
+    {
+        await using var connection = await _dataSource!.OpenConnectionAsync();
+        await using var command = new NpgsqlCommand(
+            "SELECT count(*) FROM \"LocalAuthEvent\" WHERE \"userId\" = $1 AND action = 'otp_failed'",
+            connection);
+        command.Parameters.AddWithValue(UserId);
+        return Convert.ToInt32(await command.ExecuteScalarAsync(), System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    private static NpgsqlConnectionStringBuilder WithDatabase(
+        NpgsqlConnectionStringBuilder source, string database) => new()
+    {
+        Host = source.Host,
+        Port = source.Port,
+        Username = source.Username,
+        Password = source.Password,
+        SslMode = source.SslMode,
+        Database = database,
+    };
+}

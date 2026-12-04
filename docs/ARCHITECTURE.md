@@ -1,139 +1,60 @@
 # Architecture Overview
 
-## Project Structure
+## Current topology
 
-```
-GHE-Compliance-Dashboard/
-├── docker-compose.yml              # frontend+backend+PostgreSQL+Azurite orchestration
-├── .dockerignore                   # Excludes node_modules, .env, dist
-├── DOCKER.md                       # Full Docker setup guide
-├── NodejsBackend/                  # REST API (Express + TypeScript + Prisma)
-│   ├── Dockerfile                  # Multi-stage TypeScript build
-│   ├── entrypoint.sh               # Runs prisma migrate deploy, starts server
-│   └── src/
-│       ├── config/                 # env, swagger, prisma client
-│       ├── middleware/             # OIDC auth, authorization
-│       ├── routes/                 # API route handlers
-│       │   ├── admin/             # admin-only endpoints
-│       │   ├── auth.ts            # authenticated user profile
-│       │   ├── declarations.ts    # CRUD, submit, status
-│       │   ├── files.ts           # upload, download, delete
-│       │   ├── reports.ts         # SLA, breakdown, aggregation, export
-│       │   └── workflows.ts       # pending, instances, approve
-│       ├── services/
-│       │   ├── workflowService.ts  # step resolution logic
-│       │   ├── reports.ts          # report data computation
-│       │   ├── excelService.ts     # Excel buffer generation
-│       │   └── notificationService.ts # Template rendering and transactional outbox enqueue
-│       └── __tests__/             # Vitest test suite
-│   ├── prisma/                    # schema.prisma + migrations
-│   └── docs/                      # Backend docs
-│
-├── Enterprise Compliance Platform/ # React + Vite frontend
-│   ├── Dockerfile                  # Multi-stage Vite→Nginx build
-│   ├── nginx.conf                  # Proxies API requests to backend
-│   ├── src/
-│   │   ├── app/
-│   │   │   ├── components/        # Shared React components (Card, StatusBadge, etc.)
-│   │   │   ├── pages/             # Screen components (admin/, ApprovalQueue, etc.)
-│   │   │   └── utils/             # client-side export utilities (excelExport.ts)
-│   │   ├── config/
-│   │   │   └── theme.ts           # Centralised brand colours, gradients, status/priority/type maps
-│   │   ├── services/
-│   │   │   ├── api.ts             # HTTP API client (30+ wrapper functions)
-│   │   │   ├── httpClient.ts      # fetch-based HTTP client with MSAL token injection
-│   │   │   └── reports.ts         # consolidated report data fetcher
-│   │   ├── styles/
-│   │   │   ├── theme.css          # CSS variables (--table-header-bg, --info-bg, --darkest, --purple-600)
-│   │   │   └── index.css          # Tailwind + .card-shadow, .btn-gradient utilities
-│   │   ├── __tests__/             # Vitest test suite
-│   │   └── shell/
-│   │       └── AppShell.tsx       # Layout shell (uses var(--background) — no hardcoded colours)
-│   └── docs/                      # Frontend docs
-│
-└── docs/                          # Project-level docs
+```text
+React SPA (Nginx/Vite)
+        │ same-origin /api
+        ▼
+ASP.NET Core API (port 3001)
+  ├─ Controllers: HTTP binding and response contracts
+  ├─ Services: domain rules, authorization scopes, SQL transactions
+  ├─ NpgsqlDataSource: pooled PostgreSQL connections
+  ├─ EmailOutboxWorker: internal hosted service
+  └─ AttachmentCleanupWorker: internal hosted service
+        │
+        ├─ PostgreSQL: domain state, audit, workflow, outboxes
+        ├─ IAttachmentStorage: Azurite implementation today
+        ├─ SMTP: optional email delivery
+        └─ Graph/HIS: optional staff profile integration
+
+Deployment job: ASP.NET --migrate → PostgreSQL
 ```
 
-## Data Flow
+The current API service is `Backend/`. `NodejsBackend/` is retained as the migration comparison source and for remaining one-off/test tooling; it is not the production API. The objective is to remove Node after the [replacement benchmark](ASP.NET-MIGRATION-PLAN.md#node-replacement-benchmark--mandatory-retirement-gate) and all retirement gates pass.
 
-```
-Browser (React SPA)
-    │
-    ▼  HTTP (JSON)
-Express API (port 3001)
-    │
-    ├── OIDC Auth Middleware
-    │       └── Decodes token → req.user { id, email, name, role, departmentId/derived department, position, organizationId }
-    │
-    ├── Route Handler
-    │       ├── Zod validation
-    │       ├── Role authorization
-    │       └── Prisma DB operations
-    │
-    ├── PostgreSQL (BIGINT keys; Declaration.id stays the public GHE- reference)
-    └── Azurite Blob Storage (private attachment container; metadata references stay in PostgreSQL)
-```
+## ASP.NET project shape
 
-## Key Design Decisions
+- `Backend/Controllers/` binds HTTP requests to services and maps responses.
+- `Backend/Services/` contains declaration, workflow, admin, report, file, identity, notification, and integration behavior.
+- `Backend/Security/` resolves the validated identity to an active local user and applies role/record-scope rules.
+- `Backend/Database/` owns Npgsql connection registration and versioned SQL migration execution.
+- `Backend/Hosting/` owns request/error middleware and internal hosted workers.
+- `Backend/Integrations/` contains external-storage adapters.
+- `Tests/` contains unit, API smoke, and PostgreSQL integration/race coverage.
 
-| Area | Choice | Rationale |
-|------|--------|-----------|
-| Database | PostgreSQL everywhere (dev, CI, prod) | Single provider; native BIGINT identity keys; versioned migrations only |
-| Auth | OpenID Connect / Entra bearer tokens | Provider authenticates; local User owns roles and organization scope |
-| Validation | Zod schemas | Type-safe, composable, good DX |
-| File storage | Azurite Blob container behind authenticated API routes | Single attachment store; PostgreSQL keeps metadata and opaque Azurite references |
-| Workflow | Relational step/instance rows | Auditable per-declaration step history; no JSON fallback |
-| Notifications | Validated templates + PostgreSQL outbox + SMTP worker | Durable queuing is separate from external delivery; SMTP is disabled until configured |
-| Theme | Centralised `theme.ts` + CSS variables | Single source of truth for colours, gradients, status/priority maps |
-| Docker | Multi-stage builds | Frontend container port 80 published on host port 3000; backend port 3001; PostgreSQL port 5432; PostgreSQL is the only provider (no provider rewriting) — versioned migrations run via `prisma migrate deploy` |
+Keep controllers thin and transactions in the service operation that owns the invariant. Use parameterized SQL and pass one explicit Npgsql transaction through updates that must commit together. Avoid an ORM or a generic repository layer: PostgreSQL-specific row locks, `SKIP LOCKED`, views, triggers, and exact decimal behavior are part of the system contract.
 
-Attachment storage is intentionally Azurite-only. Local-disk metadata is accepted
-only by the one-time migration command; API routes never fall back to reading or
-writing files on disk. Azurite is an emulator, so this deployment choice does not
-provide a production cloud-storage durability or availability guarantee.
+## Data and migration ownership
 
-PostgreSQL `AttachmentCleanupOutbox` rows make blob deletion retryable after
-metadata deletion. Every API instance runs the same `SKIP LOCKED` worker; retries
-use bounded exponential backoff and remain queued until Azurite confirms deletion.
+PostgreSQL is the only supported application database. ASP.NET uses a pooled `NpgsqlDataSource`; runtime API credentials should not have DDL rights. A separate deployment-time `--migrate` job owns schema changes and preserves the existing Prisma migration history/checksums. API startup and hosted workers do not apply DDL. The migration job uses a separate least-privilege credential and must be run before ASP.NET starts after a schema change.
 
-## Authentication Flow
+The declaration's public `GHE-...` reference remains distinct from its internal numeric key. Money is stored at exact cent precision. Audit history is append-only at the database boundary. Workflow approval and worker claims use PostgreSQL transactions/locking to prevent duplicate state changes across instances.
 
-1. The SPA signs in through MSAL using Authorization Code + PKCE.
-2. MSAL obtains an access token for the configured API scope.
-3. The client sends it as `Authorization: Bearer <token>`.
-4. Middleware validates issuer, audience, RS256 signature, lifetime, and `oid` through JWKS.
-5. Middleware resolves the local User by configured issuer and immutable subject; links are established only through audited admin provisioning.
-6. Local database role, organization, department, and manager relationships remain authoritative.
+## Authentication and authorization
 
-## Workflow Resolution
+Production requests use provider-issued Entra/OIDC bearer tokens. ASP.NET validates signature, issuer, audience, lifetime, allowed client, and delegated scope, then resolves the configured issuer and immutable subject to an active PostgreSQL user. Roles and organization/department/manager relationships come from that local row, never from mutable token role claims.
 
-1. Declaration submitted → `createWorkflowSteps()` called
-2. Reads `SystemConfig` for the high-value workflow threshold
-3. Calls `determineRuleId(value, high, medium)` to select a workflow; the
-   medium threshold parameter is accepted for API compatibility but ignored
-4. Loads `WorkflowRuleStep` rows for the selected rule
-5. Resolves assignees from `User` table (managerId FK and HR)
-6. Stores resolved steps as `WorkflowInstanceStep` rows in the same transaction
-7. Steps are frozen — config/rule changes don't cascade retroactively. Returned declarations are re-evaluated on save/resubmission so value changes can add newly required approvers while preserving valid completed approvals.
+Employee-code/password/OTP local authentication is for explicitly enabled nonproduction environments only; startup rejects it in Production. Role checks alone are insufficient: services enforce organization, department, ownership, workflow assignment, and other record scopes at the operation boundary.
 
-Workflow rule selection is `value >= highValueThreshold → rule 2`, otherwise `rule 1`. The `mediumValueThreshold` is configured in Admin Configuration and used with the high threshold to derive the stored priority label (`Low`/`Medium`/`High`); it does not select a separate workflow. It must not exceed the high threshold. The defaults are equal, so administrators must lower the medium threshold to create a Medium band. The server derives priority from value and configuration rather than trusting the client label. Line Manager assignees come from the employee's `managerId` FK; HR resolves to an approver in the employee's organisation where possible, then a global HR approver.
+## Files and background work
 
-## Notifications
+File metadata and durable cleanup work live in PostgreSQL; blob bytes are private and accessed only through authenticated API routes. `IAttachmentStorage` currently has an Azurite adapter. Production storage is undecided, and Azurite is not treated as a production durability/availability service. Choose a provider and plan opaque-reference plus pending-cleanup transition before production cutover.
 
-Workflow submission and approval transitions call `notificationService.ts` inside the workflow transaction. It resolves recipients from the user table, renders the configured event template, and calls the PostgreSQL `public.enqueue_email_notification` procedure to insert an idempotent `EmailOutbox` row. A separate email worker claims rows using `FOR UPDATE SKIP LOCKED`, records attempts and outcomes, and retries transient failures with bounded backoff. The worker delivers through the configured SMTP relay. Delivery is disabled by default and secrets are runtime configuration. Email delivery is at-least-once because a crash after provider acceptance but before recording success can cause a duplicate.
+Email delivery and attachment cleanup run as internal `BackgroundService` workers in the API host. PostgreSQL outboxes, `FOR UPDATE SKIP LOCKED`, leases, bounded retries, and idempotent operations let multiple API instances coordinate work. Email delivery is at-least-once; SMTP remains disabled unless explicitly configured.
 
-## Reports
+Document protection uses a packaged Python helper in the ASP.NET image. PDF/XLSX round-trip acceptance in that image remains a deployment gate. Passwords, document content, credentials, and provider error bodies must not be logged or returned.
 
-Reports share inclusive date, department, and status filters with organization isolation. High-value results aggregate by employee and include values at or above `highValueThreshold`. Status breakdown and SLA data are available in the Reports screen alongside high-value and counterparty concentration reports.
+## Current transition boundary
 
-## Test Philosophy
-
-- Test counts are not maintained in this architecture document; run each
-  package's test command for current counts.
-- `break.test.ts` covers hostile input and authorization regressions (including
-  SQL injection, XSS, token tampering, and validation bypasses).
-- `edge-cases.test.ts` covers authorization, upload, workflow, and data
-  integrity boundaries.
-- `frontend-break.test.ts` covers API client error and network resilience.
-- Regression tests describe the current expected behavior, even when they
-  originated from a previously reported defect.
+Root Compose builds ASP.NET for `backend` and includes an ASP.NET `schema-migrate` job. It retains a separate Node image only in the opt-in legacy attachment-migration profile; test and CI dependencies are also still being retired. The local OIDC test provider now serves metadata/JWKS but still needs an end-to-end ASP.NET stub-flow acceptance. Do not treat this transitional repository shape as the completed Node retirement state.

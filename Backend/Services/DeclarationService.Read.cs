@@ -31,7 +31,7 @@ public sealed partial class DeclarationService
         : this(
             dataSource,
             new WorkflowService(dataSource),
-            new NotificationService(dataSource, new EnvConfiguration()))
+            new NotificationService(new EnvConfiguration()))
     {
     }
 

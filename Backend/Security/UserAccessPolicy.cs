@@ -1,6 +1,5 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Http;
-using Microsoft.Extensions.Configuration;
 
 namespace Backend.Security;
 
@@ -18,8 +17,7 @@ public interface ICurrentUserContext
 
 public sealed class CurrentUserContext(
     IHttpContextAccessor httpContextAccessor,
-    IUserLookup userLookup,
-    IConfiguration configuration) : ICurrentUserContext
+    IUserLookup userLookup) : ICurrentUserContext
 {
     public async Task<CurrentUser> RequireUserAsync(CancellationToken cancellationToken = default)
     {
@@ -42,9 +40,10 @@ public sealed class CurrentUserContext(
             return null;
         }
 
-        // Local dev tokens (issuer `ghe-local`) only exist when local auth is
-        // enabled; the LocalBearer scheme has already validated them, and the
-        // subject is the local numeric user id.
+        // Local dev tokens (issuer `ghe-local`) are cryptographically
+        // validated by LocalBearer, but their role/profile claims are not
+        // authorization data. Re-load the active local account so role
+        // changes, disablement, and required enrollment take effect now.
         if (principal.FindFirst("iss")?.Value == Authentication.LocalTokenIssuer.LocalIssuer)
         {
             if (!long.TryParse(objectId, out var localId))
@@ -52,18 +51,7 @@ public sealed class CurrentUserContext(
                 return null;
             }
 
-            var role = principal.FindFirst(ClaimTypes.Role)?.Value
-                ?? principal.FindFirst("role")?.Value
-                ?? UserAccessPolicy.TeamMemberRole;
-            return new CurrentUser
-            {
-                Id = localId,
-                Name = principal.FindFirst("name")?.Value,
-                Email = principal.FindFirst("email")?.Value,
-                Role = role,
-                IsActive = true,
-                IsAdmin = role == UserAccessPolicy.AdminRole,
-            };
+            return await userLookup.ResolveByLocalAuthIdAsync(localId, cancellationToken);
         }
 
         var user = await userLookup.ResolveByProviderSubjectAsync(objectId, cancellationToken);

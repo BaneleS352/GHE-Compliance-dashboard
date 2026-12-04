@@ -13,7 +13,7 @@ namespace Backend.Services;
 /// a savepoint, roll back only the notification attempt, and never undo an
 /// approval/return/decline.
 /// </summary>
-public sealed partial class NotificationService(NpgsqlDataSource dataSource, IConfiguration configuration)
+public sealed partial class NotificationService(IConfiguration configuration)
 {
     public const string EventManagerApproval = "managerApproval";
     public const string EventHrApproval = "hrApproval";

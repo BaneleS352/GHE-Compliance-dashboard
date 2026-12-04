@@ -103,11 +103,13 @@ jobs:
         run: |
           if command -v psql >/dev/null 2>&1; then
             psql "postgresql://ghe_user:ghe_password@localhost:5432/postgres" \
-              -c 'CREATE DATABASE "ghe_dotnet_migration_cli"'
+              -c 'CREATE DATABASE "ghe_dotnet_migration_cli"' \
+              -c 'CREATE DATABASE "ghe_prisma_adoption"'
           else
             cid=$(docker ps -q --filter ancestor=postgres:16-alpine | head -n1)
             docker exec "$cid" psql -U ghe_user -d postgres \
-              -c 'CREATE DATABASE "ghe_dotnet_migration_cli"'
+              -c 'CREATE DATABASE "ghe_dotnet_migration_cli"' \
+              -c 'CREATE DATABASE "ghe_prisma_adoption"'
           fi
 
       - name: Deploy schema via the deployment-time migration job
@@ -116,6 +118,37 @@ jobs:
         env:
           ASPNETCORE_ENVIRONMENT: Development
         run: dotnet run --project Backend -c Release --no-build -- --migrate
+
+      - name: Set up Node for Prisma migration compatibility fixture
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: NodejsBackend/package-lock.json
+
+      - name: Install Prisma migration tooling
+        working-directory: NodejsBackend
+        run: npm ci
+
+      - name: Apply Prisma migration history to adoption database
+        working-directory: NodejsBackend
+        env:
+          DATABASE_URL: postgresql://ghe_user:ghe_password@localhost:5432/ghe_prisma_adoption?schema=public
+        run: npx prisma migrate deploy
+
+      - name: Verify ASP.NET runner adopts the Prisma-created ledger
+        env:
+          ASPNETCORE_ENVIRONMENT: Development
+          DATABASE_MIGRATION_URL: postgresql://ghe_user:ghe_password@localhost:5432/ghe_prisma_adoption
+        run: dotnet run --project Backend -c Release --no-build -- --migrate
+
+      - name: Assert Prisma migration ledger remains complete
+        shell: bash
+        run: |
+          applied=$(psql "postgresql://ghe_user:ghe_password@localhost:5432/ghe_prisma_adoption" -v ON_ERROR_STOP=1 -Atqc 'SELECT count(*) FROM public."_prisma_migrations" WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL')
+          unresolved=$(psql "postgresql://ghe_user:ghe_password@localhost:5432/ghe_prisma_adoption" -v ON_ERROR_STOP=1 -Atqc 'SELECT count(*) FROM public."_prisma_migrations" WHERE finished_at IS NULL AND rolled_back_at IS NULL')
+          test "$applied" = "30"
+          test "$unresolved" = "0"
 
       - name: Unit gate — scrypt vector (Node compatibility)
         run: dotnet test Tests/Tests.csproj -c Release --no-build --nologo --filter "FullyQualifiedName~ScryptPasswordHasherTests"

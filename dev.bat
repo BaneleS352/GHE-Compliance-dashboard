@@ -6,15 +6,22 @@ cd /d "%~dp0"
 set "DUMMY_USERS_ENABLED=false"
 findstr /B /C:"VITE_ENABLE_DUMMY_USERS=true" "Enterprise Compliance Platform\.env.local" >nul 2>nul
 if not errorlevel 1 set "DUMMY_USERS_ENABLED=true"
-set "EMAIL_DELIVERY_ENABLED_LOCAL=false"
-findstr /R /I /C:"^EMAIL_DELIVERY_ENABLED=.*true" "NodejsBackend\.env" >nul 2>nul
-if not errorlevel 1 set "EMAIL_DELIVERY_ENABLED_LOCAL=true"
 
 :: Use this checkout's env files instead of stale app values inherited
 :: from the shell that launched the batch file. `set "NAME="` removes a var.
 for %%V in (DATABASE_URL DATABASE_MIGRATION_URL OIDC_AUTHORITY OIDC_ISSUER OIDC_AUDIENCE OIDC_ALLOWED_CLIENT_IDS OIDC_REQUIRED_SCOPE CORS_ORIGIN LOCAL_AUTH_ENABLED EMAIL_DELIVERY_ENABLED SMTP_HOST SMTP_PORT SMTP_FROM SMTP_USERNAME SMTP_PASSWORD HIS_BASE_URL HIS_ALLOWED_HOSTS HIS_TOKEN STAFF_PROFILE_SYNC_ENABLED) do set "%%V="
 for %%V in (VITE_ENABLE_DUMMY_USERS VITE_ENTRA_AUTHORITY VITE_ENTRA_CLIENT_ID VITE_ENTRA_API_SCOPE VITE_ENTRA_REDIRECT_URI E2E_API_URL E2E_JWKS_URL NODE_TLS_REJECT_UNAUTHORIZED ENTRA_GRAPH_ACCESS_TOKEN) do set "%%V="
 for %%V in (AZURITE_CONNECTION_STRING AZURITE_CONTAINER) do set "%%V="
+
+:: Use the root settings file shared with Docker Compose. This keeps local API
+:: configuration independent of the retiring Node backend directory.
+if not exist ".env" (
+    copy .env.example .env >nul
+    echo Created .env from .env.example. Review its values before continuing.
+)
+if exist ".env" (
+    for /f "usebackq eol=# tokens=1,* delims==" %%A in (".env") do set "%%A=%%~B"
+)
 
 :: ── Prerequisite checks ───────────────────────────────────────────
 echo Checking requirements...
@@ -67,13 +74,6 @@ if errorlevel 1 (
 )
 cd /d "%~dp0"
 
-:: Load this checkout's backend settings into the environment for the .NET
-:: process (ASP.NET reads environment variables, not .env files). `%%~B`
-:: strips the surrounding quotes Prisma-style .env values carry.
-if exist "NodejsBackend\.env" (
-    for /f "usebackq eol=# tokens=1,* delims==" %%A in ("NodejsBackend\.env") do set "%%A=%%~B"
-)
-
 :: Map the deployment variable names to the ASP.NET service settings.
 if defined STAFF_API_ENDPOINT if not defined HIS_BASE_URL set "HIS_BASE_URL=%STAFF_API_ENDPOINT%"
 if defined STAFF_API_ALLOWED_HOSTS if not defined HIS_ALLOWED_HOSTS set "HIS_ALLOWED_HOSTS=%STAFF_API_ALLOWED_HOSTS%"
@@ -87,16 +87,11 @@ if not defined DATABASE_MIGRATION_URL set "DATABASE_MIGRATION_URL=%DATABASE_URL%
 echo.
 echo [2/6] Setting up backend settings (if missing)...
 
-if not exist .env (
-    copy .env.example .env >nul
-    echo   Created .env from .env.example
-)
-
 findstr /B /C:"DATABASE_URL=" .env >nul
 if errorlevel 1 (
     echo.
-    echo ERROR: The database address in NodejsBackend\.env is not configured.
-    echo Restore the default DATABASE_URL from .env.example, then try again.
+    echo ERROR: DATABASE_URL in the root .env is not configured.
+    echo Set DATABASE_URL to your local PostgreSQL connection, then try again.
     pause
     exit /b 1
 )
@@ -147,7 +142,7 @@ dotnet run --no-build -c Debug -- --migrate
 if errorlevel 1 (
     echo.
     echo ERROR: Database setup could not finish, so the dashboard was not started.
-    echo Make sure the PostgreSQL server in NodejsBackend\.env is running and
+    echo Make sure the PostgreSQL server configured in the root .env is running and
     echo that its address and login details are correct.
     echo For other errors, share this window with your support person.
     pause
@@ -188,7 +183,7 @@ echo.
 echo ==========================================================
 echo   Backend : http://localhost:3001
 echo   Frontend: http://localhost:5173
-echo   Sign-in: Microsoft Entra ID from NodejsBackend\.env and Enterprise Compliance Platform\.env.local
+echo   Sign-in: Microsoft Entra ID from .env and Enterprise Compliance Platform\.env.local
 echo ==========================================================
 echo.
 echo Close the Backend and Frontend windows to stop the servers.

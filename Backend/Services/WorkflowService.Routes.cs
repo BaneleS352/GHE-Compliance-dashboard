@@ -530,7 +530,7 @@ public sealed partial class WorkflowService
                 }
             }
 
-            var notifications = new NotificationService(dataSource, new EnvConfiguration());
+            var notifications = new NotificationService(new EnvConfiguration());
             if (notification is not null)
             {
                 await notifications.QueueNotificationSafelyAsync(

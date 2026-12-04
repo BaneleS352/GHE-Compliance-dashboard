@@ -6,6 +6,16 @@ namespace Backend.Services;
 
 public sealed class UserLookupService : IUserLookup
 {
+    private const string UserSelect = """
+        SELECT u.id, u.name, u.email, u.role, u."isActive",
+               u."organizationId", u."managerId",
+               u."localAuthEnabled", u."passwordEnrollmentRequired",
+               d.name AS departmentName, m.name AS managerName
+        FROM "User" u
+        LEFT JOIN "Department" d ON d.id = u."departmentId"
+        LEFT JOIN "User" m ON m.id = u."managerId"
+        """;
+
     private readonly NpgsqlDataSource _dataSource;
     private readonly string _expectedIssuer;
 
@@ -23,21 +33,31 @@ public sealed class UserLookupService : IUserLookup
     {
         await using var conn = await _dataSource.OpenConnectionAsync(cancellationToken);
 
-        const string sql = """
-            SELECT u.id, u.name, u.email, u.role, u."isActive",
-                   u."organizationId", u."managerId",
-                   u."localAuthEnabled", u."passwordEnrollmentRequired",
-                   d.name AS departmentName, m.name AS managerName
-            FROM "User" u
-            LEFT JOIN "Department" d ON d.id = u."departmentId"
-            LEFT JOIN "User" m ON m.id = u."managerId"
-            WHERE u."providerSubject" = $1 AND u."providerIssuer" = $2
-            """;
-
-        await using var cmd = new NpgsqlCommand(sql, conn);
+        await using var cmd = new NpgsqlCommand(
+            UserSelect + " WHERE u.\"providerSubject\" = $1 AND u.\"providerIssuer\" = $2", conn);
         cmd.Parameters.AddWithValue(providerSubject);
         cmd.Parameters.AddWithValue(_expectedIssuer);
 
+        return await ReadUserAsync(cmd, cancellationToken);
+    }
+
+    public async Task<CurrentUser?> ResolveByLocalAuthIdAsync(
+        long userId, CancellationToken cancellationToken = default)
+    {
+        await using var conn = await _dataSource.OpenConnectionAsync(cancellationToken);
+        await using var cmd = new NpgsqlCommand(
+            UserSelect + """
+             WHERE u.id = $1 AND u."localAuthEnabled" = true
+               AND u."isActive" = true AND u."passwordEnrollmentRequired" = false
+               AND u."passwordHash" IS NOT NULL
+            """, conn);
+        cmd.Parameters.AddWithValue(userId);
+        return await ReadUserAsync(cmd, cancellationToken);
+    }
+
+    private static async Task<CurrentUser?> ReadUserAsync(
+        NpgsqlCommand cmd, CancellationToken cancellationToken)
+    {
         await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
         if (!await reader.ReadAsync(cancellationToken))
         {

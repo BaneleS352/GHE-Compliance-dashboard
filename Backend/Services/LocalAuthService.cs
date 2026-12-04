@@ -114,7 +114,6 @@ public sealed class LocalAuthService(NpgsqlDataSource dataSource, LocalTokenIssu
     {
         var employeeCode = (employeeCodeInput ?? "").Trim();
         var challengeId = CreateChallengeId();
-        var eligible = false;
 
         if (employeeCode.Length > 0 && employeeCode.Length <= 64 &&
             !employeeCode.Contains('\r') && !employeeCode.Contains('\n') && !employeeCode.Contains('\0'))
@@ -123,7 +122,6 @@ public sealed class LocalAuthService(NpgsqlDataSource dataSource, LocalTokenIssu
             var user = await FindLocalAuthUserByEmployeeCodeAsync(connection, employeeCode, cancellationToken);
             if (user is not null && user.LocalAuthEnabled && user.IsActive && user.Email.Length > 0)
             {
-                eligible = true;
                 var code = CreateOtp();
                 var expiresAt = DateTime.UtcNow.AddMinutes(OtpTtlMinutes);
                 await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
@@ -178,91 +176,111 @@ public sealed class LocalAuthService(NpgsqlDataSource dataSource, LocalTokenIssu
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
 
-        long? userId = null;
-        string? email = null;
-        string? name = null;
-        string? role = null;
+        long userId;
+        string otpHash;
+        DateTime expiresAt;
+        int attempts;
+        DateTime? consumedAt;
+        string purpose;
+        string email;
+        string name;
+        string role;
         bool localAuthEnabled;
         bool isActive;
         await using (var challenge = new NpgsqlCommand(
             """
             SELECT c."userId", c."otpHash", c."expiresAt", c.attempts, c."consumedAt",
-                   u.email, u.name, u.role, u."localAuthEnabled", u."isActive"
+                   c.purpose, u.email, u.name, u.role, u."localAuthEnabled", u."isActive"
             FROM "LocalAuthChallenge" c
             INNER JOIN "User" u ON u.id = c."userId"
             WHERE c.id = $1
-            FOR UPDATE OF c
+            FOR UPDATE OF c, u
             """, connection, transaction))
         {
             challenge.Parameters.AddWithValue(challengeId);
-            await using var reader = await challenge.ExecuteReaderAsync(cancellationToken);
-            if (!await reader.ReadAsync(cancellationToken))
+            await using (var reader = await challenge.ExecuteReaderAsync(cancellationToken))
             {
-                throw DomainException.Unauthorized("invalid_code", "Invalid or expired verification code");
+                if (!await reader.ReadAsync(cancellationToken))
+                {
+                    throw DomainException.Unauthorized("invalid_code", "Invalid or expired verification code");
+                }
+
+                userId = reader.GetInt64(0);
+                otpHash = reader.GetString(1);
+                expiresAt = reader.GetDateTime(2);
+                attempts = reader.GetInt32(3);
+                consumedAt = Db.GetNullableDateTime(reader, 4);
+                purpose = reader.GetString(5);
+                email = Db.GetNullableString(reader, 6) ?? "";
+                name = Db.GetNullableString(reader, 7) ?? "";
+                role = Db.GetNullableString(reader, 8) ?? "";
+                localAuthEnabled = reader.GetBoolean(9);
+                isActive = reader.GetBoolean(10);
             }
+        }
 
-            userId = reader.GetInt64(0);
-            var otpHash = reader.GetString(1);
-            var expiresAt = reader.GetDateTime(2);
-            var attempts = reader.GetInt32(3);
-            var consumedAt = Db.GetNullableDateTime(reader, 4);
-            email = Db.GetNullableString(reader, 5);
-            name = Db.GetNullableString(reader, 6);
-            role = Db.GetNullableString(reader, 7);
-            localAuthEnabled = reader.GetBoolean(8);
-            isActive = reader.GetBoolean(9);
+        if (!string.Equals(purpose, PurposePasswordReset, StringComparison.Ordinal) ||
+            consumedAt.HasValue || expiresAt <= DateTime.UtcNow || attempts >= ResetMaxAttempts ||
+            !localAuthEnabled || !isActive)
+        {
+            throw DomainException.Unauthorized("invalid_code", "Invalid or expired verification code");
+        }
 
-            if (consumedAt.HasValue || expiresAt <= DateTime.UtcNow || attempts >= ResetMaxAttempts ||
-                !localAuthEnabled || !isActive)
-            {
-                throw DomainException.Unauthorized("invalid_code", "Invalid or expired verification code");
-            }
-
-            await using var update = connection.CreateCommand();
-            update.Transaction = transaction;
-            update.CommandText = "UPDATE \"LocalAuthChallenge\" SET attempts = attempts + 1 WHERE id = $1";
+        await using (var update = new NpgsqlCommand(
+            "UPDATE \"LocalAuthChallenge\" SET attempts = attempts + 1 WHERE id = $1", connection, transaction))
+        {
             update.Parameters.AddWithValue(challengeId);
             await update.ExecuteNonQueryAsync(cancellationToken);
+        }
 
-            if (!string.Equals(OtpHash(code ?? ""), otpHash, StringComparison.Ordinal))
+        if (!OtpMatches(code ?? "", otpHash))
+        {
+            await transaction.CommitAsync(cancellationToken);
+            throw DomainException.Unauthorized("invalid_code", "Invalid or expired verification code");
+        }
+
+        string passwordHash;
+        try
+        {
+            passwordHash = ScryptPasswordHasher.Hash(newPassword ?? "");
+        }
+        catch (ArgumentException)
+        {
+            await transaction.CommitAsync(cancellationToken);
+            throw DomainException.BadRequest("invalid_password", "Password must be between 12 and 128 characters");
+        }
+
+        await using (var consume = new NpgsqlCommand(
+            "UPDATE \"LocalAuthChallenge\" SET \"consumedAt\" = now() WHERE id = $1", connection, transaction))
+        {
+            consume.Parameters.AddWithValue(challengeId);
+            await consume.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        await using (var setUser = new NpgsqlCommand(
+            """
+            UPDATE "User" SET "passwordHash" = $1, "passwordEnrollmentRequired" = false
+            WHERE id = $2 AND "localAuthEnabled" = true AND "isActive" = true
+            """, connection, transaction))
+        {
+            setUser.Parameters.AddWithValue(passwordHash);
+            setUser.Parameters.AddWithValue(userId);
+            if (await setUser.ExecuteNonQueryAsync(cancellationToken) != 1)
             {
                 throw DomainException.Unauthorized("invalid_code", "Invalid or expired verification code");
             }
+        }
 
-            string? passwordHash = null;
-            try
-            {
-                passwordHash = ScryptPasswordHasher.Hash(newPassword ?? "");
-            }
-            catch (ArgumentException)
-            {
-                throw DomainException.BadRequest("invalid_password", "Password must be between 12 and 128 characters");
-            }
-
-            await using var consume = connection.CreateCommand();
-            consume.Transaction = transaction;
-            consume.CommandText = "UPDATE \"LocalAuthChallenge\" SET \"consumedAt\" = now() WHERE id = $1";
-            consume.Parameters.AddWithValue(challengeId);
-            await consume.ExecuteNonQueryAsync(cancellationToken);
-
-            await using var setUser = connection.CreateCommand();
-            setUser.Transaction = transaction;
-            setUser.CommandText = """
-                UPDATE "User" SET "passwordHash" = $1, "passwordEnrollmentRequired" = false WHERE id = $2
-                """;
-            setUser.Parameters.AddWithValue(passwordHash);
-            setUser.Parameters.AddWithValue(userId.Value);
-            await setUser.ExecuteNonQueryAsync(cancellationToken);
-
-            await using var audit = connection.CreateCommand();
-            audit.Transaction = transaction;
-            audit.CommandText = "INSERT INTO \"LocalAuthEvent\" (\"userId\", action) VALUES ($1, 'password_reset_completed')";
-            audit.Parameters.AddWithValue(userId.Value);
+        await using (var audit = new NpgsqlCommand(
+            "INSERT INTO \"LocalAuthEvent\" (\"userId\", action) VALUES ($1, 'password_reset_completed')",
+            connection, transaction))
+        {
+            audit.Parameters.AddWithValue(userId);
             await audit.ExecuteNonQueryAsync(cancellationToken);
         }
 
         await transaction.CommitAsync(cancellationToken);
-        return tokenIssuer.SignAccessToken(userId!.Value, email!, name!, role!);
+        return tokenIssuer.SignAccessToken(userId, email, name, role);
     }
 
     // ---------- POST /api/auth/local/verify ----------
@@ -275,103 +293,105 @@ public sealed class LocalAuthService(NpgsqlDataSource dataSource, LocalTokenIssu
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
 
+        long userId;
+        string otpHash;
+        DateTime expiresAt;
+        int attempts;
+        DateTime? consumedAt;
+        string purpose;
+        string email;
+        string name;
+        string role;
+        bool localAuthEnabled;
+        bool isActive;
+        bool enrollmentRequired;
         await using (var challenge = new NpgsqlCommand(
             """
-            SELECT c."userId", c."otpHash", c."expiresAt", c.attempts, c."consumedAt", c.purpose
+            SELECT c."userId", c."otpHash", c."expiresAt", c.attempts, c."consumedAt", c.purpose,
+                   u.email, u.name, u.role, u."localAuthEnabled", u."isActive",
+                   u."passwordEnrollmentRequired", u."passwordHash" IS NULL
             FROM "LocalAuthChallenge" c
+            INNER JOIN "User" u ON u.id = c."userId"
             WHERE c.id = $1
-            FOR UPDATE OF c
+            FOR UPDATE OF c, u
             """, connection, transaction))
         {
             challenge.Parameters.AddWithValue(challengeId);
-            await using var reader = await challenge.ExecuteReaderAsync(cancellationToken);
-            if (!await reader.ReadAsync(cancellationToken))
+            await using (var reader = await challenge.ExecuteReaderAsync(cancellationToken))
             {
-                throw DomainException.Unauthorized("invalid_code", "Invalid or expired verification code");
-            }
-
-            var userId = reader.GetInt64(0);
-            var otpHash = reader.GetString(1);
-            var expiresAt = reader.GetDateTime(2);
-            var attempts = reader.GetInt32(3);
-            var consumedAt = Db.GetNullableDateTime(reader, 4);
-            var purpose = reader.GetString(5);
-
-            if (consumedAt.HasValue || expiresAt <= DateTime.UtcNow || attempts >= LoginMaxAttempts)
-            {
-                throw DomainException.Unauthorized("invalid_code", "Invalid or expired verification code");
-            }
-
-            await using var update = connection.CreateCommand();
-            update.Transaction = transaction;
-            update.CommandText = "UPDATE \"LocalAuthChallenge\" SET attempts = attempts + 1 WHERE id = $1";
-            update.Parameters.AddWithValue(challengeId);
-            await update.ExecuteNonQueryAsync(cancellationToken);
-
-            if (!string.Equals(OtpHash(code), otpHash, StringComparison.Ordinal))
-            {
-                await using var audit = connection.CreateCommand();
-                audit.Transaction = transaction;
-                audit.CommandText = "INSERT INTO \"LocalAuthEvent\" (\"userId\", action) VALUES ($1, 'otp_failed')";
-                audit.Parameters.AddWithValue(userId);
-                await audit.ExecuteNonQueryAsync(cancellationToken);
-                throw DomainException.Unauthorized("invalid_code", "Invalid or expired verification code");
-            }
-
-            // Deliberate hardening over Node: a challenge consumed as login
-            // must have been issued for login, never for password reset.
-            if (!string.Equals(purpose, PurposeLogin, StringComparison.Ordinal))
-            {
-                throw DomainException.Unauthorized("invalid_code", "Invalid or expired verification code");
-            }
-
-            await using var consume = connection.CreateCommand();
-            consume.Transaction = transaction;
-            consume.CommandText = "UPDATE \"LocalAuthChallenge\" SET \"consumedAt\" = now() WHERE id = $1";
-            consume.Parameters.AddWithValue(challengeId);
-            await consume.ExecuteNonQueryAsync(cancellationToken);
-
-            long? localId = userId;
-            string? email = null;
-            string? name = null;
-            string? role = null;
-            bool enrollmentRequired;
-            await using (var user = new NpgsqlCommand(
-                """
-                SELECT id, email, name, role, "passwordEnrollmentRequired"
-                FROM "User" WHERE id = $1
-                """, connection, transaction))
-            {
-                user.Parameters.AddWithValue(userId);
-                await using var reader2 = await user.ExecuteReaderAsync(cancellationToken);
-                if (!await reader2.ReadAsync(cancellationToken))
+                if (!await reader.ReadAsync(cancellationToken))
                 {
-                    throw DomainException.Unauthorized("account_unavailable", "Account is no longer available");
+                    throw DomainException.Unauthorized("invalid_code", "Invalid or expired verification code");
                 }
 
-                localId = reader2.GetInt64(0);
-                email = Db.GetNullableString(reader2, 1);
-                name = Db.GetNullableString(reader2, 2);
-                role = Db.GetNullableString(reader2, 3);
-                enrollmentRequired = reader2.GetBoolean(4);
+                userId = reader.GetInt64(0);
+                otpHash = reader.GetString(1);
+                expiresAt = reader.GetDateTime(2);
+                attempts = reader.GetInt32(3);
+                consumedAt = Db.GetNullableDateTime(reader, 4);
+                purpose = reader.GetString(5);
+                email = Db.GetNullableString(reader, 6) ?? "";
+                name = Db.GetNullableString(reader, 7) ?? "";
+                role = Db.GetNullableString(reader, 8) ?? "";
+                localAuthEnabled = reader.GetBoolean(9);
+                isActive = reader.GetBoolean(10);
+                enrollmentRequired = reader.GetBoolean(11) || reader.GetBoolean(12);
             }
-
-            await using var verified = connection.CreateCommand();
-            verified.Transaction = transaction;
-            verified.CommandText = "INSERT INTO \"LocalAuthEvent\" (\"userId\", action) VALUES ($1, 'otp_verified')";
-            verified.Parameters.AddWithValue(localId.Value);
-            await verified.ExecuteNonQueryAsync(cancellationToken);
-
-            if (enrollmentRequired)
-            {
-                await transaction.CommitAsync(cancellationToken);
-                return new LocalAuthVerifyResult(true, challengeId, null);
-            }
-
-            var token = tokenIssuer.SignAccessToken(localId.Value, email!, name!, role!);
-            await transaction.CommitAsync(cancellationToken);
-            return new LocalAuthVerifyResult(false, null, token);
         }
+
+        // Login verification must never consume a password-reset challenge.
+        if (!string.Equals(purpose, PurposeLogin, StringComparison.Ordinal) ||
+            consumedAt.HasValue || expiresAt <= DateTime.UtcNow || attempts >= LoginMaxAttempts ||
+            !localAuthEnabled || !isActive)
+        {
+            throw DomainException.Unauthorized("invalid_code", "Invalid or expired verification code");
+        }
+
+        await using (var update = new NpgsqlCommand(
+            "UPDATE \"LocalAuthChallenge\" SET attempts = attempts + 1 WHERE id = $1", connection, transaction))
+        {
+            update.Parameters.AddWithValue(challengeId);
+            await update.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        if (!OtpMatches(code, otpHash))
+        {
+            await using (var audit = new NpgsqlCommand(
+                "INSERT INTO \"LocalAuthEvent\" (\"userId\", action) VALUES ($1, 'otp_failed')",
+                connection, transaction))
+            {
+                audit.Parameters.AddWithValue(userId);
+                await audit.ExecuteNonQueryAsync(cancellationToken);
+            }
+
+            await transaction.CommitAsync(cancellationToken);
+            throw DomainException.Unauthorized("invalid_code", "Invalid or expired verification code");
+        }
+
+        await using (var consume = new NpgsqlCommand(
+            "UPDATE \"LocalAuthChallenge\" SET \"consumedAt\" = now() WHERE id = $1", connection, transaction))
+        {
+            consume.Parameters.AddWithValue(challengeId);
+            await consume.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        await using (var verified = new NpgsqlCommand(
+            "INSERT INTO \"LocalAuthEvent\" (\"userId\", action) VALUES ($1, 'otp_verified')",
+            connection, transaction))
+        {
+            verified.Parameters.AddWithValue(userId);
+            await verified.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        if (enrollmentRequired)
+        {
+            await transaction.CommitAsync(cancellationToken);
+            return new LocalAuthVerifyResult(true, challengeId, null);
+        }
+
+        var token = tokenIssuer.SignAccessToken(userId, email, name, role);
+        await transaction.CommitAsync(cancellationToken);
+        return new LocalAuthVerifyResult(false, null, token);
     }
 
     // ---------- POST /api/auth/local/enroll ----------
@@ -404,10 +424,12 @@ public sealed class LocalAuthService(NpgsqlDataSource dataSource, LocalTokenIssu
         await using (var challenge = new NpgsqlCommand(
             """
             SELECT u.id, u.email, u.name, u.role, u."localAuthEnabled", u."isActive",
-                   u."passwordEnrollmentRequired", c."consumedAt"
+                   (u."passwordEnrollmentRequired" OR u."passwordHash" IS NULL),
+                   c."consumedAt", c.purpose
             FROM "LocalAuthChallenge" c
             INNER JOIN "User" u ON u.id = c."userId"
             WHERE c.id = $1
+            FOR UPDATE OF c, u
             """, connection, transaction))
         {
             challenge.Parameters.AddWithValue(enrollmentToken);
@@ -425,8 +447,10 @@ public sealed class LocalAuthService(NpgsqlDataSource dataSource, LocalTokenIssu
             var isActive = reader.GetBoolean(5);
             var enrollmentRequired = reader.GetBoolean(6);
             var consumed = !reader.IsDBNull(7);
+            var purpose = reader.GetString(8);
 
-            if (!consumed || !enrollmentRequired || !localAuthEnabled || !isActive)
+            if (!consumed || !enrollmentRequired || !localAuthEnabled || !isActive ||
+                !string.Equals(purpose, PurposeLogin, StringComparison.Ordinal))
             {
                 throw DomainException.Unauthorized("invalid_enrollment", "Invalid enrollment token");
             }
@@ -435,6 +459,8 @@ public sealed class LocalAuthService(NpgsqlDataSource dataSource, LocalTokenIssu
         await using (var setUser = new NpgsqlCommand(
             """
             UPDATE "User" SET "passwordHash" = $1, "passwordEnrollmentRequired" = false WHERE id = $2
+              AND ("passwordEnrollmentRequired" = true OR "passwordHash" IS NULL)
+              AND "localAuthEnabled" = true AND "isActive" = true
             RETURNING id, email, name, role
             """, connection, transaction))
         {
@@ -507,6 +533,11 @@ public sealed class LocalAuthService(NpgsqlDataSource dataSource, LocalTokenIssu
 
     private static string OtpHash(string code) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(code))).ToLowerInvariant();
+
+    private static bool OtpMatches(string code, string expectedHash) =>
+        CryptographicOperations.FixedTimeEquals(
+            SHA256.HashData(Encoding.UTF8.GetBytes(code)),
+            Convert.FromHexString(expectedHash));
 
     private async Task SendOtpEmailAsync(string to, string subject, string body, CancellationToken cancellationToken)
     {

@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.Logging;
 
 namespace Tests.Integration;
 
@@ -24,6 +25,9 @@ public sealed class ApiSmokeTests
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
+            // Windows' default EventLog provider requires a registered source
+            // and elevated access; neither belongs in an in-process test host.
+            builder.ConfigureLogging(logging => logging.ClearProviders());
             builder.UseSetting("environment", "Development");
             builder.UseSetting("OIDC_AUTHORITY", "https://login.test/ghe");
             builder.UseSetting("OIDC_AUDIENCE", "api://ghe");

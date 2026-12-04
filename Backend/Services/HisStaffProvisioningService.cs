@@ -165,7 +165,6 @@ public sealed class HisStaffProvisioningService(
                 out var parsed) ? parsed : null;
         }
 
-        bool passwordEnrollmentRequired;
         if (existingId.HasValue)
         {
             await using (var update = new NpgsqlCommand(

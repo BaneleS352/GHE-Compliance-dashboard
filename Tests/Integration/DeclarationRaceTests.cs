@@ -176,7 +176,7 @@ public sealed class DeclarationRaceTests
     {
         var dataSource = Source();
         var workflow = new WorkflowService(dataSource);
-        var notifications = new NotificationService(dataSource, new EnvConfiguration());
+        var notifications = new NotificationService(new EnvConfiguration());
         var declarations = new DeclarationService(dataSource, workflow, notifications);
         var rules = new WorkflowRuleService(dataSource);
         var adminUsers = new AdminUserService(dataSource, new StaticConfiguration());

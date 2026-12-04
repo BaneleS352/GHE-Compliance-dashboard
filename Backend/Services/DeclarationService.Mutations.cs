@@ -119,12 +119,16 @@ public sealed partial class DeclarationService
             valueChanged = true;
         }
 
+        // Keep nullable analysis aligned with the partial-update behavior: a
+        // missing request value preserves the current value.
+        var effectiveValue = nextValue ?? existing.Value;
+
         if (valueChanged)
         {
-            ValidateMoney(nextValue.Value);
+            ValidateMoney(effectiveValue);
             var config = await LoadSystemConfigAsync(connection, cancellationToken);
             var maximumValue = config?.Maximum ?? 1_000_000m;
-            if (nextValue.Value > maximumValue)
+            if (effectiveValue > maximumValue)
             {
                 throw DomainException.BadRequest(
                     "maximum_value_exceeded",
@@ -166,7 +170,7 @@ public sealed partial class DeclarationService
         {
             var config = await LoadSystemConfigAsync(connection, cancellationToken);
             priority = DeclarationPriorityPolicy.ForValue(
-                nextValue.Value, config?.High ?? 1000m, config?.Medium ?? 1000m);
+                effectiveValue, config?.High ?? 1000m, config?.Medium ?? 1000m);
         }
 
         // Rebuild steps (Returned + value change) inside the declaration-locked
@@ -290,7 +294,7 @@ public sealed partial class DeclarationService
             await using (var update = new NpgsqlCommand(updateSql, connection, transaction))
             {
                 update.Parameters.AddWithValue(Sanitizer.Strip(request.Type) is { Length: > 0 } type ? type : current.Type);
-                update.Parameters.AddWithValue(valueChanged ? nextValue.Value : current.Value);
+                update.Parameters.AddWithValue(valueChanged ? effectiveValue : current.Value);
                 update.Parameters.AddWithValue(priority);
                 update.Parameters.AddWithValue(Db.BigInt(orgChanged ? bodyOrg : current.OrganizationId));
                 update.Parameters.AddWithValue(Db.Timestamp(eventDate));
@@ -376,7 +380,7 @@ public sealed partial class DeclarationService
                     newValues: new
                     {
                         type = Sanitizer.Strip(request.Type) is { Length: > 0 } auditType ? auditType : current.Type,
-                        value = valueChanged ? nextValue.Value : current.Value,
+                        value = valueChanged ? effectiveValue : current.Value,
                         priority,
                         organizationId = orgChanged ? bodyOrg : current.OrganizationId,
                     },
