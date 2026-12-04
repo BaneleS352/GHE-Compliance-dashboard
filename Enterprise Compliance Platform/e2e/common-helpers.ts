@@ -45,7 +45,49 @@ export async function login(page: Page, email: string) {
   // present in the DOM, so qualify with :visible — a bare waitForSelector
   // latches onto the first DOM match (the hidden desktop nav on mobile)
   // and times out even though the mobile nav is showing.
-  await page.locator("aside nav:visible, nav:visible").first().waitFor({ timeout: 15000 });
+  await waitForSidebar(page);
+}
+
+/**
+ * Failures here dominate the suite, and this repository is private, so a bare
+ * timeout hides the only evidence anyone can read. Capture what the app
+ * actually shows and what /api/auth/me returns before rethrowing.
+ */
+async function waitForSidebar(page: Page) {
+  try {
+    await page.locator("aside nav:visible, nav:visible").first().waitFor({ timeout: 15000 });
+  } catch (error) {
+    const state = await page.evaluate(async () => {
+      const token = sessionStorage.getItem("e2e.auth.token");
+      let meStatus = "not-attempted";
+      let meBody = "";
+      try {
+        const response = await fetch("/api/auth/me", {
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+        });
+        meStatus = String(response.status);
+        meBody = (await response.text()).slice(0, 300);
+      } catch (err) {
+        meStatus = `fetch-error ${(err as Error).message}`;
+      }
+      return {
+        href: location.href,
+        hasToken: Boolean(token),
+        bodyText: (document.body?.innerText || "").replace(/\s+/g, " ").slice(0, 400),
+        meStatus,
+        meBody,
+      };
+    });
+    throw new Error(`sidebar never rendered: ${JSON.stringify(state)} :: ${(error as Error).message}`);
+  }
+}
+
+/** Cheap page snapshot for waits that are not identity related. */
+async function pageState(page: Page) {
+  return page.evaluate(() => ({
+    href: location.href,
+    bodyText: (document.body?.innerText || "").replace(/\s+/g, " ").slice(0, 400),
+  }));
 }
 
 export async function clickSidebar(page: Page, label: string) {
@@ -67,7 +109,11 @@ export class AppPage {
     // List screens always render a search box — wait for it instead of
     // silently skipping, so a missing box fails loudly at the right step.
     const input = this.page.locator('input[placeholder*="ID,"]');
-    await input.first().waitFor({ state: "visible", timeout: 10000 });
+    try {
+      await input.first().waitFor({ state: "visible", timeout: 10000 });
+    } catch (error) {
+      throw new Error(`search box never rendered: ${JSON.stringify(await pageState(this.page))} :: ${(error as Error).message}`);
+    }
     await input.first().fill(id);
     await this.page.waitForTimeout(400);
   }

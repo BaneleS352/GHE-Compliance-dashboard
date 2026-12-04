@@ -124,6 +124,12 @@ jobs:
           };
           walk(report.suites);
           const failed = specs.filter((spec) => spec.ok === false);
+          const passed = specs.filter((spec) => spec.ok !== false);
+          // Run order matters: a long leading run of passes followed by
+          // nothing but failures indicates something global tripped (rate
+          // limit, provider, seed) rather than isolated feature defects.
+          emit(`seq::${specs.map((spec) => (spec.ok === false ? "F" : "P")).join("")}`);
+          emit(`passed::${passed.map((spec) => spec.title).join(" | ")}`.slice(0, 2500));
           const firstError = (spec) => {
             for (const test of spec.tests || []) {
               for (const result of test.results || []) {
