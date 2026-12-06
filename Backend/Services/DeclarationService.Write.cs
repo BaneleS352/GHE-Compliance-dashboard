@@ -44,7 +44,7 @@ public sealed partial class DeclarationService
             "SELECT \"declarationPk\" FROM \"Declaration\" WHERE \"declarationPk\" = $1 FOR UPDATE",
             connection, transaction);
         command.Parameters.AddWithValue(declarationPk);
-        return await command.ExecuteScalarAsync(cancellationToken) is long;
+        return await command.ExecuteScalarAsync(cancellationToken) is not (null or DBNull);
     }
 
     private static async Task<long?> GetDeclarationPkAsync(
@@ -53,7 +53,8 @@ public sealed partial class DeclarationService
         await using var command = new NpgsqlCommand(
             "SELECT \"declarationPk\" FROM \"Declaration\" WHERE id = $1", connection);
         command.Parameters.AddWithValue(publicId);
-        return await command.ExecuteScalarAsync(cancellationToken) as long?;
+        var value = await command.ExecuteScalarAsync(cancellationToken);
+        return value is null or DBNull ? null : Convert.ToInt64(value);
     }
 
     private static async Task<ConfigurationRow?> LoadSystemConfigAsync(
@@ -155,7 +156,8 @@ public sealed partial class DeclarationService
             """, connection, transaction);
         select.Parameters.AddWithValue(clean);
         select.Parameters.AddWithValue(Db.BigInt(organizationId));
-        return await select.ExecuteScalarAsync(cancellationToken) as long?;
+        var value = await select.ExecuteScalarAsync(cancellationToken);
+        return value is null or DBNull ? null : Convert.ToInt64(value);
     }
 
     private static async Task CaptureDeclarationSnapshotAsync(

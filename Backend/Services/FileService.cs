@@ -179,8 +179,8 @@ public sealed class FileService(
                     INSERT INTO "DeclarationAuditEvent"
                         ("declarationPk", "declarationId", "organizationId", "actorUserId", "actorName",
                          action, "changedFields", "newValues")
-                    SELECT d."declarationPk", d.id, d."organizationId", $3, $4,
-                           'evidence_added', '["files"]'::text[], CAST($5 AS jsonb)
+                    SELECT d."declarationPk", d.id, d."organizationId", $2, $3,
+                           'evidence_added', ARRAY['files']::text[], CAST($4 AS jsonb)
                     FROM "Declaration" d WHERE d."declarationPk" = $1
                     """, connection, transaction))
                 {
@@ -431,7 +431,7 @@ public sealed class FileService(
                     ("declarationPk", "declarationId", "organizationId", "actorUserId", "actorName",
                      action, "changedFields", "oldValues")
                 SELECT d."declarationPk", d.id, d."organizationId", $2, $3,
-                       'evidence_removed', '["files"]'::text[], CAST($4 AS jsonb)
+                       'evidence_removed', ARRAY['files']::text[], CAST($4 AS jsonb)
                 FROM "Declaration" d WHERE d."declarationPk" = $1
                 """, connection, transaction))
             {
