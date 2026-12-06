@@ -322,6 +322,7 @@ public sealed partial class DeclarationService
         var results = new List<DeclarationResponse>();
         var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var _ = connection;
+        var rowsByPk = new Dictionary<long, DeclarationRow>();
         await using (var command = new NpgsqlCommand(sql, connection))
         {
             command.Parameters.AddWithValue(Db.Text(validStatus));
@@ -332,17 +333,19 @@ public sealed partial class DeclarationService
             command.Parameters.AddWithValue(take);
             command.Parameters.AddWithValue(skip);
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-            var rowsByPk = new Dictionary<long, DeclarationRow>();
             while (await reader.ReadAsync(cancellationToken))
             {
                 var row = ReadRow(reader);
                 rowsByPk[row.Pk] = row;
             }
+        }
 
-            foreach (var row in rowsByPk.Values)
-            {
-                results.Add(MapResponse(row, await LoadFilesAsync(connection, row.Pk, cancellationToken)));
-            }
+        // The list reader must be fully closed before the per-row file queries
+        // run on the same connection: Npgsql has no MARS, so starting a second
+        // command while a reader is open throws NpgsqlOperationInProgressException.
+        foreach (var row in rowsByPk.Values)
+        {
+            results.Add(MapResponse(row, await LoadFilesAsync(connection, row.Pk, cancellationToken)));
         }
 
         return results;

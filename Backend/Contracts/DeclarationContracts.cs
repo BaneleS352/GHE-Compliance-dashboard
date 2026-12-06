@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Backend.Contracts;
 
 // ---------- Declaration response ----------
@@ -91,7 +93,9 @@ public sealed record DeclarationAuditEventDto(
 
 public sealed record CreateDeclarationRequest(
     string Employee,
-    string EmployeeId,
+    // The SPA sends the declarer key as a JSON number (Node's `numericId`
+    // union accepted both number and numeric string); binding must too.
+    [property: JsonConverter(typeof(NumericIdStringJsonConverter))] string EmployeeId,
     string TeamMemberNumber,
     string LineManager,
     string Position,
@@ -103,7 +107,7 @@ public sealed record CreateDeclarationRequest(
     decimal Value,
     string Submitted,
     string? Approver,
-    string? ApproverId,
+    [property: JsonConverter(typeof(NumericIdStringJsonConverter))] string? ApproverId,
     string Priority,
     string Description,
     string Relationship,
@@ -117,7 +121,7 @@ public sealed record CreateDeclarationRequest(
     string Instances,
     string PublicOfficial,
     string? Substantiation,
-    string? OrganizationId);
+    [property: JsonConverter(typeof(NumericIdStringJsonConverter))] string? OrganizationId);
 
 // ---------- Stats ----------
 
@@ -153,8 +157,10 @@ public sealed record UpdateDeclarationRequest(
     string? Type,
     string? Counterparty,
     string? Submitted,
-    string? ApproverId,
-    string Priority,
+    [property: JsonConverter(typeof(NumericIdStringJsonConverter))] string? ApproverId,
+    // Optional: partial PUT bodies omit priority; the server re-derives it from
+    // value exactly like Node (declarations.ts putSchema/updateData).
+    string? Priority,
     string? Description,
     string? Relationship,
     string? ReceivedGiven,
@@ -167,6 +173,6 @@ public sealed record UpdateDeclarationRequest(
     string? Instances,
     string? PublicOfficial,
     string? Substantiation,
-    string? OrganizationId,
+    [property: JsonConverter(typeof(NumericIdStringJsonConverter))] string? OrganizationId,
     // Admin-only pre-submit snapshot manager display-name correction.
     string? LineManager);

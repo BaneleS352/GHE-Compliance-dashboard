@@ -30,6 +30,8 @@ public sealed class FileService(
             [".webp"] = "image/webp",
             [".xlsx"] = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             [".docx"] = "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            [".gif"] = "image/gif",
+            [".txt"] = "text/plain",
         };
 
     // ---------- POST /api/files/upload ----------
@@ -518,6 +520,11 @@ public static class FileSignatureValidator
                 content[8] == 0x57 && content[9] == 0x45 && content[10] == 0x42 && content[11] == 0x50,
             ".xlsx" or ".docx" => content.Length >= 4 &&
                 content[0] == 0x50 && content[1] == 0x4B && content[2] == 0x03 && content[3] == 0x04,
+            ".gif" => content.Length >= 6 &&
+                content[0] == 0x47 && content[1] == 0x49 && content[2] == 0x46 && content[3] == 0x38 &&
+                (content[4] == 0x37 || content[4] == 0x39) && content[5] == 0x61,
+            // Text has no magic-byte signature — any byte content is valid.
+            ".txt" => true,
             _ => false,
         };
     }
