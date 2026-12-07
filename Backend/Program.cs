@@ -84,7 +84,7 @@ if (AttachmentStorageRegistration.IsPostgresConfigured(builder.Configuration))
 
 if (builder.Environment.IsDevelopment())
 {
-    builder.Services.AddOpenApi();
+    builder.Services.AddOpenApi(OpenApiConfiguration.Configure);
 }
 
 builder.Services.AddCors(options => options.AddPolicy("Spa", policy =>
