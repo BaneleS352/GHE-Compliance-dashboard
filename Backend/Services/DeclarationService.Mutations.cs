@@ -176,7 +176,10 @@ public sealed partial class DeclarationService
         // Rebuild steps (Returned + value change) inside the declaration-locked
         // transaction, from one rule snapshot serialized against admin rule
         // edits (same FOR SHARE / FOR UPDATE lock order as submission).
-        var willRebuildSteps = existing.Status == "Returned" && valueChanged;
+        // Node parity: rebuild only when the value actually changed. Rebuilding
+        // on an unchanged value would replace the returned step with a pending
+        // one, and the later resubmit would then reset already-approved steps.
+        var willRebuildSteps = existing.Status == "Returned" && valueChanged && effectiveValue != existing.Value;
 
         var eventDate = request.Date is not null ? WorkflowService.ParseDateSafe(request.Date) : existing.EventDate;
         var submittedAt = request.Submitted is not null ? WorkflowService.ParseDateSafe(request.Submitted) : existing.SubmittedAt;
