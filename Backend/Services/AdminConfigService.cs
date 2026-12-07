@@ -481,7 +481,7 @@ public sealed class AdminConfigService(NpgsqlDataSource dataSource)
             if (references > 0)
             {
                 throw DomainException.BadRequest(
-                    "organization_in_use", "Organization is referenced by users or declarations");
+                    "organization_in_use", "Cannot delete organization with associated users or declarations");
             }
         }
 

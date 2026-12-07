@@ -123,7 +123,7 @@ public sealed class WorkflowRuleService(NpgsqlDataSource dataSource)
 
         if (request.Name is not null && string.IsNullOrWhiteSpace(request.Name))
         {
-            throw DomainException.BadRequest("invalid_request");
+            throw DomainException.BadRequest("invalid_request", "Invalid request");
         }
 
         if (request.Steps is not null)
@@ -332,7 +332,7 @@ public sealed class WorkflowRuleService(NpgsqlDataSource dataSource)
             string.IsNullOrWhiteSpace(condition) ||
             steps is not { Count: > 0 })
         {
-            throw DomainException.BadRequest("invalid_request");
+            throw DomainException.BadRequest("invalid_request", "Invalid request");
         }
 
         ValidateStepDefs(steps);
@@ -344,7 +344,7 @@ public sealed class WorkflowRuleService(NpgsqlDataSource dataSource)
         {
             if (step is null || step.Order < 0 || step.Role is not ("lineManager" or "hr") || string.IsNullOrWhiteSpace(step.Label))
             {
-                throw DomainException.BadRequest("invalid_request");
+                throw DomainException.BadRequest("invalid_request", "Invalid request");
             }
         }
     }
