@@ -74,7 +74,7 @@ public sealed class AuthController(
             Db.GetNullableString(reader, 7),
             Db.GetNullableString(reader, 8),
             Db.GetNullableInt64(reader, 9),
-            Db.GetNullableInt64(reader, 10)?.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            Db.GetNullableInt64(reader, 10),
             Db.GetNullableString(reader, 11),
             Db.GetNullableString(reader, 12),
             Db.GetNullableString(reader, 13),
@@ -135,7 +135,7 @@ public sealed class UsersController(
                 reader.GetString(2),
                 Db.GetNullableString(reader, 3),
                 Db.GetNullableString(reader, 4),
-                Db.GetNullableInt64(reader, 5)?.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+                Db.GetNullableInt64(reader, 5)));
         }
 
         return Ok(managers);
