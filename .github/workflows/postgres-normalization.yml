@@ -55,6 +55,9 @@ jobs:
       - name: Build ASP.NET API for browser tests
         run: dotnet build Backend/Backend.csproj --configuration Release --nologo
 
+      - name: Build .NET test fixtures for browser tests
+        run: dotnet build Tools/GheFixtures/GheFixtures.csproj --configuration Release --nologo
+
       - name: Create and trust ephemeral SMTP test certificate
         shell: bash
         run: |
@@ -71,10 +74,6 @@ jobs:
 
       - name: Install document-protection sidecars
         run: python -m pip install --no-cache-dir -r Backend/DocumentProtection/requirements.txt
-
-      - name: Install temporary Node test fixture tools
-        working-directory: NodejsBackend
-        run: npm ci
 
       - name: Install frontend dependencies
         working-directory: Enterprise Compliance Platform

@@ -38,3 +38,7 @@ NodejsBackend/.env
 Enterprise Compliance Platform/playwright-report/
 Enterprise Compliance Platform/test-results/
 
+
+# .NET build output for tooling projects (Backend bin/obj remain tracked by repo history)
+Tools/**/bin/
+Tools/**/obj/
