@@ -19,48 +19,79 @@ public sealed class CurrentUserContext(
     IHttpContextAccessor httpContextAccessor,
     IUserLookup userLookup) : ICurrentUserContext
 {
+    /// <summary>Node auth-middleware parity for the identity lookup:
+    /// 401 when the token itself is unusable, 403 when the application
+    /// account is not provisioned or disabled, 503 when the lookup store is
+    /// unavailable. Node: `routes/../middleware/auth.ts` authenticate().</summary>
     public async Task<CurrentUser> RequireUserAsync(CancellationToken cancellationToken = default)
-    {
-        return await FindUserAsync(cancellationToken)
-            ?? throw new Database.DomainException(StatusCodes.Status401Unauthorized, "unauthenticated_identity");
-    }
-
-    public async Task<CurrentUser?> FindUserAsync(CancellationToken cancellationToken = default)
     {
         var principal = httpContextAccessor.HttpContext?.User;
         if (principal?.Identity?.IsAuthenticated != true)
         {
-            return null;
+            throw new Database.DomainException(StatusCodes.Status401Unauthorized, "unauthenticated_identity");
         }
 
         var objectId = principal.FindFirst("oid")?.Value
             ?? principal.FindFirst(ClaimTypes.NameIdentifier)?.Value;
         if (string.IsNullOrWhiteSpace(objectId))
         {
-            return null;
+            throw new Database.DomainException(StatusCodes.Status401Unauthorized, "unauthenticated_identity");
         }
 
-        // Local dev tokens (issuer `ghe-local`) are cryptographically
-        // validated by LocalBearer, but their role/profile claims are not
-        // authorization data. Re-load the active local account so role
-        // changes, disablement, and required enrollment take effect now.
-        if (principal.FindFirst("iss")?.Value == Authentication.LocalTokenIssuer.LocalIssuer)
+        try
         {
-            if (!long.TryParse(objectId, out var localId))
+            // Local dev tokens (issuer `ghe-local`) are cryptographically
+            // validated by LocalBearer, but their role/profile claims are not
+            // authorization data. Re-load the active local account so role
+            // changes, disablement, and required enrollment take effect now.
+            if (principal.FindFirst("iss")?.Value == Authentication.LocalTokenIssuer.LocalIssuer)
             {
-                return null;
+                if (!long.TryParse(objectId, out var localId))
+                {
+                    throw new Database.DomainException(StatusCodes.Status401Unauthorized, "unauthenticated_identity");
+                }
+
+                return await userLookup.ResolveByLocalAuthIdAsync(localId, cancellationToken)
+                    ?? throw new Database.DomainException(
+                        StatusCodes.Status403Forbidden, "local_account_unavailable",
+                        "Local account is not provisioned or is disabled");
             }
 
-            return await userLookup.ResolveByLocalAuthIdAsync(localId, cancellationToken);
-        }
+            var user = await userLookup.ResolveByProviderSubjectAsync(objectId, cancellationToken);
+            if (user is null)
+            {
+                throw new Database.DomainException(
+                    StatusCodes.Status403Forbidden, "identity_not_provisioned",
+                    "Authenticated user is not provisioned in the application");
+            }
 
-        var user = await userLookup.ResolveByProviderSubjectAsync(objectId, cancellationToken);
-        if (user is null || !user.IsActive)
+            if (!user.IsActive)
+            {
+                throw new Database.DomainException(
+                    StatusCodes.Status403Forbidden, "account_disabled",
+                    "Application account is disabled");
+            }
+
+            return user;
+        }
+        catch (Npgsql.NpgsqlException)
+        {
+            // Sanitized: no connection detail or credentials in the response.
+            throw new Database.DomainException(
+                StatusCodes.Status503ServiceUnavailable, "auth_unavailable", "Auth service unavailable");
+        }
+    }
+
+    public async Task<CurrentUser?> FindUserAsync(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            return await RequireUserAsync(cancellationToken);
+        }
+        catch (Database.DomainException)
         {
             return null;
         }
-
-        return user;
     }
 }
 
