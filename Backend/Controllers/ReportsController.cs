@@ -19,47 +19,52 @@ public sealed class ReportsController(
 {
     [HttpGet("status-breakdown")]
     public async Task<ActionResult<IReadOnlyList<StatusBreakdownRow>>> StatusBreakdown(
-        [FromQuery] string? from, [FromQuery] string? to,
+        [FromQuery(Name = "startDate")] string? startDate,
+        [FromQuery(Name = "endDate")] string? endDate,
         [FromQuery] string? department, [FromQuery] string? status,
         CancellationToken cancellationToken)
     {
         var user = await currentUser.RequireUserAsync(cancellationToken);
-        return Ok(await reports.GetStatusBreakdownAsync(user, from, to, department, status, cancellationToken));
+        return Ok(await reports.GetStatusBreakdownAsync(user, startDate, endDate, department, status, cancellationToken));
     }
 
     [HttpGet("counterparty-concentration")]
     public async Task<ActionResult<IReadOnlyList<CounterpartyConcentrationRow>>> CounterpartyConcentration(
-        [FromQuery] string? from, [FromQuery] string? to,
+        [FromQuery(Name = "startDate")] string? startDate,
+        [FromQuery(Name = "endDate")] string? endDate,
         [FromQuery] string? department, [FromQuery] string? status,
         CancellationToken cancellationToken)
     {
         var user = await currentUser.RequireUserAsync(cancellationToken);
-        return Ok(await reports.GetCounterpartyConcentrationAsync(user, from, to, department, status, cancellationToken));
+        return Ok(await reports.GetCounterpartyConcentrationAsync(user, startDate, endDate, department, status, cancellationToken));
     }
 
     [HttpGet("sla")]
     public async Task<ActionResult<IReadOnlyList<SlaSummaryRow>>> Sla(
-        [FromQuery] string? from, [FromQuery] string? to,
+        [FromQuery(Name = "startDate")] string? startDate,
+        [FromQuery(Name = "endDate")] string? endDate,
         [FromQuery] string? department, [FromQuery] string? status,
         CancellationToken cancellationToken)
     {
         var user = await currentUser.RequireUserAsync(cancellationToken);
-        return Ok(await reports.GetSlaAsync(user, from, to, department, status, cancellationToken));
+        return Ok(await reports.GetSlaAsync(user, startDate, endDate, department, status, cancellationToken));
     }
 
     [HttpGet("high-value")]
     public async Task<ActionResult<IReadOnlyList<HighValueRow>>> HighValue(
-        [FromQuery] string? from, [FromQuery] string? to,
+        [FromQuery(Name = "startDate")] string? startDate,
+        [FromQuery(Name = "endDate")] string? endDate,
         [FromQuery] string? department, [FromQuery] string? status,
         CancellationToken cancellationToken)
     {
         var user = await currentUser.RequireUserAsync(cancellationToken);
-        return Ok(await reports.GetHighValueAsync(user, from, to, department, status, cancellationToken));
+        return Ok(await reports.GetHighValueAsync(user, startDate, endDate, department, status, cancellationToken));
     }
 
     [HttpGet("list")]
     public async Task<ActionResult<IReadOnlyList<ReportListRow>>> List(
-        [FromQuery] string? from, [FromQuery] string? to,
+        [FromQuery(Name = "startDate")] string? startDate,
+        [FromQuery(Name = "endDate")] string? endDate,
         [FromQuery] string? department, [FromQuery] string? status,
         [FromQuery] string? search, [FromQuery] string? limit, [FromQuery] string? offset,
         CancellationToken cancellationToken)
@@ -67,17 +72,18 @@ public sealed class ReportsController(
         var user = await currentUser.RequireUserAsync(cancellationToken);
         var parsedLimit = int.TryParse(limit, out var limitValue) ? limitValue : 100;
         var parsedOffset = int.TryParse(offset, out var offsetValue) ? offsetValue : 0;
-        return Ok(await reports.GetListAsync(user, from, to, department, status, search, parsedLimit, parsedOffset, cancellationToken));
+        return Ok(await reports.GetListAsync(user, startDate, endDate, department, status, search, parsedLimit, parsedOffset, cancellationToken));
     }
 
     [HttpGet("export")]
     public async Task<IActionResult> Export(
-        [FromQuery] string? from, [FromQuery] string? to,
+        [FromQuery(Name = "startDate")] string? startDate,
+        [FromQuery(Name = "endDate")] string? endDate,
         [FromQuery] string? department, [FromQuery] string? status,
         [FromQuery] string? search, CancellationToken cancellationToken)
     {
         var user = await currentUser.RequireUserAsync(cancellationToken);
-        var export = await reports.ExportAsync(user, from, to, department, status, search, cancellationToken);
+        var export = await reports.ExportAsync(user, startDate, endDate, department, status, search, cancellationToken);
         return File(export.Content, export.ContentType, export.FileName);
     }
 
@@ -106,34 +112,24 @@ public sealed class ReportsController(
 
     private static string SafeExportFilename(string? raw, string ext)
     {
-        var fallback = $"export.{ext}";
-        if (string.IsNullOrWhiteSpace(raw))
+        var baseName = (raw ?? string.Empty)
+            .Split(['/', '\\'])
+            .LastOrDefault() ?? string.Empty;
+        var cleaned = new string(baseName
+            .Select(ch => char.IsLetterOrDigit(ch) || ch is '.' or '_' or '-' ? ch : '_')
+            .ToArray()).Trim('_');
+        if (cleaned.Length > 100)
         {
-            return fallback;
+            cleaned = cleaned[..100];
         }
 
-        // Node parity: keep alnum/space/._-, collapse spaces, max 120 chars.
-        var chars = raw.Trim().Select(ch => char.IsLetterOrDigit(ch) || ch is ' ' or '.' or '_' or '-' ? ch : '_').ToArray();
-        var cleaned = new string(chars);
-        while (cleaned.Contains("  ", StringComparison.Ordinal))
+        var stem = System.Text.RegularExpressions.Regex.Replace(cleaned, @"\.[A-Za-z0-9]+$", string.Empty);
+        if (string.IsNullOrWhiteSpace(stem))
         {
-            cleaned = cleaned.Replace("  ", " ", StringComparison.Ordinal);
+            stem = "document";
         }
 
-        cleaned = cleaned.Trim().TrimEnd('.');
-        if (cleaned.Length > 120)
-        {
-            cleaned = cleaned[..120].TrimEnd('.', ' ');
-        }
-
-        if (string.IsNullOrWhiteSpace(cleaned))
-        {
-            return fallback;
-        }
-
-        return cleaned.EndsWith($".{ext}", StringComparison.OrdinalIgnoreCase)
-            ? cleaned
-            : $"{cleaned}.{ext}";
+        return $"protected-{stem}.{ext}";
     }
 
     private static string DetectContentType(byte[] content) =>

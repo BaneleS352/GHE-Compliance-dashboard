@@ -124,14 +124,15 @@ public sealed partial class DeclarationService
             }
         }
 
-        // Insert; on scoped-name conflict fall through to select. The unique index is
-        // partial (organizationId IS NOT NULL), so global (null-org) rows have no
-        // conflict target and are inserted normally.
+        // Insert; on scoped-name conflict fall through to select. The unique constraint
+        // is Counterparty_name_organizationId_key (name, organizationId). PostgreSQL
+        // treats NULL organizationIds as distinct under a plain UNIQUE constraint, so
+        // null-org rows never conflict (same as Node's find/create path).
         await using (var create = new NpgsqlCommand(
             """
             INSERT INTO "Counterparty" (name, "organizationId", "contactName", "updatedAt")
             VALUES ($1, $2, $3, now())
-            ON CONFLICT (name, "organizationId") WHERE "organizationId" IS NOT NULL DO NOTHING
+            ON CONFLICT ON CONSTRAINT "Counterparty_name_organizationId_key" DO NOTHING
             RETURNING id
             """, connection, transaction))
         {

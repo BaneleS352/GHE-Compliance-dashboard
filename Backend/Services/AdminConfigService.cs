@@ -423,7 +423,7 @@ public sealed class AdminConfigService(NpgsqlDataSource dataSource)
         }
         catch (PostgresException exception) when (exception.SqlState == PostgresErrorCodes.UniqueViolation)
         {
-            throw DomainException.Conflict("duplicate_organization", "An organization with this name or code already exists");
+            throw DomainException.Conflict("duplicate_organization", "Organization with this name or short code already exists");
         }
     }
 
@@ -459,7 +459,7 @@ public sealed class AdminConfigService(NpgsqlDataSource dataSource)
         }
         catch (PostgresException exception) when (exception.SqlState == PostgresErrorCodes.UniqueViolation)
         {
-            throw DomainException.Conflict("duplicate_organization", "An organization with this name or code already exists");
+            throw DomainException.Conflict("duplicate_organization", "Organization with this name or short code already exists");
         }
     }
 

@@ -32,7 +32,7 @@ public sealed class ReportService(NpgsqlDataSource dataSource)
                     System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal,
                     out var parsedFrom))
             {
-                throw DomainException.BadRequest("invalid_date", "from must be an ISO date");
+                throw DomainException.BadRequest("invalid_date", "Report dates must be valid ISO dates or timestamps.");
             }
 
             fromDate = parsedFrom;
@@ -44,15 +44,20 @@ public sealed class ReportService(NpgsqlDataSource dataSource)
                     System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal,
                     out var parsedTo))
             {
-                throw DomainException.BadRequest("invalid_date", "to must be an ISO date");
+                throw DomainException.BadRequest("invalid_date", "Report dates must be valid ISO dates or timestamps.");
             }
 
             toDate = parsedTo;
+            if (System.Text.RegularExpressions.Regex.IsMatch(to.Trim(), @"^\d{4}-\d{2}-\d{2}$"))
+            {
+                toDate = new DateTime(toDate.Value.Year, toDate.Value.Month, toDate.Value.Day, 23, 59, 59, 999, DateTimeKind.Utc)
+                    .AddTicks(9999); // 999.9999ms -> end of day
+            }
         }
 
         if (fromDate is not null && toDate is not null && fromDate > toDate)
         {
-            throw DomainException.BadRequest("reversed_range", "from must not be later than to");
+            throw DomainException.BadRequest("reversed_range", "Report startDate must not be later than endDate.");
         }
 
         // Invalid status becomes a no-match filter, not an unfiltered report.

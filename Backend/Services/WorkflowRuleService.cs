@@ -121,14 +121,14 @@ public sealed class WorkflowRuleService(NpgsqlDataSource dataSource)
             throw DomainException.NotFound("rule_not_found", "Workflow rule not found");
         }
 
+        if (request.Name is not null && string.IsNullOrWhiteSpace(request.Name))
+        {
+            throw DomainException.BadRequest("invalid_request");
+        }
+
         if (request.Steps is not null)
         {
             ValidateStepDefs(request.Steps);
-            if (request.Name is not null && request.Name != existingName && string.IsNullOrWhiteSpace(request.Name))
-            {
-                throw DomainException.BadRequest("invalid_request");
-            }
-
             await EnsureNoPendingRoleConflictAsync(connection, id, request.Steps, cancellationToken);
         }
 
