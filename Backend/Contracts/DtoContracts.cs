@@ -8,7 +8,7 @@ public sealed record ManagerDto(
     string Email,
     string? Position,
     string? Department,
-    string? OrganizationId);
+    long? OrganizationId);
 
 public sealed record UserDto(
     long Id,
@@ -20,7 +20,7 @@ public sealed record UserDto(
     string? Department,
     string? Position,
     string? LineManager,
-    string? OrganizationId,
+    long? OrganizationId,
     string? OrganizationName,
     string? ProviderSubject,
     string? ProviderIssuer,
@@ -43,7 +43,7 @@ public sealed record AuthMeResponse(
     string? Position,
     string? LineManager,
     long? ManagerId,
-    string? OrganizationId,
+    long? OrganizationId,
     string? StaffBranchCode,
     string? EmploymentStatus,
     string? EmploymentType,
