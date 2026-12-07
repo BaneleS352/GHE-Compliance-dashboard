@@ -98,46 +98,6 @@ public sealed partial class DeclarationService
             Db.GetNullableString(reader, 1)?.Trim() is { Length: > 0 } manager ? manager : null);
     }
 
-    private static async Task EnsureCounterpartyAsync(
-        NpgsqlConnection connection, NpgsqlTransaction transaction, string name,
-        long? organizationId, string? contactName, CancellationToken cancellationToken)
-    {
-        var clean = name.Trim();
-        if (clean.Length == 0)
-        {
-            return;
-        }
-
-        await using var existing = new NpgsqlCommand(
-            """
-            SELECT id FROM "Counterparty" WHERE name = $1 AND
-                (($2::bigint IS NULL AND "organizationId" IS NULL) OR "organizationId" = $2)
-            """, connection, transaction);
-        existing.Parameters.AddWithValue(clean);
-        existing.Parameters.AddWithValue(Db.BigInt(organizationId));
-        if (await existing.ExecuteScalarAsync(cancellationToken) is not null)
-        {
-            return;
-        }
-
-        await using var create = new NpgsqlCommand(
-            """
-            INSERT INTO "Counterparty" (name, "organizationId", "contactName", "updatedAt")
-            VALUES ($1, $2, $3, now())
-            """, connection, transaction);
-        create.Parameters.AddWithValue(clean);
-        create.Parameters.AddWithValue(Db.BigInt(organizationId));
-        create.Parameters.AddWithValue(Db.Text(contactName is { Length: > 200 } ? contactName[..200] : contactName));
-        try
-        {
-            await create.ExecuteNonQueryAsync(cancellationToken);
-        }
-        catch (PostgresException exception) when (exception.SqlState == PostgresErrorCodes.UniqueViolation)
-        {
-            // Scoped-name uniqueness: another request created the row first.
-        }
-    }
-
     private static async Task<long?> ResolveCounterpartyIdAsync(
         NpgsqlConnection connection, NpgsqlTransaction transaction, string name,
         long? organizationId, string? contactName, CancellationToken cancellationToken)
@@ -148,16 +108,55 @@ public sealed partial class DeclarationService
             return null;
         }
 
-        await EnsureCounterpartyAsync(connection, transaction, clean, organizationId, contactName, cancellationToken);
-        await using var select = new NpgsqlCommand(
+        // Fast path: existing row (same transaction visibility as the insert below).
+        await using (var existing = new NpgsqlCommand(
             """
-            SELECT id FROM "Counterparty" WHERE name = $1 AND
-                (($2::bigint IS NULL AND "organizationId" IS NULL) OR "organizationId" = $2)
-            """, connection, transaction);
-        select.Parameters.AddWithValue(clean);
-        select.Parameters.AddWithValue(Db.BigInt(organizationId));
-        var value = await select.ExecuteScalarAsync(cancellationToken);
-        return value is null or DBNull ? null : Convert.ToInt64(value);
+            SELECT id FROM "Counterparty"
+            WHERE name = $1 AND "organizationId" IS NOT DISTINCT FROM $2
+            """, connection, transaction))
+        {
+            existing.Parameters.AddWithValue(clean);
+            existing.Parameters.AddWithValue(Db.BigInt(organizationId));
+            var found = await existing.ExecuteScalarAsync(cancellationToken);
+            if (found is not null and not DBNull)
+            {
+                return Convert.ToInt64(found);
+            }
+        }
+
+        // Insert; on scoped-name conflict fall through to select. The unique index is
+        // partial (organizationId IS NOT NULL), so global (null-org) rows have no
+        // conflict target and are inserted normally.
+        await using (var create = new NpgsqlCommand(
+            """
+            INSERT INTO "Counterparty" (name, "organizationId", "contactName", "updatedAt")
+            VALUES ($1, $2, $3, now())
+            ON CONFLICT (name, "organizationId") WHERE "organizationId" IS NOT NULL DO NOTHING
+            RETURNING id
+            """, connection, transaction))
+        {
+            create.Parameters.AddWithValue(clean);
+            create.Parameters.AddWithValue(Db.BigInt(organizationId));
+            create.Parameters.AddWithValue(Db.Text(contactName is { Length: > 200 } ? contactName[..200] : contactName));
+            var inserted = await create.ExecuteScalarAsync(cancellationToken);
+            if (inserted is not null and not DBNull)
+            {
+                return Convert.ToInt64(inserted);
+            }
+        }
+
+        // Conflict (or global null-org case where partial index didn't apply): select the row.
+        await using (var select = new NpgsqlCommand(
+            """
+            SELECT id FROM "Counterparty"
+            WHERE name = $1 AND "organizationId" IS NOT DISTINCT FROM $2
+            """, connection, transaction))
+        {
+            select.Parameters.AddWithValue(clean);
+            select.Parameters.AddWithValue(Db.BigInt(organizationId));
+            var value = await select.ExecuteScalarAsync(cancellationToken);
+            return value is null or DBNull ? null : Convert.ToInt64(value);
+        }
     }
 
     private static async Task CaptureDeclarationSnapshotAsync(

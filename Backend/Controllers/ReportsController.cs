@@ -82,12 +82,13 @@ public sealed class ReportsController(
     }
 
     [HttpPost("protect-document")]
-    public async Task<ActionResult<DocumentProtectionResult>> ProtectDocument(
+    public async Task<IActionResult> ProtectDocument(
         [FromForm] IFormFile? file,
         [FromForm] string? password,
+        [FromForm] string? filename,
         CancellationToken cancellationToken)
     {
-        var user = await currentUser.RequireUserAsync(cancellationToken);
+        _ = await currentUser.RequireUserAsync(cancellationToken);
         if (file is null || file.Length == 0)
         {
             throw DomainException.BadRequest("invalid_file", "A document is required");
@@ -97,7 +98,42 @@ public sealed class ReportsController(
         await file.CopyToAsync(buffer, cancellationToken);
         var protectedBytes = await protection.ProtectAsync(buffer.ToArray(), password ?? "", cancellationToken);
         var contentType = DetectContentType(protectedBytes);
-        return Ok(new DocumentProtectionResult(protectedBytes, contentType));
+        var ext = contentType == "application/pdf" ? "pdf" : "xlsx";
+        var safeName = SafeExportFilename(filename, ext);
+        Response.Headers.ContentDisposition = $"attachment; filename=\"{safeName}\"";
+        return File(protectedBytes, contentType);
+    }
+
+    private static string SafeExportFilename(string? raw, string ext)
+    {
+        var fallback = $"export.{ext}";
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return fallback;
+        }
+
+        // Node parity: keep alnum/space/._-, collapse spaces, max 120 chars.
+        var chars = raw.Trim().Select(ch => char.IsLetterOrDigit(ch) || ch is ' ' or '.' or '_' or '-' ? ch : '_').ToArray();
+        var cleaned = new string(chars);
+        while (cleaned.Contains("  ", StringComparison.Ordinal))
+        {
+            cleaned = cleaned.Replace("  ", " ", StringComparison.Ordinal);
+        }
+
+        cleaned = cleaned.Trim().TrimEnd('.');
+        if (cleaned.Length > 120)
+        {
+            cleaned = cleaned[..120].TrimEnd('.', ' ');
+        }
+
+        if (string.IsNullOrWhiteSpace(cleaned))
+        {
+            return fallback;
+        }
+
+        return cleaned.EndsWith($".{ext}", StringComparison.OrdinalIgnoreCase)
+            ? cleaned
+            : $"{cleaned}.{ext}";
     }
 
     private static string DetectContentType(byte[] content) =>
