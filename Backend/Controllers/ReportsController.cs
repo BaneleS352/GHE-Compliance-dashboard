@@ -18,7 +18,7 @@ public sealed class ReportsController(
     ICurrentUserContext currentUser) : ControllerBase
 {
     [HttpGet("status-breakdown")]
-    public async Task<ActionResult<IReadOnlyList<StatusBreakdownRow>>> StatusBreakdown(
+    public async Task<ActionResult<IReadOnlyDictionary<string, long>>> StatusBreakdown(
         [FromQuery(Name = "startDate")] string? startDate,
         [FromQuery(Name = "endDate")] string? endDate,
         [FromQuery] string? department, [FromQuery] string? status,

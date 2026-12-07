@@ -1,7 +1,5 @@
 namespace Backend.Contracts;
 
-public sealed record StatusBreakdownRow(string Status, long Count, decimal TotalValue);
-
 public sealed record CounterpartyConcentrationRow(
     string Counterparty, long Count, decimal TotalValue, decimal AvgValue);
 

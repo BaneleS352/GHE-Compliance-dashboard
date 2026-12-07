@@ -102,29 +102,30 @@ public sealed class ReportService(NpgsqlDataSource dataSource)
 
     // ---------- GET /api/reports/status-breakdown ----------
 
-    public async Task<IReadOnlyList<StatusBreakdownRow>> GetStatusBreakdownAsync(
+    public async Task<IReadOnlyDictionary<string, long>> GetStatusBreakdownAsync(
         CurrentUser caller, string? from, string? to, string? department, string? status,
         CancellationToken cancellationToken)
     {
         UserAccessPolicy.RequireAdminOrApprover(caller);
         var (fromDate, toDate, dept, statusFilter) = ParseFilters(from, to, department, status);
         var orgId = ResolveOrg(caller);
+        // Node returns Record<string, number>: status name -> declaration count.
         const string sql = """
-            SELECT d.status, COUNT(*)::bigint, COALESCE(SUM(d.value), 0)
+            SELECT d.status, COUNT(*)::bigint
             """ + FilteredWhereSql + """
             GROUP BY d.status ORDER BY d.status ASC
             """;
-        var rows = new List<StatusBreakdownRow>();
+        var counts = new Dictionary<string, long>(StringComparer.Ordinal);
         await using var command = BuildFilterCommand(
             await dataSource.OpenConnectionAsync(cancellationToken), sql, orgId, fromDate, toDate, dept, statusFilter);
         await using var _ = command.Connection;
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
         {
-            rows.Add(new StatusBreakdownRow(reader.GetString(0), reader.GetInt64(1), reader.GetDecimal(2)));
+            counts[reader.GetString(0)] = reader.GetInt64(1);
         }
 
-        return rows;
+        return counts;
     }
 
     // ---------- GET /api/reports/counterparty-concentration ----------
