@@ -284,6 +284,16 @@ public sealed partial class DeclarationService
                 approverChanged = true;
             }
 
+            long? existingCounterpartyId = null;
+            await using (var readCp = new NpgsqlCommand(
+                """SELECT "counterpartyId" FROM "Declaration" WHERE "declarationPk" = $1""",
+                connection, transaction))
+            {
+                readCp.Parameters.AddWithValue(existing.Pk);
+                var cpRaw = await readCp.ExecuteScalarAsync(cancellationToken);
+                existingCounterpartyId = cpRaw is null or DBNull ? null : Convert.ToInt64(cpRaw);
+            }
+
             const string updateSql = """
                 UPDATE "Declaration" SET
                     type = $1, value = $2, priority = $3, "organizationId" = $4,
@@ -299,7 +309,7 @@ public sealed partial class DeclarationService
                 update.Parameters.AddWithValue(Db.BigInt(orgChanged ? bodyOrg : current.OrganizationId));
                 update.Parameters.AddWithValue(Db.Timestamp(eventDate));
                 update.Parameters.AddWithValue(Db.Timestamp(submittedAt));
-                update.Parameters.AddWithValue(Db.BigInt(request.Counterparty is not null ? counterpartyId : null));
+                update.Parameters.AddWithValue(Db.BigInt(request.Counterparty is not null ? counterpartyId : existingCounterpartyId));
                 // Skip the approver preference when steps are rebuilt below —
                 // the rebuilt rows own the approver.
                 update.Parameters.AddWithValue(Db.BigInt(approverChanged && !willRebuildSteps ? approverId : current.CurrentApproverUserId));

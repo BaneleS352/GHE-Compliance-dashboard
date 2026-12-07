@@ -10,12 +10,13 @@ public sealed record SlaSummaryRow(string Role, decimal Avg, decimal Min, decima
 public sealed record HighValueRow(
     string Employee,
     string LineManager,
-    string Department,
-    string Type,
-    string Counterparty,
-    decimal Value,
-    string Date,
-    string Status);
+    int DeclarationCount,
+    decimal TotalValue,
+    decimal AverageValue,
+    decimal TotalGift,
+    decimal TotalHospitality,
+    decimal TotalEntertainment,
+    string MostFrequentSupplier);
 
 public sealed record ReportListRow(
     string Id,

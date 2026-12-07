@@ -45,6 +45,7 @@ public sealed class SmtpEmailSender(IConfiguration configuration)
         {
             BodyEncoding = System.Text.Encoding.UTF8,
             SubjectEncoding = System.Text.Encoding.UTF8,
+            BodyTransferEncoding = System.Net.Mime.TransferEncoding.EightBit,
             IsBodyHtml = false,
         };
 

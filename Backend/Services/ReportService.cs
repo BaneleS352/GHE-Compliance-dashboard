@@ -77,7 +77,7 @@ public sealed class ReportService(NpgsqlDataSource dataSource)
         WHERE 1 = 1
           AND ($1::bigint IS NULL OR d."organizationId" = $1)
           AND ($2::timestamptz IS NULL OR d."eventDate" >= $2)
-          AND ($3::timestamptz IS NULL OR d."eventDate" < $3 + INTERVAL '1 day')
+          AND ($3::timestamptz IS NULL OR d."eventDate" <= $3)
           AND ($4::text IS NULL OR s."department" = $4)
           AND ($5::text IS NULL OR d.status = $5)
         """;
@@ -171,7 +171,7 @@ public sealed class ReportService(NpgsqlDataSource dataSource)
             WHERE s."decidedAt" IS NOT NULL AND d."eventDate" IS NOT NULL
               AND ($1::bigint IS NULL OR d."organizationId" = $1)
               AND ($2::timestamptz IS NULL OR d."eventDate" >= $2)
-              AND ($3::timestamptz IS NULL OR d."eventDate" < $3 + INTERVAL '1 day')
+              AND ($3::timestamptz IS NULL OR d."eventDate" <= $3)
               AND ($4::text IS NULL OR snap."department" = $4)
               AND ($5::text IS NULL OR d.status = $5)
             GROUP BY s.role ORDER BY s.role ASC
@@ -203,43 +203,80 @@ public sealed class ReportService(NpgsqlDataSource dataSource)
         var orgId = ResolveOrg(caller);
 
         decimal threshold = 0m;
+        await using (var configConn = await dataSource.OpenConnectionAsync(cancellationToken))
         await using (var config = new NpgsqlCommand(
-            "SELECT \"highValueThreshold\" FROM \"SystemConfig\" WHERE id = 'default'",
-            await dataSource.OpenConnectionAsync(cancellationToken)))
+            "SELECT \"highValueThreshold\" FROM \"SystemConfig\" WHERE id = 'default'", configConn))
         {
-            await using var _c = config.Connection;
             var value = await config.ExecuteScalarAsync(cancellationToken);
             threshold = value as decimal? ?? 1000m;
         }
 
         var sql = """
-            SELECT s."declarerName", s."managerDisplayName", s."department",
-                   d.type, COALESCE(cp.name, ''), d.value,
-                   COALESCE(to_char(d."eventDate", 'YYYY-MM-DD'), ''), d.status
+            SELECT s."declarerName", COALESCE(s."managerDisplayName", ''), s."department",
+                   d.type, COALESCE(cp.name, ''), d.value
             """ + FilteredWhereSql + """
               AND d.value >= $6
             ORDER BY s."declarerName" ASC, d.value DESC
             """;
-        var rows = new List<HighValueRow>();
+
+        var groups = new Dictionary<string, HighValueAgg>(StringComparer.Ordinal);
         var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var _ = connection;
-        await using var command = BuildFilterCommand(connection, sql, orgId, fromDate, toDate, dept, statusFilter);
-        command.Parameters.AddWithValue(threshold);
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
+        await using (var command = BuildFilterCommand(connection, sql, orgId, fromDate, toDate, dept, statusFilter))
         {
-            rows.Add(new HighValueRow(
-                Db.GetNullableString(reader, 0) ?? "",
-                Db.GetNullableString(reader, 1) ?? "",
-                Db.GetNullableString(reader, 2) ?? "",
-                reader.GetString(3),
-                reader.GetString(4),
-                reader.GetDecimal(5),
-                reader.GetString(6),
-                reader.GetString(7)));
+            command.Parameters.AddWithValue(threshold);
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                var employee = Db.GetNullableString(reader, 0) is { Length: > 0 } name ? name : "Unknown";
+                var manager = Db.GetNullableString(reader, 1) ?? "";
+                var type = reader.GetString(3);
+                var supplier = reader.GetString(4) is { Length: > 0 } cp ? cp : "Unknown";
+                var amount = reader.GetDecimal(5);
+
+                if (!groups.TryGetValue(employee, out var agg))
+                {
+                    agg = new HighValueAgg(employee, manager);
+                    groups[employee] = agg;
+                }
+
+                agg.Count++;
+                agg.Total += amount;
+                switch (type)
+                {
+                    case "Gift": agg.Gift += amount; break;
+                    case "Hospitality": agg.Hospitality += amount; break;
+                    case "Entertainment": agg.Entertainment += amount; break;
+                }
+                agg.SupplierCounts[supplier] = agg.SupplierCounts.TryGetValue(supplier, out var n) ? n + 1 : 1;
+            }
         }
 
-        return rows;
+        return groups.Values
+            .Select(x => new HighValueRow(
+                x.Employee,
+                x.LineManager,
+                x.Count,
+                x.Total,
+                x.Count == 0 ? 0 : Math.Round(x.Total / x.Count, 2, MidpointRounding.AwayFromZero),
+                x.Gift,
+                x.Hospitality,
+                x.Entertainment,
+                x.SupplierCounts.OrderByDescending(kv => kv.Value).ThenBy(kv => kv.Key, StringComparer.Ordinal).FirstOrDefault().Key ?? "Unknown"))
+            .OrderByDescending(x => x.TotalValue)
+            .ToList();
+    }
+
+    private sealed class HighValueAgg(string employee, string lineManager)
+    {
+        public string Employee { get; } = employee;
+        public string LineManager { get; } = lineManager;
+        public int Count;
+        public decimal Total;
+        public decimal Gift;
+        public decimal Hospitality;
+        public decimal Entertainment;
+        public Dictionary<string, int> SupplierCounts { get; } = new(StringComparer.Ordinal);
     }
 
     // ---------- GET /api/reports/list ----------
