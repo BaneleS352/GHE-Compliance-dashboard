@@ -366,7 +366,9 @@ public sealed class FileService(
 
                 if (status is not ("Draft" or "Returned"))
                 {
-                    throw DomainException.BadRequest("locked_declaration", "Only draft or returned declarations accept evidence changes");
+                    throw DomainException.BadRequest(
+                        "locked_declaration",
+                        "Evidence is locked during review; files can be deleted only while a declaration is draft or returned");
                 }
             }
 

@@ -70,7 +70,11 @@ public sealed class ReportService(NpgsqlDataSource dataSource)
         return (fromDate, toDate, Sanitizer.BoundedSearch(department) is { Length: > 0 } dept ? dept : null, statusFilter);
     }
 
+    // Leading/trailing newlines are required: callers concatenate this
+    // fragment directly after a SELECT list and before clauses such as
+    // GROUP BY / ORDER BY, and a raw string literal has no edge whitespace.
     private const string FilteredWhereSql = """
+
         FROM "Declaration" d
         LEFT JOIN "DeclarationSnapshot" s ON s."declarationPk" = d."declarationPk"
         LEFT JOIN "Counterparty" cp ON cp.id = d."counterpartyId"
@@ -80,6 +84,7 @@ public sealed class ReportService(NpgsqlDataSource dataSource)
           AND ($3::timestamptz IS NULL OR d."eventDate" <= $3)
           AND ($4::text IS NULL OR s."department" = $4)
           AND ($5::text IS NULL OR d.status = $5)
+
         """;
 
     private static NpgsqlCommand BuildFilterCommand(

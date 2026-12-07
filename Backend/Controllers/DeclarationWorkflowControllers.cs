@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Backend.Contracts;
 using Backend.Database;
 using Backend.Security;
@@ -51,12 +52,27 @@ public sealed class DeclarationsController(
     }
 
     [HttpGet("{id}")]
-    public async Task<ActionResult<DeclarationDetailResponse>> GetDetail(
+    public async Task<ActionResult<JsonObject>> GetDetail(
         string id, CancellationToken cancellationToken)
     {
         var user = await currentUser.RequireUserAsync(cancellationToken);
-        return Ok(await declarations.GetDetailAsync(user, id, cancellationToken));
+        var detail = await declarations.GetDetailAsync(user, id, cancellationToken);
+        if (detail is null)
+        {
+            throw DomainException.NotFound("declaration_not_found", "Declaration not found");
+        }
+
+        // Node returns `{ ...declarationResponse(declaration), workflowSteps }`
+        // at the top level (no wrapper); the SPA maps the top-level fields.
+        var payload = System.Text.Json.Nodes.JsonNode.Parse(
+            System.Text.Json.JsonSerializer.Serialize(detail.Declaration, JsonOptions))!.AsObject();
+        payload["workflowSteps"] = System.Text.Json.Nodes.JsonNode.Parse(
+            System.Text.Json.JsonSerializer.Serialize(detail.WorkflowSteps, JsonOptions));
+        return Ok(payload);
     }
+
+    private static readonly System.Text.Json.JsonSerializerOptions JsonOptions =
+        new(System.Text.Json.JsonSerializerDefaults.Web);
 
     [HttpGet("{id}/audit")]
     public async Task<ActionResult<IReadOnlyList<DeclarationAuditEventDto>>> GetAudit(
