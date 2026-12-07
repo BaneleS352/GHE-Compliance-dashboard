@@ -69,7 +69,7 @@ test("employee-code OTP enrollment, recovery, and sign-out", async ({ page }) =>
 
   await page.getByLabel("New password", { exact: true }).fill(ENROLLED_PASSWORD);
   await page.getByRole("button", { name: "Set password and sign in", exact: true }).click();
-  await expect(page.locator("aside nav:visible")).toBeVisible();
+  await expect(page.locator("aside nav:visible").first()).toBeVisible();
   await expect(page.getByRole("banner").getByText("Nomvula Dlamini", { exact: true })).toBeVisible();
   await signOut(page);
 
@@ -96,7 +96,7 @@ test("employee-code OTP enrollment, recovery, and sign-out", async ({ page }) =>
   await page.getByRole("button", { name: "Reset password", exact: true }).click();
   confirmation = page.getByRole("dialog", { name: "Reset your password?", exact: true });
   await confirmation.getByRole("button", { name: "Reset password", exact: true }).click();
-  await expect(page.locator("aside nav:visible")).toBeVisible();
+  await expect(page.locator("aside nav:visible").first()).toBeVisible();
   await signOut(page);
 
   await page.getByRole("button", { name: /Or sign in with your employee code/ }).click();
@@ -107,7 +107,7 @@ test("employee-code OTP enrollment, recovery, and sign-out", async ({ page }) =>
   const finalCode = await latestCode("employee sign-in verification code");
   await page.getByLabel("Verification code", { exact: true }).fill(finalCode);
   await page.getByRole("button", { name: "Verify and continue", exact: true }).click();
-  await expect(page.locator("aside nav:visible")).toBeVisible();
+  await expect(page.locator("aside nav:visible").first()).toBeVisible();
   await expect(page.getByLabel("New password", { exact: true })).toHaveCount(0);
   await signOut(page);
 });

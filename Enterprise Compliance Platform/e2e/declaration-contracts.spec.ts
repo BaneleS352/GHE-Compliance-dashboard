@@ -157,6 +157,12 @@ test.describe("Declaration contracts", () => {
     await expect(resultCount).toBeVisible();
 
     await clearFilters.click();
+    // The unfiltered list is paginated (10/page), so a seeded row can sit on a
+    // later page once other tests have created newer declarations. Assert the
+    // cleared list no longer shows the empty state, then re-apply the search
+    // to locate the seeded row deterministically.
+    await expect(table.getByText("No declarations found", { exact: true })).toHaveCount(0);
+    await search.fill("Nike SA");
     await expect(table.getByRole("row").filter({ hasText: "GHE-2025-0011" })).toBeVisible();
   });
 
