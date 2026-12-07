@@ -63,8 +63,8 @@ export default defineConfig({
         // it shares a single IP partition. The production default (1000 per
         // 15 minutes) is a per-deployment budget for many real clients and
         // would throttle a 66-test serial run; this is the documented
-        // single-peer-IP escape hatch (see NodejsBackend/src/index.ts) and
-        // does not weaken any assertion, since throttling is not under test.
+        // single-peer-IP escape hatch and does not weaken any assertion,
+        // since throttling is not under test.
         RATE_LIMIT_MAX: "100000",
         CORS_ORIGIN: WEB_URL,
         OIDC_AUTHORITY: TEST_JWKS_URL,

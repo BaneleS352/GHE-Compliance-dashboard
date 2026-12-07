@@ -18,10 +18,8 @@ services:
 
   backend:
     environment:
-      # The isolated Node JWKS stub provider still serves the OIDC metadata;
-      # replacing it with an isolated .NET test host is tracked Phase 3 work
-      # (plan §Phase 1/§3). Node-only boot keys are removed here because the
-      # production backend image is now the ASP.NET service.
+      # The isolated .NET fixture host serves the OIDC metadata for the
+      # stub stack; the production backend image is the ASP.NET service.
       ASPNETCORE_ENVIRONMENT: Development
       OIDC_AUTHORITY: http://test-idp:55439
       OIDC_ISSUER: http://test-idp:55439
@@ -38,16 +36,13 @@ services:
 
   test-idp:
     build:
-      context: ./NodejsBackend
-      dockerfile: Dockerfile
-      args:
-        PIP_CA_CERT_BASE64: ${PIP_CA_CERT_BASE64:-}
-    entrypoint: ["node"]
-    command: ["dist/scripts/test-provider.js"]
+      context: .
+      dockerfile: Tools/GheFixtures/Dockerfile
+    command: ["serve"]
     environment:
-      TEST_JWKS_PORT: 55439
-      TEST_JWKS_BIND_HOST: 0.0.0.0
-      TEST_JWKS_ISSUER: http://test-idp:55439
+      E2E_JWKS_URL: http://test-idp:55439
+      E2E_EMAIL_CAPTURE_URL: http://test-idp:55444
+      FIXTURE_BIND_HOST: 0.0.0.0
       TEST_JWKS_CLIENT_ID: docker-test-client
     expose:
       - "55439"

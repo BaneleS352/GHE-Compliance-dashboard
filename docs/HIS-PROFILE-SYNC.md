@@ -36,7 +36,7 @@ The current UAT envelope accepts `data` as either a single object or a one-eleme
 
 ## Configuration and rollout
 
-`NodejsBackend/.env` must contain the already-configured endpoint and token plus:
+The root `.env` must contain the already-configured endpoint and token plus:
 
 ```dotenv
 STAFF_PROFILE_SYNC_ENABLED="true"

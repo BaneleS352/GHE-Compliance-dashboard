@@ -38,13 +38,13 @@ ASP.NET owns the schema migrations. The API and hosted workers do not apply migr
 
 ## Local OIDC test provider
 
-When `VITE_ENABLE_DUMMY_USERS=true`, `dev.bat` starts the temporary Node-based OIDC provider from `NodejsBackend`. It is isolated local-test tooling, not the API and never for production. Its metadata/JWKS has been adapted for ASP.NET, but full end-to-end stub-flow acceptance remains a migration-plan gate. Do not connect it to production databases or tenant credentials.
+When `VITE_ENABLE_DUMMY_USERS=true`, `dev.bat` starts the .NET OIDC test provider from `Tools/GheFixtures`. It is isolated local-test tooling, not the API and never for production. Do not connect it to production databases or tenant credentials.
 
 ## Attachments and email
 
-`dev.bat` starts the npm-managed Azurite emulator on `127.0.0.1:10000` and persists data under `NodejsBackend/data/azurite`. Start it manually with `npm run attachments:dev` from `NodejsBackend` if needed. Verify availability with `npm run attachments:verify-azurite`.
+`dev.bat` starts Azurite through `docker-compose.azurite.yml` on `127.0.0.1:10000`. Start it manually with `docker compose -f docker-compose.azurite.yml up` if needed.
 
-The current ASP.NET storage adapter requires Azurite. Production storage remains undecided; Azurite is not a production durability/availability decision. The legacy `uploads` migration command is in `NodejsBackend` and is exposed through the opt-in Compose `attachment-migration` profile. Inventory and verify legacy rows before deleting its source data or removing the tool.
+The current ASP.NET storage adapter requires Azurite. Production storage remains undecided; Azurite is not a production durability/availability decision. The legacy `uploads` migration command is `dotnet run --project Tools/GheFixtures -- migrate-attachments` and is exposed through the opt-in Compose `attachment-migration` profile. Inventory and verify legacy rows before deleting its source data or removing the tool.
 
 Email delivery is disabled unless `EMAIL_DELIVERY_ENABLED=true` and SMTP settings are provided. Delivery and attachment cleanup run as internal ASP.NET hosted workers; there is no separate email-worker process/profile in the current Compose design. Use a safe SMTP capture destination for local testing.
 

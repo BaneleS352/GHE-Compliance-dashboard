@@ -38,9 +38,10 @@ Tests use Vitest's `vi.mock()` to:
 
 Browser tests live in `e2e/` and run in desktop and mobile projects. They use a
 real backend, migrated PostgreSQL, real Azurite, and a controlled local email
-capture server. Global setup also starts a throwaway local JWKS provider, so no
-Entra tenant or production credentials are required. Protected-export checks use
-the Python packages pinned in `NodejsBackend/requirements.txt`.
+capture server. Global setup also starts the .NET fixture host (throwaway OIDC
+provider, SMTP capture inbox, HTTPS HIS stub), so no Entra tenant or production
+credentials are required. Protected-export checks use
+the Python packages pinned in `Backend/DocumentProtection/requirements.txt`.
 
 ```powershell
 cd "Enterprise Compliance Platform"

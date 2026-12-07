@@ -1,7 +1,7 @@
 # Database Schema
 
-**ORM:** Prisma 6
-**File:** `NodejsBackend/prisma/schema.prisma`
+**Schema owner:** the ASP.NET deployment-time migration job
+**File:** `Backend/Database/Migrations/*.sql` (embedded SQL, applied by `PostgresMigrationRunner`)
 **Provider:** PostgreSQL (only). All internal keys are BIGINT identity columns;
 `Declaration.id` stays the public `GHE-YYYY-NNNNNN` text reference with an
 internal numeric `declarationPk` that normalized children reference.
@@ -155,7 +155,7 @@ with a foreign-key violation (proven by `pg:test`).
 - `User.managerId` is the only persisted manager relationship. Migration `0013_user_manager_fk_only` removes the duplicate text column; the `lineManager` API display is derived from the relation, and declaration snapshots preserve historical manager names. `position` remains free text until an approved title vocabulary or position-based reporting requirement exists. `UploadedFile.size` remains `Int` under the existing upload-size cap. Notification templates remain validated JSON text because the API contract stores the template object as a serialized string.
 - Declaration change history is available through the role-, owner-, department-, and organization-scoped `GET /api/declarations/:id/audit` endpoint and the declaration detail history panel. Writes are recorded transactionally; audit rows intentionally survive declaration deletion.
 
-Phase 5 retirements (see `NodejsBackend/prisma/RETIREMENT.md`): the
+Phase 5 retirements (recorded in the migration plan and git history): the
 `Dropdowns` JSON table (now Department master data + fixed domain lists),
 static `ComplianceTrendPoint`/`TypeBreakdownItem` tables (now reporting
 views), `AppRole`/`UserRole` (authorization is `User.role`),

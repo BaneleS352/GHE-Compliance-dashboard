@@ -21,7 +21,7 @@ ASP.NET Core API (port 3001)
 Deployment job: ASP.NET --migrate → PostgreSQL
 ```
 
-The current API service is `Backend/`. `NodejsBackend/` is retained as the migration comparison source and for remaining one-off/test tooling; it is not the production API. The objective is to remove Node after the [replacement benchmark](ASP.NET-MIGRATION-PLAN.md#node-replacement-benchmark--mandatory-retirement-gate) and all retirement gates pass.
+The API service is `Backend/`. The Node.js backend has been retired: its routes, workers, migrations, seed, and test fixtures live in the ASP.NET service and the .NET fixture host (`Tools/GheFixtures/`). The [migration plan](ASP.NET-MIGRATION-PLAN.md) records the retirement evidence and any accepted residual risk.
 
 ## ASP.NET project shape
 

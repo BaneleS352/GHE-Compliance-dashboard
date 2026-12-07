@@ -31,8 +31,13 @@ Employee-ID login and password recovery through the configured SMTP relay, while
 
 ## Reproduction checks
 
+The Node-era reproduction scripts were retired with the Node backend. Current
+equivalents:
+
 ```powershell
-cd NodejsBackend
-npm run email:verify-smtp
-npx vitest run src/__tests__/local-auth-recovery.test.ts --reporter=dot
+# SMTP capture + OIDC/HIS fixtures (needs the test certificate)
+dotnet run --project Tools/GheFixtures -- serve
+
+# Local-auth recovery is covered by the ASP.NET suite and the Playwright journey
+dotnet test Tests/Tests.csproj -c Release --filter "FullyQualifiedName~LocalAuth"
 ```

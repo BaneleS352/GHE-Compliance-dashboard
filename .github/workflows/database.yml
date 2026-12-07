@@ -7,97 +7,11 @@ permissions:
   contents: read
 
 jobs:
-  database:
-    name: PostgreSQL integration and smoke checks
-    runs-on: ubuntu-latest
-    env:
-      AZURITE_CONNECTION_STRING: "DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://127.0.0.1:10000/devstoreaccount1;"
-      TEST_PG_DATABASE_URL: postgresql://ghe_user:ghe_password@localhost:5432/ghe_ci?schema=public
-      SMOKE_PG_DATABASE_URL: postgresql://ghe_user:ghe_password@localhost:5432/ghe_smoke?schema=public
-      POSTGRES_MAINTENANCE_URL: postgresql://ghe_user:ghe_password@localhost:5432/postgres
-      # psql needs a URI naming the smoke database directly: it rejects
-      # ?schema=public as an invalid URI query parameter, and combining a URI
-      # positional with -d makes psql drop the URI and use the default socket.
-      POSTGRES_SMOKE_URL: postgresql://ghe_user:ghe_password@localhost:5432/ghe_smoke
-    services:
-      postgres:
-        image: postgres:16-alpine
-        env:
-          POSTGRES_USER: ghe_user
-          POSTGRES_PASSWORD: ghe_password
-          POSTGRES_DB: ghe_ci
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U ghe_user -d ghe_ci"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-      azurite:
-        image: mcr.microsoft.com/azure-storage/azurite:3.38.0
-        ports:
-          - 10000:10000
-    defaults:
-      run:
-        working-directory: NodejsBackend
-    steps:
-      - name: Check out source
-        uses: actions/checkout@v4
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: npm
-          cache-dependency-path: NodejsBackend/package-lock.json
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Create empty PostgreSQL smoke database
-        run: |
-          set +e
-          create_out=$(psql "$POSTGRES_MAINTENANCE_URL" -v ON_ERROR_STOP=1 -c 'CREATE DATABASE ghe_smoke;' 2>&1)
-          rc=$?
-          set -e
-          if [ "$rc" -ne 0 ]; then
-            echo "::error::smoke-create-exit=$rc :: $(printf '%s' "$create_out" | tr '\n' ' ' | head -c 500)"
-            exit 1
-          fi
-
-      - name: Verify smoke database is empty
-        run: |
-          set +e
-          table_count=$(psql "$POSTGRES_SMOKE_URL" -Atqc "SELECT count(*) FROM pg_catalog.pg_tables WHERE schemaname = 'public';" 2>&1)
-          rc=$?
-          set -e
-          echo "psql exit=$rc output=[$table_count]"
-          if [ "$rc" -ne 0 ]; then
-            # GitHub annotations are single-line: flatten psql output so a
-            # multi-row diagnostic is not truncated at its first newline.
-            echo "::error::smoke-empty-psql-exit=$rc :: $(printf '%s' "$table_count" | tr '\n' '|' | head -c 500)"
-            echo "::error::smoke-url::$(printf '%s' "$POSTGRES_SMOKE_URL" | sed 's#://[^@]*@#://***@#')"
-            echo "::error::pg-isready::$(pg_isready -h localhost -p 5432 2>&1 | tr '\n' '|' | head -c 300)"
-            echo "::error::databases::$(psql "$POSTGRES_MAINTENANCE_URL" -Atqc 'SELECT datname FROM pg_database;' 2>&1 | tr '\n' '|' | head -c 500)"
-            echo "::error::server-version::$(psql "$POSTGRES_MAINTENANCE_URL" -Atqc 'SHOW server_version;' 2>&1 | tr '\n' '|' | head -c 200)"
-            exit "$rc"
-          fi
-          test "$table_count" = "0" || { echo "::error::smoke-not-empty-count::$table_count"; exit 1; }
-
-      - name: Run PostgreSQL integration checks
-        run: npm run pg:test
-
-      - name: Run backend build
-        run: npm run build
-
-      - name: Run PostgreSQL smoke checks
-        run: npm run pg:smoke
-
   dotnet-schema:
     # ASP.NET schema ownership (plan §Phase 2/§11): the deployment-time
     # migration job is the sole schema owner from cutover onward. This gate
     # runs the frozen SQL stream through the .NET runner and asserts the
-    # catalog and ledger — alongside the Node gates above until retirement.
+    # catalog and ledger.
     name: ASP.NET migration ownership checks
     runs-on: ubuntu-latest
     env:

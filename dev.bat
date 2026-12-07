@@ -34,11 +34,11 @@ if errorlevel 1 (
     exit /b 1
 )
 
-node -e "if (Number(process.versions.node.split('.')[0]) < 22) process.exit(1)" >nul 2>nul
+where docker >nul 2>nul
 if errorlevel 1 (
     echo.
-    echo ERROR: This local setup requires Node.js 22 or later for Azurite.
-    echo Install Node.js 22 LTS or later, then run dev.bat again.
+    echo ERROR: Docker is required for the local Azurite attachment emulator.
+    echo Install Docker Desktop, then run dev.bat again.
     pause
     exit /b 1
 )
@@ -100,7 +100,7 @@ echo.
 echo [3/6] Starting the local Azurite attachment emulator...
 powershell -NoProfile -Command "if (Test-NetConnection -ComputerName 127.0.0.1 -Port 10000 -InformationLevel Quiet) { exit 0 } else { exit 1 }" >nul 2>nul
 if errorlevel 1 (
-    start "Azurite" cmd /k "cd /d "%~dp0NodejsBackend" && npm run attachments:dev"
+    start "Azurite" cmd /k "cd /d "%~dp0" && docker compose -f docker-compose.azurite.yml up"
     powershell -NoProfile -Command "$ready = $false; for ($i = 0; $i -lt 30; $i++) { if (Test-NetConnection -ComputerName 127.0.0.1 -Port 10000 -InformationLevel Quiet) { $ready = $true; break }; Start-Sleep -Seconds 1 }; if ($ready) { exit 0 } else { exit 1 }" >nul 2>nul
     if errorlevel 1 (
         echo.
@@ -119,7 +119,7 @@ echo Azurite attachment storage is ready.
 if /I "%DUMMY_USERS_ENABLED%"=="true" (
     echo.
     echo Starting the local OpenID test provider for dummy users...
-    start "OIDC Test Provider" cmd /k "cd /d "%~dp0NodejsBackend" && npm run test:provider"
+    start "OIDC Test Provider" cmd /k "cd /d "%~dp0" && dotnet run --project Tools/GheFixtures -- serve"
     powershell -NoProfile -Command "$ready = $false; for ($i = 0; $i -lt 30; $i++) { if (Test-NetConnection -ComputerName 127.0.0.1 -Port 55439 -InformationLevel Quiet) { $ready = $true; break }; Start-Sleep -Seconds 1 }; if ($ready) { exit 0 } else { exit 1 }" >nul 2>nul
     if errorlevel 1 (
         echo.

@@ -17,9 +17,7 @@ The current declaration UI presents Team Member Details in this order: Team Memb
 | [TEST-COVERAGE-GOAL.md](TEST-COVERAGE-GOAL.md) | Authoritative test coverage backlog, acceptance gates, and release evidence requirements |
 | [IDENTITY-CONTRACT.md](IDENTITY-CONTRACT.md) | Authoritative OpenID/Entra identity contract |
 
-Additional package notes are in `NodejsBackend/docs/` and `Enterprise Compliance Platform/docs/`.
-
-Supplementary package notes: [NodejsBackend/README.md](../NodejsBackend/README.md), [NodejsBackend/docs/TESTING.md](../NodejsBackend/docs/TESTING.md), [NodejsBackend/docs/WORKFLOW.md](../NodejsBackend/docs/WORKFLOW.md), [Enterprise Compliance Platform/README.md](../Enterprise%20Compliance%20Platform/README.md), and [Enterprise Compliance Platform/docs/TESTING.md](../Enterprise%20Compliance%20Platform/docs/TESTING.md). Generated Playwright reports and historical design files are not authoritative technical documentation.
+Supplementary package notes: [Enterprise Compliance Platform/README.md](../Enterprise%20Compliance%20Platform/README.md) and [Enterprise Compliance Platform/docs/TESTING.md](../Enterprise%20Compliance%20Platform/docs/TESTING.md). Generated Playwright reports and historical design files are not authoritative technical documentation.
 
 Quick links: API `http://localhost:3001/api/docs`, health `http://localhost:3001/api/health`, Docker UI `http://localhost:3000`, local UI `http://localhost:5173`.
 

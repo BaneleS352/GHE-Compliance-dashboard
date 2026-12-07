@@ -7,61 +7,6 @@ permissions:
   contents: read
 
 jobs:
-  backend:
-    name: Backend tests and build
-    runs-on: ubuntu-latest
-    env:
-      AZURITE_CONNECTION_STRING: "DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://127.0.0.1:10000/devstoreaccount1;"
-      TEST_PG_DATABASE_URL: postgresql://ghe_user:ghe_password@localhost:5432/ghe_backend_test?schema=public
-    services:
-      postgres:
-        image: postgres:16-alpine
-        env:
-          POSTGRES_USER: ghe_user
-          POSTGRES_PASSWORD: ghe_password
-          POSTGRES_DB: ghe_backend_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U ghe_user -d ghe_backend_test"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-      azurite:
-        image: mcr.microsoft.com/azure-storage/azurite:3.38.0
-        ports:
-          - 10000:10000
-    defaults:
-      run:
-        working-directory: NodejsBackend
-    steps:
-      - name: Check out source
-        uses: actions/checkout@v4
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: npm
-          cache-dependency-path: NodejsBackend/package-lock.json
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Set up Python document-protection sidecars
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Install document-protection dependencies
-        run: python -m pip install --no-cache-dir -r requirements.txt
-
-      - name: Run backend tests
-        run: npm test
-
-      - name: Build backend
-        run: npm run build
-
   dotnet:
     name: ASP.NET backend checks
     runs-on: ubuntu-latest
@@ -119,30 +64,28 @@ jobs:
           ASPNETCORE_ENVIRONMENT: Development
         run: dotnet run --project Backend -c Release --no-build -- --migrate
 
-      - name: Set up Node for Prisma migration compatibility fixture
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: NodejsBackend/package-lock.json
+      - name: Simulate a Prisma-created migration ledger
+        # Adoption fixture without the Node/Prisma CLI: apply the frozen SQL
+        # stream and record the same ledger rows (name + SHA-256 checksum)
+        # Prisma would have written, so the .NET runner must adopt it.
+        shell: bash
+        run: |
+          adoption_url="postgresql://ghe_user:ghe_password@localhost:5432/ghe_prisma_adoption"
+          psql "$adoption_url" -v ON_ERROR_STOP=1 -q -c 'CREATE TABLE public."_prisma_migrations" ("id" VARCHAR(36) NOT NULL PRIMARY KEY, "checksum" VARCHAR(64) NOT NULL, "finished_at" TIMESTAMPTZ, "migration_name" VARCHAR(255) NOT NULL, "logs" TEXT, "rolled_back_at" TIMESTAMPTZ, "started_at" TIMESTAMPTZ NOT NULL DEFAULT now(), "applied_steps_count" INTEGER NOT NULL DEFAULT 0);'
+          for file in $(ls Backend/Database/Migrations/*.sql | sort); do
+            name=$(basename "$file" .sql)
+            checksum=$(sha256sum "$file" | cut -d' ' -f1)
+            psql "$adoption_url" -v ON_ERROR_STOP=1 -q -f "$file"
+            psql "$adoption_url" -v ON_ERROR_STOP=1 -q -c "INSERT INTO public.\"_prisma_migrations\" (id, checksum, finished_at, migration_name, applied_steps_count) VALUES ('$(cat /proc/sys/kernel/random/uuid)', '$checksum', now(), '$name', 1);"
+          done
 
-      - name: Install Prisma migration tooling
-        working-directory: NodejsBackend
-        run: npm ci
-
-      - name: Apply Prisma migration history to adoption database
-        working-directory: NodejsBackend
-        env:
-          DATABASE_URL: postgresql://ghe_user:ghe_password@localhost:5432/ghe_prisma_adoption?schema=public
-        run: npx prisma migrate deploy
-
-      - name: Verify ASP.NET runner adopts the Prisma-created ledger
+      - name: Verify ASP.NET runner adopts the existing migration ledger
         env:
           ASPNETCORE_ENVIRONMENT: Development
           DATABASE_MIGRATION_URL: postgresql://ghe_user:ghe_password@localhost:5432/ghe_prisma_adoption
         run: dotnet run --project Backend -c Release --no-build -- --migrate
 
-      - name: Assert Prisma migration ledger remains complete
+      - name: Assert migration ledger remains complete
         shell: bash
         run: |
           applied=$(psql "postgresql://ghe_user:ghe_password@localhost:5432/ghe_prisma_adoption" -v ON_ERROR_STOP=1 -Atqc 'SELECT count(*) FROM public."_prisma_migrations" WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL')

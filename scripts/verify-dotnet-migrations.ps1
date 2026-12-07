@@ -1,13 +1,14 @@
 # Migration-stream verification against real PostgreSQL (Phase 2 evidence).
 # Applies the 30 frozen scripts in filename order with per-script
 # transactions and a runner-shaped _prisma_migrations ledger, then verifies
-# the catalog. Credentials come from NodejsBackend/.env and are never printed.
+# the catalog. Credentials come from the root .env and are never printed.
 $ErrorActionPreference = "Stop"
 
 $bin = "C:\Program Files\PostgreSQL\18\bin"
 if (-not (Test-Path "$bin\psql.exe")) { throw "psql.exe not found" }
 
-$raw = ((Get-Content "NodejsBackend\.env" | Select-String '^DATABASE_URL=').Line) -replace '^DATABASE_URL=','' -replace '"',''
+$envFile = if (Test-Path ".env") { ".env" } else { ".env.example" }
+$raw = ((Get-Content $envFile | Select-String '^DATABASE_URL=').Line) -replace '^DATABASE_URL=','' -replace '"',''
 $uri = [Uri]$raw
 $user = [Uri]::UnescapeDataString($uri.UserInfo.Split(':')[0])
 $env:PGPASSWORD = [Uri]::UnescapeDataString($uri.UserInfo.Split(':')[1])

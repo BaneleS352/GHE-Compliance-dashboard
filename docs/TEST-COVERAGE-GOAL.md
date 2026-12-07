@@ -269,22 +269,19 @@ $env:AZURITE_CONNECTION_STRING = "<dedicated test Azurite connection string>"
 npx playwright test --retries=0
 ```
 
-Use a dedicated E2E database and Azurite container. Global setup migrates and
-seeds PostgreSQL and starts the throwaway JWKS provider.
+Use a dedicated E2E database and Azurite container. Global setup runs the .NET
+migration job, seeds PostgreSQL through `Tools/GheFixtures`, and starts the
+.NET fixture host (OIDC provider, SMTP inbox, HIS stub).
 
 ### Backend and databases
 
-```bash
-cd NodejsBackend
-npm ci
-npm test
-npm run pg:test
-npm run build
-npm run pg:smoke
+```powershell
+dotnet test Tests/Tests.csproj -c Release
 ```
 
-`TEST_PG_DATABASE_URL` and `SMOKE_PG_DATABASE_URL` must identify separate
-disposable databases. Attachment tests require Azurite on the configured endpoint.
+PostgreSQL integration tests need `TEST_DATABASE_URL` pointing at a disposable
+database cluster with CREATEDB rights. Attachment tests require Azurite on the
+configured endpoint.
 
 ## Evidence Requirements
 

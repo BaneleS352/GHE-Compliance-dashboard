@@ -23,8 +23,7 @@ services:
     image: ghe-compliance-backend:local
     build:
       # ASP.NET backend (Phase 11 cutover): the .NET image is the only
-      # production backend. The Node image remains buildable solely for the
-      # one-off attachment-migration profile below.
+      # backend image in the stack.
       context: ./Backend
       dockerfile: Dockerfile
     ports:
@@ -93,27 +92,20 @@ services:
     restart: "no"
 
   attachment-migration:
-    # One-off Node-era tool retained only while live legacy disk rows may
-    # still require migration (plan §Phase 8); builds separately so the
-    # production backend image no longer carries the Node runtime.
-    image: ghe-compliance-node-migration:local
+    # One-off legacy tool retained only while live legacy disk rows may
+    # still require migration (plan §Phase 8); the .NET fixture host runs the
+    # migration so the stack carries no Node runtime.
+    image: ghe-compliance-fixtures:local
     build:
-      context: ./NodejsBackend
-      dockerfile: Dockerfile
-      args:
-        PIP_CA_CERT_BASE64: ${PIP_CA_CERT_BASE64:-}
+      context: .
+      dockerfile: Tools/GheFixtures/Dockerfile
     profiles: ["attachment-migration"]
-    entrypoint: ["node", "dist/scripts/migrate-local-attachments-to-azurite.js"]
+    command: ["migrate-attachments"]
     environment:
-      NODE_ENV: production
       DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL from a deployment secret}
-      OIDC_AUTHORITY: ${OIDC_AUTHORITY:?Set OIDC_AUTHORITY in the root .env file}
-      OIDC_ALLOWED_CLIENT_IDS: ${OIDC_ALLOWED_CLIENT_IDS:?Set comma-separated SPA client IDs in the root .env file}
-      OIDC_REQUIRED_SCOPE: ${OIDC_REQUIRED_SCOPE:?Set the delegated API scope name in the root .env file}
-      OIDC_AUDIENCE: ${OIDC_AUDIENCE:?Set OIDC_AUDIENCE in the root .env file}
-      OIDC_ISSUER: ${OIDC_ISSUER:-}
       AZURITE_CONNECTION_STRING: ${AZURITE_CONNECTION_STRING:?Set the Azurite connection string in the root .env file}
       AZURITE_CONTAINER: ${AZURITE_CONTAINER:-ghe-attachments}
+      UPLOADS_DIR: /app/uploads
     depends_on:
       db:
         condition: service_healthy

@@ -15,13 +15,14 @@ internal static class FixtureHost
         {
             "serve" => await ServeAsync(args[1..]),
             "seed" => await SeedCommand.RunAsync(args[1..]),
+            "migrate-attachments" => await AttachmentMigrationCommand.RunAsync(args[1..]),
             _ => Usage(),
         };
     }
 
     private static int Usage()
     {
-        Console.Error.WriteLine("usage: GheFixtures serve | seed");
+        Console.Error.WriteLine("usage: GheFixtures serve | seed | migrate-attachments");
         return 2;
     }
 
@@ -36,8 +37,14 @@ internal static class FixtureHost
 
         var jwksUri = new Uri(jwksUrl);
         var inboxUri = new Uri(emailCaptureUrl);
+        // Containers must bind beyond loopback; local runs stay loopback-only.
+        var bindHost = FixtureEnv.Get("FIXTURE_BIND_HOST") ?? "127.0.0.1";
+        var bindAddress = bindHost == "localhost" ? null : IPAddress.Parse(bindHost);
 
-        var certificate = LoadCertificate();
+        // SMTP capture and the HTTPS HIS stub need a TLS certificate. The
+        // OIDC provider alone is enough for dummy-user development, so a
+        // missing certificate only disables those two services.
+        var certificate = LoadCertificate(required: false);
 
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
@@ -49,15 +56,27 @@ internal static class FixtureHost
         });
         builder.WebHost.ConfigureKestrel(options =>
         {
-            options.Listen(IPAddress.Loopback, jwksUri.Port);
-            options.Listen(IPAddress.Loopback, inboxUri.Port);
-            if (hisHost == "localhost")
+            if (bindAddress is null)
             {
-                options.ListenLocalhost(hisPort, listen => listen.UseHttps(certificate));
+                options.ListenLocalhost(jwksUri.Port);
+                options.ListenLocalhost(inboxUri.Port);
             }
             else
             {
-                options.Listen(IPAddress.Parse(hisHost), hisPort, listen => listen.UseHttps(certificate));
+                options.Listen(bindAddress, jwksUri.Port);
+                options.Listen(bindAddress, inboxUri.Port);
+            }
+
+            if (certificate is not null)
+            {
+                if (hisHost == "localhost")
+                {
+                    options.ListenLocalhost(hisPort, listen => listen.UseHttps(certificate));
+                }
+                else
+                {
+                    options.Listen(IPAddress.Parse(hisHost), hisPort, listen => listen.UseHttps(certificate));
+                }
             }
         });
 
@@ -85,29 +104,46 @@ internal static class FixtureHost
             return Results.Text(jwks.SignToken(claims), "text/plain");
         });
 
-        var smtp = new SmtpInbox(smtpPort, certificate);
-        app.MapGet("/messages", () => Results.Json(smtp.Messages.Select(
-            message => new { receivedAt = message.ReceivedAt, raw = message.Raw })));
-        app.MapDelete("/messages", () =>
+        if (certificate is not null)
         {
-            smtp.Clear();
-            return Results.Json(new { cleared = true });
-        });
+            var smtp = new SmtpInbox(smtpPort, certificate);
+            app.MapGet("/messages", () => Results.Json(smtp.Messages.Select(
+                message => new { receivedAt = message.ReceivedAt, raw = message.Raw })));
+            app.MapDelete("/messages", () =>
+            {
+                smtp.Clear();
+                return Results.Json(new { cleared = true });
+            });
 
-        app.MapMethods("/staff", ["GET"], HisFixture.Handle);
+            app.MapMethods("/staff", ["GET"], HisFixture.Handle);
 
-        smtp.Start();
-        app.Lifetime.ApplicationStopping.Register(() => smtp.DisposeAsync().AsTask().GetAwaiter().GetResult());
+            smtp.Start();
+            app.Lifetime.ApplicationStopping.Register(() => smtp.DisposeAsync().AsTask().GetAwaiter().GetResult());
+        }
+
         await app.RunAsync();
         return 0;
     }
 
-    private static X509Certificate2 LoadCertificate()
+    private static X509Certificate2? LoadCertificate(bool required)
     {
-        var certPath = FixtureEnv.Get("GHE_E2E_SMTP_CERT")
-            ?? throw new InvalidOperationException("GHE_E2E_SMTP_CERT is required");
-        var keyPath = FixtureEnv.Get("GHE_E2E_SMTP_KEY")
-            ?? throw new InvalidOperationException("GHE_E2E_SMTP_KEY is required");
+        var certPath = FixtureEnv.Get("GHE_E2E_SMTP_CERT");
+        var keyPath = FixtureEnv.Get("GHE_E2E_SMTP_KEY");
+        if (certPath is null && keyPath is null)
+        {
+            if (required)
+            {
+                throw new InvalidOperationException("GHE_E2E_SMTP_CERT and GHE_E2E_SMTP_KEY are required");
+            }
+
+            return null;
+        }
+
+        if (certPath is null || keyPath is null)
+        {
+            throw new InvalidOperationException("GHE_E2E_SMTP_CERT and GHE_E2E_SMTP_KEY must be configured together");
+        }
+
         var pem = X509Certificate2.CreateFromPemFile(certPath, keyPath);
         // Re-import through PKCS#12 so SslStream/Kestrel get a usable key on
         // every platform (ephemeral PEM keys are not accepted everywhere).
