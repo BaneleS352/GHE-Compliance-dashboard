@@ -38,15 +38,6 @@ if errorlevel 1 (
     exit /b 1
 )
 
-where docker >nul 2>nul
-if errorlevel 1 (
-    echo.
-    echo ERROR: Docker is required for the local Azurite attachment emulator.
-    echo Install Docker Desktop, then run dev.bat again.
-    pause
-    exit /b 1
-)
-
 where dotnet >nul 2>nul
 if errorlevel 1 (
     echo.
@@ -102,14 +93,16 @@ if errorlevel 1 (
 
 echo.
 echo [3/6] Starting the local Azurite attachment emulator...
+set "AZURITE_DATA_DIR=%LOCALAPPDATA%\GHEComplianceDashboard\Azurite"
+if not exist "%AZURITE_DATA_DIR%" mkdir "%AZURITE_DATA_DIR%" >nul 2>nul
 powershell -NoProfile -Command "if (Test-NetConnection -ComputerName 127.0.0.1 -Port 10000 -InformationLevel Quiet) { exit 0 } else { exit 1 }" >nul 2>nul
 if errorlevel 1 (
-    start "Azurite" cmd /k "cd /d "%~dp0" && docker compose up azurite"
-    powershell -NoProfile -Command "$ready = $false; for ($i = 0; $i -lt 30; $i++) { if (Test-NetConnection -ComputerName 127.0.0.1 -Port 10000 -InformationLevel Quiet) { $ready = $true; break }; Start-Sleep -Seconds 1 }; if ($ready) { exit 0 } else { exit 1 }" >nul 2>nul
+    start "Azurite" cmd /k "cd /d "%~dp0" && npx --yes azurite@3.38.0 --location "%AZURITE_DATA_DIR%" --blobHost 127.0.0.1 --blobPort 10000"
+    powershell -NoProfile -Command "$ready = $false; for ($i = 0; $i -lt 120; $i++) { if (Test-NetConnection -ComputerName 127.0.0.1 -Port 10000 -InformationLevel Quiet) { $ready = $true; break }; Start-Sleep -Seconds 1 }; if ($ready) { exit 0 } else { exit 1 }" >nul 2>nul
     if errorlevel 1 (
         echo.
         echo ERROR: Azurite did not start on 127.0.0.1:10000.
-        echo Check the Azurite window for errors, then run dev.bat again.
+        echo Check the Azurite window and npm network access, then retry.
         pause
         exit /b 1
     )

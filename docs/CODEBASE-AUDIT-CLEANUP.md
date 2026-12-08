@@ -27,6 +27,8 @@ reports are historical evidence, not live checklists.
 - Local Compose defaults the API to Development to match its bundled non-TLS
   PostgreSQL service. Production deployments must explicitly select Production
   and provide verified-TLS database URLs.
+- `dev.bat` now starts pinned Azurite through `npx` and no longer checks for or
+  invokes Docker. Local Azurite data is stored under the user's LocalAppData.
 
 ## Source review finding
 

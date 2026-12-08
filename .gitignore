@@ -1,44 +1,43 @@
 # Logs
-logs
+logs/
 *.log
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
- 
-node_modules
-dist
-dist-ssr
-*.local
- 
-# Editor directories and files
-.vscode/*
-!.vscode/extensions.json
-.idea
-.DS_Store
-*.suo
-*.ntvs*
-*.njsproj
-*.sln
-*.sw?
-# Test upload artifacts
-NodejsBackend/uploads/
-NodejsBackend/prisma/dev.db
-NodejsBackend/prisma/test.db
-NodejsBackend/prisma/*.bak
-NodejsBackend/prisma/*.db-journal
-NodejsBackend/data/
 
-# Local secrets — the example stays tracked, the real file does not
-/.env
-NodejsBackend/.env
+# Node.js dependencies and build output
+node_modules/
+dist/
+dist-ssr/
 
-# Playwright E2E artifacts (regenerable per run)
+# .NET build and test output
+**/bin/
+**/obj/
+**/TestResults/
+TestResults/
+.vs/
+
+# Test and coverage output
+coverage/
+**/coverage/
 Enterprise Compliance Platform/playwright-report/
 Enterprise Compliance Platform/test-results/
 
+# Local environment files and secrets
+**/.env
+**/.env.*
+!.env.example
+!**/.env.example
+!Enterprise Compliance Platform/.env.local-auth.example
 
-# .NET build output for tooling projects (Backend bin/obj remain tracked by repo history)
-Tools/**/bin/
-Tools/**/obj/
+# Editor files
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+*.suo
+*.user
+*.ntvs*
+*.sw?

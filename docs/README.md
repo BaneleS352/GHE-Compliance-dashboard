@@ -20,7 +20,7 @@ The current declaration UI presents Team Member Details in this order: Team Memb
 
 Supplementary package notes: [Enterprise Compliance Platform/README.md](../Enterprise%20Compliance%20Platform/README.md) and [Enterprise Compliance Platform/docs/TESTING.md](../Enterprise%20Compliance%20Platform/docs/TESTING.md). Generated Playwright reports and historical design files are not authoritative technical documentation.
 
-Quick links: API health `http://localhost:3001/api/health`, local Compose UI `http://localhost:3000`, local Vite UI `http://localhost:5173`. OpenAPI is available only in Development at `http://localhost:3001/api/docs`.
+Quick links: API health `http://localhost:3001/api/health`, local Compose UI `http://localhost:3000`, local Vite UI `http://localhost:5173`. The OpenAPI document is available only in Development at [http://localhost:5175/openapi/v1.json](http://localhost:5175/openapi/v1.json), with interactive Swagger UI at [http://localhost:5175/swagger](http://localhost:5175/swagger).
 
 The development seed creates two organizations plus sample configuration and workflow data. Authentication uses the OpenID/Entra contract; tests use a throwaway local JWKS provider. Never treat test identities or seed data as production credentials.
 # Documentation completion workflow

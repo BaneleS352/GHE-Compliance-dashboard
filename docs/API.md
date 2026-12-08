@@ -1,6 +1,6 @@
 # API reference
 
-Base URL: `http://localhost:3001`; JSON requests use `Content-Type: application/json`. Protected routes require an Entra/OpenID access token in `Authorization: Bearer <token>`. OpenAPI is enabled only in Development at `/api/docs`; it is disabled in Production.
+Base URL: `http://localhost:3001`; JSON requests use `Content-Type: application/json`. Protected routes require an Entra/OpenID access token in `Authorization: Bearer <token>`. OpenAPI is enabled only in Development at `/openapi/v1.json`, with interactive Swagger UI at `/swagger`; both are disabled in Production.
 
 ## Public and health
 

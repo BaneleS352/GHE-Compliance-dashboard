@@ -10,11 +10,11 @@ Gift, Hospitality & Entertainment compliance declaration management system.
 | `Enterprise Compliance Platform/` | Single-page application | React, Vite, TypeScript |
 | `Tools/GheFixtures/` | Test/development fixtures: OIDC test provider, SMTP capture inbox, HTTPS HIS stub, database seed, legacy attachment migration | .NET 10 |
 
-ASP.NET is the only backend. The Node.js backend was retired after its routes, workers, migrations, seed, and test fixtures were ported to .NET; the history remains in git. Production must never run two backends against the same live database or split traffic between them. See [the migration plan](docs/ASP.NET-MIGRATION-PLAN.md) for the retirement record.
+ASP.NET Core is the application API. `Tools/GheFixtures` provides the local and test identity provider, SMTP inbox, HIS stub, seed, and attachment migration utility.
 
 ## Local development
 
-`dev.bat` builds and starts the ASP.NET API and React frontend. It starts Azurite with the root Compose file and can start the isolated .NET OIDC fixture host for dummy-user development.
+`dev.bat` builds and starts the ASP.NET API and React frontend. It launches pinned Azurite locally through `npx` and can start the isolated .NET OIDC fixture host for dummy-user development; Docker is not required.
 
 ```powershell
 dev.bat

@@ -1,23 +1,23 @@
 {
   "format": 1,
   "restore": {
-    "C:\\Users\\Ndae\\Documents\\GitHub\\GHE-Compliance-dashboard\\Tests\\Tests.csproj": {}
+    "C:\\Users\\NMukhuba\\Downloads\\Projects\\GHE-Compliance-dashboard\\Tests\\Tests.csproj": {}
   },
   "projects": {
-    "C:\\Users\\Ndae\\Documents\\GitHub\\GHE-Compliance-dashboard\\Backend\\Backend.csproj": {
+    "C:\\Users\\NMukhuba\\Downloads\\Projects\\GHE-Compliance-dashboard\\Backend\\Backend.csproj": {
       "version": "1.0.0",
       "restore": {
-        "projectUniqueName": "C:\\Users\\Ndae\\Documents\\GitHub\\GHE-Compliance-dashboard\\Backend\\Backend.csproj",
+        "projectUniqueName": "C:\\Users\\NMukhuba\\Downloads\\Projects\\GHE-Compliance-dashboard\\Backend\\Backend.csproj",
         "projectName": "Backend",
-        "projectPath": "C:\\Users\\Ndae\\Documents\\GitHub\\GHE-Compliance-dashboard\\Backend\\Backend.csproj",
-        "packagesPath": "C:\\Users\\Ndae\\.nuget\\packages\\",
-        "outputPath": "C:\\Users\\Ndae\\Documents\\GitHub\\GHE-Compliance-dashboard\\Backend\\obj\\",
+        "projectPath": "C:\\Users\\NMukhuba\\Downloads\\Projects\\GHE-Compliance-dashboard\\Backend\\Backend.csproj",
+        "packagesPath": "C:\\Users\\NMukhuba\\.nuget\\packages\\",
+        "outputPath": "C:\\Users\\NMukhuba\\Downloads\\Projects\\GHE-Compliance-dashboard\\Backend\\obj\\",
         "projectStyle": "PackageReference",
         "fallbackFolders": [
           "C:\\Program Files (x86)\\Microsoft Visual Studio\\Shared\\NuGetPackages"
         ],
         "configFilePaths": [
-          "C:\\Users\\Ndae\\AppData\\Roaming\\NuGet\\NuGet.Config",
+          "C:\\Users\\NMukhuba\\AppData\\Roaming\\NuGet\\NuGet.Config",
           "C:\\Program Files (x86)\\NuGet\\Config\\Microsoft.VisualStudio.FallbackLocation.config",
           "C:\\Program Files (x86)\\NuGet\\Config\\Microsoft.VisualStudio.Offline.config"
         ],
@@ -26,10 +26,12 @@
         ],
         "sources": {
           "C:\\Program Files (x86)\\Microsoft SDKs\\NuGetPackages\\": {},
+          "C:\\Program Files\\dotnet\\library-packs": {},
           "https://api.nuget.org/v3/index.json": {}
         },
         "frameworks": {
           "net10.0": {
+            "framework": "net10.0",
             "targetAlias": "net10.0",
             "projectReferences": {}
           }
@@ -44,10 +46,11 @@
           "auditLevel": "low",
           "auditMode": "all"
         },
-        "SdkAnalysisLevel": "10.0.200"
+        "SdkAnalysisLevel": "10.0.400"
       },
       "frameworks": {
         "net10.0": {
+          "framework": "net10.0",
           "targetAlias": "net10.0",
           "dependencies": {
             "Azure.Storage.Blobs": {
@@ -90,7 +93,7 @@
               "privateAssets": "all"
             }
           },
-          "runtimeIdentifierGraphPath": "C:\\Program Files\\dotnet\\sdk\\10.0.201/PortableRuntimeIdentifierGraph.json",
+          "runtimeIdentifierGraphPath": "C:\\Program Files\\dotnet\\sdk\\10.0.401/PortableRuntimeIdentifierGraph.json",
           "packagesToPrune": {
             "Microsoft.AspNetCore": "(,10.0.32767]",
             "Microsoft.AspNetCore.Antiforgery": "(,10.0.32767]",
@@ -508,20 +511,20 @@
         }
       }
     },
-    "C:\\Users\\Ndae\\Documents\\GitHub\\GHE-Compliance-dashboard\\Tests\\Tests.csproj": {
+    "C:\\Users\\NMukhuba\\Downloads\\Projects\\GHE-Compliance-dashboard\\Tests\\Tests.csproj": {
       "version": "1.0.0",
       "restore": {
-        "projectUniqueName": "C:\\Users\\Ndae\\Documents\\GitHub\\GHE-Compliance-dashboard\\Tests\\Tests.csproj",
+        "projectUniqueName": "C:\\Users\\NMukhuba\\Downloads\\Projects\\GHE-Compliance-dashboard\\Tests\\Tests.csproj",
         "projectName": "Tests",
-        "projectPath": "C:\\Users\\Ndae\\Documents\\GitHub\\GHE-Compliance-dashboard\\Tests\\Tests.csproj",
-        "packagesPath": "C:\\Users\\Ndae\\.nuget\\packages\\",
-        "outputPath": "C:\\Users\\Ndae\\Documents\\GitHub\\GHE-Compliance-dashboard\\Tests\\obj\\",
+        "projectPath": "C:\\Users\\NMukhuba\\Downloads\\Projects\\GHE-Compliance-dashboard\\Tests\\Tests.csproj",
+        "packagesPath": "C:\\Users\\NMukhuba\\.nuget\\packages\\",
+        "outputPath": "C:\\Users\\NMukhuba\\Downloads\\Projects\\GHE-Compliance-dashboard\\Tests\\obj\\",
         "projectStyle": "PackageReference",
         "fallbackFolders": [
           "C:\\Program Files (x86)\\Microsoft Visual Studio\\Shared\\NuGetPackages"
         ],
         "configFilePaths": [
-          "C:\\Users\\Ndae\\AppData\\Roaming\\NuGet\\NuGet.Config",
+          "C:\\Users\\NMukhuba\\AppData\\Roaming\\NuGet\\NuGet.Config",
           "C:\\Program Files (x86)\\NuGet\\Config\\Microsoft.VisualStudio.FallbackLocation.config",
           "C:\\Program Files (x86)\\NuGet\\Config\\Microsoft.VisualStudio.Offline.config"
         ],
@@ -530,14 +533,16 @@
         ],
         "sources": {
           "C:\\Program Files (x86)\\Microsoft SDKs\\NuGetPackages\\": {},
+          "C:\\Program Files\\dotnet\\library-packs": {},
           "https://api.nuget.org/v3/index.json": {}
         },
         "frameworks": {
           "net10.0": {
+            "framework": "net10.0",
             "targetAlias": "net10.0",
             "projectReferences": {
-              "C:\\Users\\Ndae\\Documents\\GitHub\\GHE-Compliance-dashboard\\Backend\\Backend.csproj": {
-                "projectPath": "C:\\Users\\Ndae\\Documents\\GitHub\\GHE-Compliance-dashboard\\Backend\\Backend.csproj"
+              "C:\\Users\\NMukhuba\\Downloads\\Projects\\GHE-Compliance-dashboard\\Backend\\Backend.csproj": {
+                "projectPath": "C:\\Users\\NMukhuba\\Downloads\\Projects\\GHE-Compliance-dashboard\\Backend\\Backend.csproj"
               }
             }
           }
@@ -552,10 +557,11 @@
           "auditLevel": "low",
           "auditMode": "all"
         },
-        "SdkAnalysisLevel": "10.0.200"
+        "SdkAnalysisLevel": "10.0.400"
       },
       "frameworks": {
         "net10.0": {
+          "framework": "net10.0",
           "targetAlias": "net10.0",
           "dependencies": {
             "Microsoft.AspNetCore.Mvc.Testing": {
@@ -602,7 +608,7 @@
               "privateAssets": "all"
             }
           },
-          "runtimeIdentifierGraphPath": "C:\\Program Files\\dotnet\\sdk\\10.0.201/PortableRuntimeIdentifierGraph.json",
+          "runtimeIdentifierGraphPath": "C:\\Program Files\\dotnet\\sdk\\10.0.401/PortableRuntimeIdentifierGraph.json",
           "packagesToPrune": {
             "Microsoft.AspNetCore": "(,10.0.32767]",
             "Microsoft.AspNetCore.Antiforgery": "(,10.0.32767]",

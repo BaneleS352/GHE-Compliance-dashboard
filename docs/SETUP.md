@@ -5,7 +5,7 @@
 - .NET 10 SDK for the API and fixture host.
 - Node.js 22 or later and npm for the React/Vite frontend and Playwright.
 - PostgreSQL 16 or compatible. The launcher does not install or start PostgreSQL.
-- Docker Desktop for the Azurite attachment emulator.
+- Internet access on first run so `npx` can fetch the pinned Azurite emulator. Docker is not required by `dev.bat`.
 
 ## Windows quick start
 
@@ -13,7 +13,7 @@
 2. Configure the SPA in `Enterprise Compliance Platform/.env.local`.
 3. Run `dev.bat`.
 
-The launcher builds the ASP.NET API, applies the explicit deployment-time schema migration, starts Azurite from the root `docker-compose.yml`, starts the .NET fixture host when dummy-user mode is enabled, and launches the React/Vite frontend. PostgreSQL must already be running.
+The launcher builds the ASP.NET API, applies the explicit deployment-time schema migration, starts the pinned Azurite npm CLI locally, starts the .NET fixture host when dummy-user mode is enabled, and launches the React/Vite frontend. PostgreSQL must already be running.
 
 The API is at `http://localhost:3001`; Vite is at `http://localhost:5173`. For nonproduction employee-code authentication, set `LOCAL_AUTH_ENABLED=true` in the root `.env` and `VITE_ENABLE_LOCAL_AUTH=true` in the SPA `.env.local`. The API rejects local authentication in Production.
 
@@ -41,7 +41,7 @@ The migration job is the sole schema owner. The API and its hosted workers do no
 
 `Tools/GheFixtures` provides the throwaway OIDC/JWKS provider, deterministic database seed, SMTP capture inbox, HTTPS HIS stub, and legacy attachment migration command. It is local/test tooling and must not be connected to production data or tenant credentials. `dev.bat` starts the OIDC provider only when `VITE_ENABLE_DUMMY_USERS=true` is set in the SPA environment file.
 
-Azurite is the only attachment-storage adapter currently implemented. Start it with `docker compose up -d azurite`; it binds to loopback port 10000 by default. Azurite is not the production storage decision.
+Azurite is the only attachment-storage adapter currently implemented. `dev.bat` starts Azurite 3.38.0 with `npx` and stores its data under `%LOCALAPPDATA%\GHEComplianceDashboard\Azurite`; it binds to loopback port 10000. To start it manually in PowerShell, use `npx --yes azurite@3.38.0 --location "$env:LOCALAPPDATA\GHEComplianceDashboard\Azurite" --blobHost 127.0.0.1 --blobPort 10000`. Docker Compose remains available for the container stack, but it is not needed for local development. Azurite is not the production storage decision.
 
 Email delivery is disabled unless `EMAIL_DELIVERY_ENABLED=true` and SMTP settings are configured. Delivery and attachment cleanup run as internal ASP.NET hosted services; there is no separate worker container.
 
@@ -63,6 +63,6 @@ PostgreSQL integration checks require the documented disposable `TEST_DATABASE_U
 
 - **PostgreSQL TLS failure:** local PostgreSQL may be non-TLS; use Development locally. Production requires verified TLS.
 - **Migration failure:** run `--migrate` with the migration connection and inspect sanitized logs. Do not grant DDL rights to the API as a workaround.
-- **Azurite unavailable:** use `docker compose up -d azurite` and check port 10000.
+- **Azurite unavailable:** check the Azurite window for npm/network errors and verify port 10000.
 - **Missing OIDC configuration:** configure every required `OIDC_*` value or use the isolated local fixture provider. Do not weaken token validation.
 - **Port conflict:** check ports 3001, 5173, 10000, and 55439 before starting services.

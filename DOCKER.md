@@ -11,7 +11,7 @@
 | `schema-migrate` profile | One-shot ASP.NET SQL migration job using `DATABASE_MIGRATION_URL` |
 | `attachment-migration` profile | One-off .NET utility for historical local-disk attachment migration |
 
-No Node.js backend image or runtime remains. Node is used to build and serve the SPA during development. The Compose stack is not a production deployment specification: production attachment storage, secret delivery, hosting, network controls, backup/restore, and monitoring must be selected and verified separately.
+The frontend image uses Node.js to build the React application; Nginx serves the built SPA. The Compose stack is not a production deployment specification: production attachment storage, secret delivery, hosting, network controls, backup/restore, and monitoring must be selected and verified separately.
 
 ## Configure and start
 

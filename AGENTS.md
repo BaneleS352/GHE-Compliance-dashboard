@@ -77,8 +77,9 @@ smoke-tests the Nginx-to-API health route.
   `DATABASE_URL_DOCKER` / `DATABASE_MIGRATION_URL_DOCKER` for a different
   container-reachable database. `Enterprise Compliance Platform/.env.local`
   configures the Vite development server.
-- `dev.bat` starts Azurite from root `docker-compose.yml` and can start the
-  .NET OIDC test provider from `Tools/GheFixtures` for dummy-user development.
+- `dev.bat` starts pinned Azurite locally through `npx` (no Docker required)
+  and can start the .NET OIDC test provider from `Tools/GheFixtures` for
+  dummy-user development.
   Nonproduction employee-code authentication uses `LOCAL_AUTH_ENABLED=true`.
 
 ## Work State

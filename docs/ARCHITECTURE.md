@@ -21,7 +21,7 @@ ASP.NET Core API (port 3001)
 Deployment job: ASP.NET --migrate → PostgreSQL
 ```
 
-The API service is `Backend/`. The Node.js backend has been retired: its routes, workers, migrations, seed, and test fixtures live in the ASP.NET service and the .NET fixture host (`Tools/GheFixtures/`). The [migration plan](ASP.NET-MIGRATION-PLAN.md) records the retirement evidence and any accepted residual risk.
+The API service is `Backend/`. Local and test support services, seed data, and the legacy attachment migration utility live in the .NET fixture host (`Tools/GheFixtures/`).
 
 ## ASP.NET project shape
 
@@ -57,4 +57,4 @@ Document protection uses a packaged Python helper in the ASP.NET image. PDF/XLSX
 
 ## Deployment boundary
 
-Root Compose builds the ASP.NET `backend`, React/Nginx `frontend`, PostgreSQL, and Azurite. The `schema-migrate` and `attachment-migration` profiles are one-shot .NET tools; no Node.js backend runtime remains. The test identity, SMTP inbox, HIS stub, seed, and legacy attachment migrator are implemented by `Tools/GheFixtures`. Docker Compose is local/controlled-test configuration; production storage, hosting, backup/restore, and staging acceptance remain open as listed in `TEST-COVERAGE-GOAL.md`.
+Root Compose builds the ASP.NET `backend`, React/Nginx `frontend`, PostgreSQL, and Azurite. The `schema-migrate` and `attachment-migration` profiles are one-shot .NET tools. The test identity, SMTP inbox, HIS stub, seed, and legacy attachment migrator are implemented by `Tools/GheFixtures`. Docker Compose is local/controlled-test configuration; production storage, hosting, backup/restore, and staging acceptance remain open as listed in `TEST-COVERAGE-GOAL.md`.
