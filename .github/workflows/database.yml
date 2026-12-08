@@ -86,6 +86,8 @@ jobs:
         if: failure()
         shell: bash
         run: |
+          # The rehearsal may not have run at all (earlier gate failed).
+          [ -f restore-rehearsal.log ] || exit 0
           tail -n 40 restore-rehearsal.log | while IFS= read -r line; do
             echo "::error::${line:0:900}"
           done

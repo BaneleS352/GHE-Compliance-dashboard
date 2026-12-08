@@ -127,16 +127,22 @@ public sealed class WorkerLoopTests
 
         const string reference = "azurite:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
         await using (var connection = await Source().OpenConnectionAsync())
-        await using (var file = new NpgsqlCommand("""
-            INSERT INTO "UploadedFile" (id, "originalName", "mimeType", size, "storageReference", "uploadedAt")
-            VALUES (92501, 'evidence.txt', 'text/plain', 4, $1, now());
-            INSERT INTO "DeclarationFile" ("declarationPk", "fileId")
-            SELECT "declarationPk", 92501 FROM "Declaration" WHERE id = $2;
-            """, connection))
         {
-            file.Parameters.AddWithValue(reference);
-            file.Parameters.AddWithValue(created.Id);
-            await file.ExecuteNonQueryAsync();
+            await using (var upload = new NpgsqlCommand("""
+                INSERT INTO "UploadedFile" (id, "originalName", "mimeType", size, "storageReference", "uploadedAt")
+                VALUES (92501, 'evidence.txt', 'text/plain', 4, $1, now())
+                """, connection))
+            {
+                upload.Parameters.AddWithValue(reference);
+                await upload.ExecuteNonQueryAsync();
+            }
+
+            await using var link = new NpgsqlCommand("""
+                INSERT INTO "DeclarationFile" ("declarationPk", "fileId")
+                SELECT "declarationPk", 92501 FROM "Declaration" WHERE id = $1
+                """, connection);
+            link.Parameters.AddWithValue(created.Id);
+            await link.ExecuteNonQueryAsync();
         }
 
         await declarations.DeleteAsync(LoopUser(), created.Id, CancellationToken.None);
