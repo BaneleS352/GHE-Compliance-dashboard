@@ -54,7 +54,8 @@ public sealed class WorkerStatusTests
     public void Registry_returns_one_status_per_worker()
     {
         var registry = new WorkerStatusRegistry();
-        Assert.That(registry.Get("email-outbox"), Is.SameAs(registry.Get("email-outbox")));
+        var first = registry.Get("email-outbox");
+        Assert.That(registry.Get("email-outbox"), Is.SameAs(first));
         registry.Get("attachment-cleanup");
         Assert.That(registry.Snapshot().Select(worker => worker.Name),
             Is.EqualTo(new[] { "attachment-cleanup", "email-outbox" }));

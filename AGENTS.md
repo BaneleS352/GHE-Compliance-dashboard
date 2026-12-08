@@ -22,7 +22,7 @@ migration. Git history retains the Node source.
 | `Backend/Controllers/` | HTTP surface (thin; delegates to services) |
 | `Backend/Services/` | Business logic and PostgreSQL queries |
 | `Backend/Security/` | Identity resolution and role/record-scope policy |
-| `Backend/Database/Migrations/*.sql` | Embedded, versioned schema (30 scripts) |
+| `Backend/Database/Migrations/*.sql` | Embedded, versioned schema (31 scripts) |
 | `Backend/Database/PostgresMigrationRunner.cs` | Deployment-time migration job (`--migrate`) |
 | `Backend/Hosting/` | Middleware, error mapping, internal workers |
 | `Tools/GheFixtures/` | OIDC test provider, SMTP inbox, HIS stub, seed, attachment migration |

@@ -1,6 +1,6 @@
 # ASP.NET Backend Architecture Audit
 
-**Status:** Source review complete; remediation not started.  
+**Status:** Source review complete; remediation implemented (see the progress record at the end; CI evidence pending for the latest commit).  
 **Reviewed:** 2026-12-08  
 **Scope:** ASP.NET host composition, API request paths, authentication and authorization, PostgreSQL schema and ownership, transaction boundaries, background workers, integrations, and the verification surface. The review applies the application-audit, database-normalization, OpenID integration, and documentation workflows.
 
@@ -258,6 +258,19 @@ The following remain deployment/owner inputs because the historical repository d
 - Identity/deployment owner: accepted staging/production tenant and app IDs, exact redirect/post-logout URLs, Graph consent, HIS hosts/credentials, and branch-to-organization mappings.
 - Database/deployment owner: production table sizes and anomaly counts; acceptable lock duration; migration window; backup snapshot and restore point; and rehearsed recovery plan. Use an additive forward migration, preflight/reconcile existing rows, preserve a restorable snapshot, and verify constraints afterward. Set concrete limits from the target environment rather than inferring them from Node source.
 
-## Definition of done
+## Implementation record (2026-12-08)
 
-The audit and proposed implementation plan are complete; remediation is not. The sync behavior and tenant-pairing rules require owner decisions before their corresponding code/schema work. No schema or runtime remediation has been implemented by this audit.
+Owner decisions applied: the retired backend's behavior is the compatibility baseline; `/api/auth/me` profile synchronization is restored; worker defaults use the retired values; `/api/health` stays liveness; all migration work is additive and data-preserving.
+
+| Phase | Status | Evidence |
+|---|---|---|
+| 0 - Policy and deployment boundaries | Decided | Legacy rules used as the baseline (see the matrix above); null/global cases preserved. |
+| 1 - Organization invariants | Implemented | Forward migration `0027_organization_integrity.sql`: composite unique keys, `User_departmentId_organizationId_fkey`, `User_global_department_check`, and the `User_manager_organization_check` trigger. Negative/positive cases are covered in `PostgresSchemaTests.Organization_integrity_constraints_reject_invalid_direct_writes`, and the middleware maps the named constraints to a stable 400. The migration was applied to a seeded PostgreSQL 18 database with no reconciliation needed. Preflight query (read-only): `SELECT count(*) FROM "User" u JOIN "Department" d ON d.id = u."departmentId" WHERE u."organizationId" IS DISTINCT FROM d."organizationId" AND u."organizationId" IS NOT NULL;` plus `SELECT count(*) FROM "User" WHERE "organizationId" IS NULL AND "departmentId" IS NOT NULL;` and `SELECT count(*) FROM "User" u JOIN "User" m ON m.id = u."managerId" WHERE u."organizationId" IS NOT NULL AND m."organizationId" IS NOT NULL AND m."organizationId" <> u."organizationId";`. |
+| 2 - Outbox transaction length | Implemented | Both workers claim with a short transaction (`FOR UPDATE SKIP LOCKED`, per-claim `lockedBy` token), perform provider I/O after the commit, and complete with a compare-and-set in a second short transaction. Lease recovery, bounded retries, and the documented at-least-once email semantics are preserved. `WorkerOutboxTests` covers exclusive claims, no locks across the send, stale-lease recovery, CAS rejection, and bounded retry/exhaustion. |
+| 3 - Worker observability | Implemented | Sanitized structured warnings (worker name, error/SQLSTATE, exception type), `WorkerStatus`/`WorkerStatusRegistry` counters, and `GET /api/health/workers` aggregate health. `WorkerStatusTests` covers healthy/degraded/disabled transitions. |
+| 4 - Graph/HIS sync contract | Implemented | `StaffProfileSyncService` now applies HIS-owned fields (name, employee code, department, position, organization, branch, employment status/type, termination date, resolved manager) in one short transaction after all upstream I/O, keeps role/`isActive`/identity links untouched, validates Graph `oid`, employee-code and email ownership, and treats HIS no-match/incomplete/upstream failures as optional enrichment. Deliberate simplification: the manager link uses a unique active local match in the same organization instead of fetching/creating the manager through HIS. |
+| 5 - Development logging | Implemented | Explicit provider selection (console/debug in Development; console plus Windows Event Log elsewhere) and logging-provider isolation in `ExceptionMappingMiddleware`; `ExceptionMappingMiddlewareTests` proves a throwing provider cannot replace the sanitized 500 contract. |
+| 6 - OIDC/Entra boundary | Implemented (fixtures) | `OidcTokenBoundaryTests` covers wrong issuer/audience/signature/lifetime/key, missing `oid`/`iat`, untrusted client, missing scope, bad algorithm, and provider-unreachable 503 against an in-process throwaway provider. Real tenant registration, consent, and key rotation remain staging-only work. |
+| 7 - Closeout | Partial | Backend/frontend/browser suites run in CI; staging Entra/Graph/HIS, live SMTP/TLS, multi-instance workers, and production backup/restore remain outstanding because they need external environments. |
+
+Remaining owner inputs are unchanged: production alert thresholds, staging/production identity and HIS settings, and database migration window/snapshot/restore limits.

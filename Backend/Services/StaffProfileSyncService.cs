@@ -432,10 +432,12 @@ public sealed class StaffProfileSyncService(
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
 
         long? currentOrganization;
+        long? currentManagerId;
         string currentTeamMemberNumber;
         await using (var load = new NpgsqlCommand(
             """
-            SELECT "organizationId", "teamMemberNumber" FROM "User" WHERE id = $1 FOR UPDATE
+            SELECT "organizationId", "teamMemberNumber", "managerId"
+            FROM "User" WHERE id = $1 FOR UPDATE
             """, connection, transaction))
         {
             load.Parameters.AddWithValue(localUserId);
@@ -447,6 +449,7 @@ public sealed class StaffProfileSyncService(
 
             currentOrganization = reader.IsDBNull(0) ? null : reader.GetInt64(0);
             currentTeamMemberNumber = reader.GetString(1);
+            currentManagerId = reader.IsDBNull(2) ? null : reader.GetInt64(2);
         }
 
         if (currentTeamMemberNumber.Length > 0 &&
@@ -469,11 +472,18 @@ public sealed class StaffProfileSyncService(
             }
         }
 
-        var managerId = await ResolveManagerIdAsync(
-            connection, transaction, managerCode, organizationId, cancellationToken);
-        if (string.IsNullOrWhiteSpace(managerCode) && currentOrganization != organizationId)
+        // Manager ownership (legacy contract): a provided HIS manager code is
+        // resolved safely; without one, an organization change clears the
+        // link, otherwise the existing manager is preserved.
+        long? managerId;
+        if (!string.IsNullOrWhiteSpace(managerCode))
         {
-            managerId = null;
+            managerId = await ResolveManagerIdAsync(
+                connection, transaction, managerCode, organizationId, cancellationToken);
+        }
+        else
+        {
+            managerId = currentOrganization != organizationId ? null : currentManagerId;
         }
 
         await using (var update = new NpgsqlCommand(

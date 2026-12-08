@@ -7,12 +7,18 @@ There are two separate HIS flows in the ASP.NET API:
 - **Entra sign-in:** `GET /api/auth/me` may send the Graph access token to the
   optional `StaffProfileSyncService` when `STAFF_PROFILE_SYNC_ENABLED=true`.
   The service validates the Graph object ID against the authenticated `oid`,
-  reads the Graph employee ID, and requests a corresponding HIS record. The
-  current implementation does not create a missing Entra user and does not
-  write the returned HIS profile fields; after a matching local employee row
-  is found, it updates only `staffProfileSyncedAt`. Missing configuration,
-  missing identifiers, upstream failures, and identity mismatches return from
-  the optional sync path without changing profile fields.
+  reads the Graph employee ID, and requests the corresponding HIS record from
+  the configured `HIS_BASE_URL` (`employeeId`, then `employeeCode`). For a
+  unique, complete record it applies the HIS-owned fields in one short
+  transaction after all upstream calls finish: name, employee code, department,
+  position, organization (from `STAFF_BRANCH_ORG_MAP`), branch code,
+  employment status/type, termination date, resolved manager, and
+  `staffProfileSyncedAt`. Role, `isActive`, identity links, team membership,
+  workflow data, and declarations are never written by the sync. Missing
+  configuration, HIS no-match, incomplete upstream data, and upstream failures
+  are optional enrichment (the verified Graph employee code is still persisted
+  when possible); Graph/HIS employee-code/email identity conflicts block the
+  request with a 403. The sync does not create a missing Entra user.
 - **Local employee authentication:** `HisStaffProvisioningService` provisions
   an employee record from HIS only when the nonproduction local-auth flow is
   enabled. It requires a valid HTTPS endpoint and an explicit branch-to-org
