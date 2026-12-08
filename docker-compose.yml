@@ -30,11 +30,15 @@ services:
       # Production requires TLS-verified PostgreSQL (Npgsql SslMode=VerifyFull
       # enforced at startup). Non-TLS test stacks (the CI/local Compose
       # postgres has no server certificate) run BACKEND_ENVIRONMENT=Development.
-      ASPNETCORE_ENVIRONMENT: ${BACKEND_ENVIRONMENT:-Production}
+      # Bundled PostgreSQL is non-TLS; local Compose defaults to Development.
+      # Production deployments must explicitly set BACKEND_ENVIRONMENT.
+      ASPNETCORE_ENVIRONMENT: ${BACKEND_ENVIRONMENT:-Development}
       LOCAL_AUTH_ENABLED: ${LOCAL_AUTH_ENABLED:-false}
       # Runtime connection uses the least-privilege runtime credential; DDL
       # belongs exclusively to the schema-migrate one-shot job below.
-      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL from a deployment secret}
+      # Host development uses DATABASE_URL; containers use the bundled db by
+      # default. Override with a Compose-reachable URL for a shared database.
+      DATABASE_URL: ${DATABASE_URL_DOCKER:-postgresql://${POSTGRES_USER:-ghe_user}:${POSTGRES_PASSWORD:-ghe-local-compose-only}@db:5432/${POSTGRES_DB:-ghe_compliance}?schema=public}
       CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:3000}
       OIDC_AUTHORITY: ${OIDC_AUTHORITY:?Set OIDC_AUTHORITY in the root .env file}
       OIDC_ALLOWED_CLIENT_IDS: ${OIDC_ALLOWED_CLIENT_IDS:?Set comma-separated SPA client IDs in the root .env file}
@@ -80,7 +84,7 @@ services:
     # ASPNETCORE_ENVIRONMENT=Production and a TLS-verified DATABASE_MIGRATION_URL.
     environment:
       ASPNETCORE_ENVIRONMENT: ${MIGRATE_ENVIRONMENT:-Development}
-      DATABASE_MIGRATION_URL: ${DATABASE_MIGRATION_URL:?Set DATABASE_MIGRATION_URL from a separate least-privilege DDL credential}
+      DATABASE_MIGRATION_URL: ${DATABASE_MIGRATION_URL_DOCKER:-postgresql://${POSTGRES_USER:-ghe_user}:${POSTGRES_PASSWORD:-ghe-local-compose-only}@db:5432/${POSTGRES_DB:-ghe_compliance}?schema=public}
     # The image entrypoint is the API host; append the migration-job mode so
     # `docker compose run --rm schema-migrate` runs the migration job.
     command: ["--migrate"]
@@ -100,7 +104,7 @@ services:
     profiles: ["attachment-migration"]
     command: ["migrate-attachments"]
     environment:
-      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL from a deployment secret}
+      DATABASE_URL: ${DATABASE_URL_DOCKER:-postgresql://${POSTGRES_USER:-ghe_user}:${POSTGRES_PASSWORD:-ghe-local-compose-only}@db:5432/${POSTGRES_DB:-ghe_compliance}?schema=public}
       AZURITE_CONNECTION_STRING: ${AZURITE_CONNECTION_STRING:?Set the Azurite connection string in the root .env file}
       AZURITE_CONTAINER: ${AZURITE_CONTAINER:-ghe-attachments}
       UPLOADS_DIR: /app/uploads
@@ -132,7 +136,8 @@ services:
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-ghe_compliance}
       POSTGRES_USER: ${POSTGRES_USER:-ghe_user}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD from a deployment secret}
+      # Local-only fallback; set a secret explicitly for any shared deployment.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ghe-local-compose-only}
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:

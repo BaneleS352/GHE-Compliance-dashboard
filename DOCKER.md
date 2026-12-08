@@ -15,7 +15,7 @@ No Node.js backend image or runtime remains. Node is used to build and serve the
 
 ## Configure and start
 
-Copy `.env.example` to `.env`, configure the database and Entra SPA/API values, and use local-only credentials. The default database is non-TLS, so keep `BACKEND_ENVIRONMENT=Development` for the bundled local stack. Production connections must verify TLS.
+Copy `.env.example` to `.env` and configure the Entra SPA/API values. The container stack uses the bundled PostgreSQL service with local-only credentials by default; it does not reuse the host `DATABASE_URL`. To use another database, set `DATABASE_URL_DOCKER` to a hostname reachable from inside Docker (for example, `host.docker.internal` for a Windows host database). The bundled database is non-TLS, so keep `BACKEND_ENVIRONMENT=Development`; Production connections must verify TLS.
 
 Apply migrations before starting the API:
 
@@ -26,7 +26,7 @@ docker compose ps
 docker compose logs -f backend
 ```
 
-The migration job uses `DATABASE_MIGRATION_URL`; the API uses `DATABASE_URL`. Use separate roles so only the migration job has DDL rights. API and worker startup do not migrate. Frontend, API, and Azurite bind to loopback ports 3000, 3001, and 10000 by default. The API health check at `/api/health` is liveness only.
+Containers use `DATABASE_URL_DOCKER` and `DATABASE_MIGRATION_URL_DOCKER`. For local Compose, the migration URL defaults to the bundled database connection; for shared deployments, set a separate DDL credential so only the migration job has schema-change rights. API and worker startup do not migrate. Frontend, API, and Azurite bind to loopback ports 3000, 3001, and 10000 by default. The API health check at `/api/health` is liveness only.
 
 To run only the blob emulator, use `docker compose up -d azurite`. The throwaway OIDC provider, seed, SMTP inbox, and HTTPS HIS stub are provided by `Tools/GheFixtures` for local/test use and are not enabled by the normal Compose application stack.
 

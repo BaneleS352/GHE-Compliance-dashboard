@@ -8,7 +8,7 @@ Do not treat Compose as production approval. In particular, the current attachme
 
 ## Local and controlled Compose stack
 
-Copy `.env.example` to `.env`, configure the Entra client/API values and database credentials, and keep real secrets outside source control. For the bundled PostgreSQL service, use a nonproduction `BACKEND_ENVIRONMENT` because that service is non-TLS.
+Copy `.env.example` to `.env` and configure Entra client/API values. The local Compose stack uses its bundled PostgreSQL with loopback-only defaults; production deployments must set `DATABASE_URL_DOCKER`, `DATABASE_MIGRATION_URL_DOCKER`, and secrets from an approved secret store. For the bundled database, use a nonproduction `BACKEND_ENVIRONMENT` because it is non-TLS.
 
 Apply migrations with the separate job, then start the stack:
 

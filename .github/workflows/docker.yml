@@ -49,8 +49,8 @@ jobs:
       OIDC_REQUIRED_SCOPE: access_as_user
       OIDC_AUDIENCE: api://ci-client-id
       POSTGRES_PASSWORD: ci-postgres-password
-      DATABASE_URL: postgresql://ghe_user:ci-postgres-password@db:5432/ghe_compliance?schema=public
-      DATABASE_MIGRATION_URL: postgresql://ghe_user:ci-postgres-password@db:5432/ghe_compliance?schema=public
+      DATABASE_URL_DOCKER: postgresql://ghe_user:ci-postgres-password@db:5432/ghe_compliance?schema=public
+      DATABASE_MIGRATION_URL_DOCKER: postgresql://ghe_user:ci-postgres-password@db:5432/ghe_compliance?schema=public
       AZURITE_CONNECTION_STRING: DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://azurite:10000/devstoreaccount1;
       CORS_ORIGIN: http://localhost:3000
       BACKEND_ENVIRONMENT: Development

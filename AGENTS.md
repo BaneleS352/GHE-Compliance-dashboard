@@ -72,8 +72,11 @@ smoke-tests the Nginx-to-API health route.
   sessionStorage cache in the SPA). `/api/docs`/OpenAPI is disabled in production.
 - The `--migrate` job refuses a non-empty database without a migration ledger
   and validates ledger names/checksums before applying anything.
-- The root `.env` is the shared local configuration (Compose + `dev.bat`);
-  `Enterprise Compliance Platform/.env.local` configures the SPA.
+- Root `.env` supplies host-side `DATABASE_URL` for `dev.bat` and shared OIDC
+  settings. Compose uses its bundled database by default; set
+  `DATABASE_URL_DOCKER` / `DATABASE_MIGRATION_URL_DOCKER` for a different
+  container-reachable database. `Enterprise Compliance Platform/.env.local`
+  configures the Vite development server.
 - `dev.bat` starts Azurite from root `docker-compose.yml` and can start the
   .NET OIDC test provider from `Tools/GheFixtures` for dummy-user development.
   Nonproduction employee-code authentication uses `LOCAL_AUTH_ENABLED=true`.

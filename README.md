@@ -20,7 +20,7 @@ ASP.NET is the only backend. The Node.js backend was retired after its routes, w
 dev.bat
 ```
 
-The API listens on port 3001 and the Vite frontend on port 5173. Configure local database and backend integrations in the root `.env`, and SPA identity settings in `Enterprise Compliance Platform/.env.local`. Employee-code authentication requires explicit backend and frontend flags and is unavailable in Production.
+The API listens on port 3001 and the Vite frontend on port 5173. `dev.bat` uses the host PostgreSQL connection in root `.env`; Compose uses its bundled database by default, leaving that host URL intact. Configure SPA identity in `Enterprise Compliance Platform/.env.local`. Employee-code authentication requires explicit backend and frontend flags and is unavailable in Production.
 
 ## Docker
 

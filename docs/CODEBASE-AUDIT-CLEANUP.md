@@ -20,6 +20,13 @@ reports are historical evidence, not live checklists.
 - Corrected the frontend Docker build to pass the local-auth flag into the
   build stage, force dummy-user mode off in container images, and remove the
   retired stub Nginx configuration path.
+- Aligned Compose database defaults with the host-development `.env`: Compose
+  uses its bundled database by default while `dev.bat` keeps the host
+  `DATABASE_URL`. Compose interpolation passes for the default stack and both
+  one-shot profiles; no containers were started.
+- Local Compose defaults the API to Development to match its bundled non-TLS
+  PostgreSQL service. Production deployments must explicitly select Production
+  and provide verified-TLS database URLs.
 
 ## Source review finding
 
