@@ -548,16 +548,19 @@ public sealed partial class DeclarationService
 
             // One transaction for all database deletes; blob cleanup happens
             // after commit so a storage failure cannot undo the DB delete.
-            await using (var delete = new NpgsqlCommand(
-                """
-                DELETE FROM "DeclarationFile" WHERE "declarationPk" = $1;
-                DELETE FROM "WorkflowInstance" WHERE "declarationPk" = $1;
-                DELETE FROM "WorkflowInstanceStep" WHERE "declarationPk" = $1;
-                DELETE FROM "DeclarationSnapshot" WHERE "declarationPk" = $1;
-                DELETE FROM "DeclarationDetail" WHERE "declarationPk" = $1;
-                DELETE FROM "Declaration" WHERE "declarationPk" = $1;
-                """, connection, transaction))
+            // Each statement is separate: Npgsql's extended protocol cannot
+            // send multiple commands in one parameterized command text.
+            foreach (var statement in new[]
             {
+                """DELETE FROM "DeclarationFile" WHERE "declarationPk" = $1""",
+                """DELETE FROM "WorkflowInstance" WHERE "declarationPk" = $1""",
+                """DELETE FROM "WorkflowInstanceStep" WHERE "declarationPk" = $1""",
+                """DELETE FROM "DeclarationSnapshot" WHERE "declarationPk" = $1""",
+                """DELETE FROM "DeclarationDetail" WHERE "declarationPk" = $1""",
+                """DELETE FROM "Declaration" WHERE "declarationPk" = $1""",
+            })
+            {
+                await using var delete = new NpgsqlCommand(statement, connection, transaction);
                 delete.Parameters.AddWithValue(pk.Value);
                 await delete.ExecuteNonQueryAsync(cancellationToken);
             }
