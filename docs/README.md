@@ -8,6 +8,7 @@ The current declaration UI presents Team Member Details in this order: Team Memb
 |---|---|
 | [SETUP.md](SETUP.md) | Local prerequisites, environment, database, tests |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Services, request flow, roles, workflows, notifications |
+| [ASP.NET-BACKEND-ARCHITECTURE-AUDIT.md](ASP.NET-BACKEND-ARCHITECTURE-AUDIT.md) | Evidence-backed backend architecture findings and remediation order |
 | [API.md](API.md) | Route inventory, permissions, request conventions |
 | [SCHEMA.md](SCHEMA.md) | PostgreSQL schema, migration ownership, relationships, and integrity rules |
 | [SECURITY.md](SECURITY.md) | Implemented controls and deployment responsibilities |

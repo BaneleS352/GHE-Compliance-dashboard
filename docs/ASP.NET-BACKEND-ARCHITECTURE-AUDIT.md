@@ -1,0 +1,263 @@
+# ASP.NET Backend Architecture Audit
+
+**Status:** Source review complete; remediation not started.  
+**Reviewed:** 2026-12-08  
+**Scope:** ASP.NET host composition, API request paths, authentication and authorization, PostgreSQL schema and ownership, transaction boundaries, background workers, integrations, and the verification surface. The review applies the application-audit, database-normalization, OpenID integration, and documentation workflows.
+
+## Purpose and authority
+
+This report is the single active ASP.NET backend audit and remediation plan. It records current implementation, confirmed risks, required owner decisions, and verification still outstanding. It does not authorize implementation of the listed remediation work.
+
+`Backend/` and its migrations are authoritative for API and database behavior. `docs/ARCHITECTURE.md` describes the intended boundaries. `docs/CODEBASE-AUDIT-CLEANUP.md` tracks broader repository cleanup; this report owns the backend architecture findings below. The migration plan is historical evidence for the Node-to-ASP.NET transition, not a current architecture specification.
+
+Database rollout classification: production and shared databases contain authoritative compliance history and must use additive, reconciled migrations; the local `ghe_compliance` database is disposable development state and may be rebuilt. The public `Declaration.id` business reference must remain stable; the internal numeric `declarationPk` is an implementation key. No production data was changed for this audit.
+
+## Current architecture
+
+- `Backend/Program.cs` composes the ASP.NET host, auth, controllers, data source, OpenAPI, middleware, rate limits, storage, and hosted workers.
+- Controllers provide HTTP binding and response contracts. Domain behavior and SQL operations live primarily in `Backend/Services/`.
+- PostgreSQL access uses a pooled singleton `NpgsqlDataSource`, with operation-scoped connections and explicit transactions. SQL migrations are embedded and applied by the separate `--migrate` job.
+- Authentication validates provider-issued bearer tokens. The API resolves local user roles and record scope from PostgreSQL rather than trusting mutable role claims in tokens.
+- Email delivery and attachment cleanup are hosted services in the API process. PostgreSQL outboxes coordinate their work across API instances.
+- `IAttachmentStorage` separates file-service behavior from the current Azurite adapter. Production storage remains undecided.
+
+The direct SQL approach is deliberate: the schema and behavior depend on PostgreSQL features including row locks, `SKIP LOCKED`, views, triggers, and exact decimal storage. The current audit does not recommend adding an ORM or generic repository layer.
+
+## Runtime and identity trace
+
+The SPA uses MSAL's `PublicClientApplication`, Authorization Code with PKCE, and its `sessionStorage` cache. It acquires an access token for the configured API scope and sends it in the `Authorization` header. The API validates the provider token's signature, issuer, audience, lifetime, RS256 algorithm, `oid`, `iat`, allowed `azp`, and required `scp` value in `OidcBearerRegistration`. `CurrentUserContext` resolves the validated object ID and configured issuer to the local user row. The local row supplies current active state, role, organization, department, and manager data; the API then applies record and workflow scope in services.
+
+This establishes the code path from token to API authorization. It does not prove Entra tenant registration, production redirect/logout behavior, consent, key rotation, or the visible browser recovery journey. The fixture OIDC provider and mocked SPA authentication tests verify application plumbing only.
+
+Local employee-code/password/OTP authentication is a separately validated nonproduction path. Startup rejects `LOCAL_AUTH_ENABLED` in Production. The path remains appropriate for local/test use while its production exclusion and role resolution continue to be regression-tested.
+
+## Database normalization and integrity review
+
+The checked-in SQL stream defines a normalized relational model with separate organization, department, team, user, counterparty, declaration, detail/snapshot, workflow definition/execution, file, audit, and outbox records. It uses a text public declaration reference alongside numeric internal keys, `numeric(19,2)` for money, scoped uniqueness, checks for key value vocabularies, and database-backed append-only declaration audit history. `DeclarationAuditEvent` deliberately has no parent or actor foreign keys so retained evidence survives deletion; `IdentityLinkAudit` retains restrictive user foreign keys. These are intentional historical/retention decisions, not accidental denormalization.
+
+A read-only catalog check against the disposable local PostgreSQL database found 30 successful migration rows, 31 public tables/views, 28 foreign keys, and 25 check constraints. This confirms the current local schema was created; it does not validate populated-data reconciliation, production catalog state, or every invalid-write case.
+
+### P2 — Organization consistency is not uniformly enforced by the database
+
+**Evidence:** The live catalog and `0006_numeric_keys.sql` show individual foreign keys from `User.departmentId` to `Department.id`, `User.teamId` to `Team.id`, and `User.organizationId` to `Organization.id`. They do not enforce that the user's department belongs to the same organization, or that the team belongs to that department. Likewise, `Declaration.organizationId` and `Declaration.declarerUserId` are independent foreign keys. `AdminUserService` validates manager and department organization relationships on its API write path, but those service checks do not constrain direct SQL, fixtures, or future writers.
+
+**Impact:** Valid individual references can still form contradictory cross-organization relationships. Those rows can distort authorization joins, reporting, and manager/declarer scope if written outside the currently checked service path.
+
+**Recommended change:** Inventory each organization-bearing relationship and classify it as same-organization, cross-organization by design, global/null-compatible, or historical snapshot. Reconcile existing rows, then enforce same-organization invariants with composite foreign keys/checks where the model supports them, or document one authoritative service invariant and prove all writers are constrained. Add PostgreSQL negative tests for invalid combinations before considering destructive schema changes.
+
+**Compatibility constraint:** Do not impose a universal organization equality rule without reviewing global users/counterparties, admin-created declarations, manager assignments, and existing null organization semantics. The current authorization policy intentionally treats some null/global cases as in-scope and has unit tests for that contract.
+
+## Findings
+
+### P1 — Outbox workers keep transactions open during external I/O
+
+**Evidence:** `EmailOutboxWorker.ProcessBatchAsync` begins a transaction before selecting rows and sends each email before committing the batch ([EmailOutboxWorker.cs](../Backend/Hosting/EmailOutboxWorker.cs)). `AttachmentCleanupWorker.ProcessBatchAsync` similarly performs blob deletion before committing its transaction ([AttachmentCleanupWorker.cs](../Backend/Hosting/AttachmentCleanupWorker.cs)).
+
+**Impact:** SMTP and blob calls can take seconds or fail slowly. During that time, database connections and row locks remain held. Email batches are processed sequentially, so a batch can keep the transaction open across multiple network timeouts. This raises lock duration and connection-pool pressure as work volume or API instance count grows.
+
+**Recommended change:** Claim due rows and persist a lease in a short transaction, commit, then perform network I/O outside the transaction. Record success or retry state in a second short transaction. Retain idempotent deletion, bounded retries, stale-lease recovery, and the documented at-least-once email behavior.
+
+**Acceptance evidence:** Add integration coverage proving that another worker can claim unrelated rows during slow I/O, that a crashed worker's lease is recovered, and that successful external work is recorded safely after the claim transaction has ended.
+
+### P1 — General worker failures are silently swallowed
+
+**Evidence:** Both hosted-service loops catch `Exception` without logging or emitting a health signal ([EmailOutboxWorker.cs](../Backend/Hosting/EmailOutboxWorker.cs), [AttachmentCleanupWorker.cs](../Backend/Hosting/AttachmentCleanupWorker.cs)). The outbox records row-level retry state, but that does not expose failures that occur before or outside row processing, such as database connection failures.
+
+**Impact:** A worker can repeatedly fail while the API remains healthy, with no operational signal to distinguish idle work from broken work. Troubleshooting depends on inspecting database state and may miss failures that never reach a row update.
+
+**Recommended change:** Log sanitized worker name, exception type, and retry-cycle context. Add worker health/metrics for last successful poll, batch outcome, and rows exhausted. Do not log email content, tokens, credentials, or storage references.
+
+**Acceptance evidence:** Simulate database and provider failures; verify sanitized logs and observable unhealthy/degraded worker state while the API continues to serve requests.
+
+### P2 — The sign-in Graph/HIS sync does not apply profile fields
+
+**Evidence:** `StaffProfileSyncService` reads Graph and HIS data, queries a local employee record, and then updates only `staffProfileSyncedAt`; it does not apply the selected HIS profile fields ([StaffProfileSyncService.cs](../Backend/Services/StaffProfileSyncService.cs)). `docs/HIS-PROFILE-SYNC.md` and the cleanup tracker already describe this limitation.
+
+**Impact:** Enabling `STAFF_PROFILE_SYNC_ENABLED` does not refresh the local profile as the earlier integration contract required. The successful timestamp can suggest that profile data was synchronized when no profile fields changed. The retired Node backend and `docs/HIS-PROFILE-SYNC.md` establish the prior contract: HIS owns employee name/code, department, position, branch/organization, employment status/type, termination date, and a safely resolved manager. The application owns role, `isActive`, team membership, workflow permissions, declarations, and approval history.
+
+**Recommended change:** Restore the legacy contract unless the product owner explicitly approves a behavior change. Preserve its identity checks and optional-enrichment behavior: HIS no-match, incomplete data, and upstream failures do not block an otherwise verified login; identity mismatch and unsafe mappings do. Do not update role, `isActive`, identity links, or unrelated application data.
+
+**Acceptance evidence:** Contract tests for matching, mismatched, missing, and unavailable Graph/HIS records, plus a database assertion for each field that is expected to change.
+
+### P2 — Downstream Graph/HIS and Entra behavior remains provider-unverified
+
+**Evidence:** The implementation validates issuer, audience, signature, lifetime, client, and delegated scope, and validates the Graph object ID before making the HTTPS/allow-listed HIS request. The API and SPA tests use local fixtures or mocks. The identity contract lists staging Entra verification as outstanding.
+
+**Impact:** Source and fixture evidence cannot establish real tenant metadata, registered reply/logout URIs, Graph delegated consent, `azp`/`scp` claim shape for the configured app registrations, production JWKS rotation, or real HIS allow-list behavior.
+
+**Recommended change:** Keep the current fail-closed token boundary. Before production acceptance, verify the actual Entra app registrations and redirect URIs, sign-in and logout, access-token audience/scope/client claims, disabled and unlinked accounts, silent token renewal/interaction-required recovery, Graph consent, HIS success/failure cases, and key rotation in staging. Never use the local fixture as evidence of provider configuration.
+
+**Acceptance evidence:** Record tenant/app registration identity (without secrets), tested redirect URLs and scopes, token claim checks, user cases, request IDs, and staging outcome in the release acceptance record.
+
+### P2 — Windows Event Log write failures can obscure request failures locally
+
+**Evidence:** During local route diagnostics, the Windows Event Log provider reported access denied while the exception middleware attempted to log an endpoint exception. The secondary `AggregateException` obscured the original exception in the local console output. Error logging occurs in `ExceptionMappingMiddleware`; request completion logging occurs in `RequestContextMiddleware`.
+
+**Impact:** On Windows environments without permission to write to the `.NET Runtime` event source, an error path may produce noisy secondary failures and make the original request failure harder to diagnose. This was observed in the local development environment; it is not evidence that all deployments have the same provider configuration.
+
+**Recommended change:** Configure Development logging to use console/debug providers without requiring Event Log privileges, or ensure provider failures cannot escape the logging pipeline. Keep the production logging provider and access policy explicit in deployment configuration.
+
+**Acceptance evidence:** Run a Development error-path request under a standard non-elevated Windows account and confirm the original sanitized error is returned while diagnostic output remains available.
+
+## Strengths and constraints to preserve
+
+- The API and deployment-time migration job have separate ownership; API startup does not silently mutate schema.
+- Migration names and checksums are validated before applying new SQL, protecting established database history.
+- Authorization derives roles and record scope from local persisted data. Controller authorization is supplemented by service-level scope checks.
+- SQL is parameterized. Multi-step declaration, workflow, and file operations use explicit PostgreSQL transactions and row locks where invariants require them.
+- The attachment storage interface gives the system a provider seam without coupling file authorization to blob URL handling.
+- The project intentionally uses one backend assembly. Current evidence does not show that splitting it into multiple deployable services would reduce coupling; a service split would add deployment and data-consistency costs.
+- Stable public declaration IDs are separated from numeric relational keys; this is part of the API compatibility contract.
+- Manager relationships have one persisted `User.managerId`; historical manager names live in declaration snapshots.
+- Audit retention, identity-link history, exact money precision, and append-only rules are encoded in PostgreSQL, not only in UI behavior.
+- Provider roles are not treated as application permissions; the local user row is re-read for authorization.
+
+## Verification status
+
+| Check | Status | Evidence/limit |
+|---|---|---|
+| Source review of host, authentication, persistence, workers, integrations, and core database constraints | Complete | Read current implementation, embedded migration stream, API/identity/schema docs, fixtures, and relevant tests. |
+| OIDC design-to-code review | Complete at source/test level | MSAL and API validation path traced. Tenant registration, live Graph consent, and real provider key rotation remain unverified. |
+| Application user-journey review | Partial by design | Backend and auth route contracts reviewed; no browser-visible workflow is claimed as verified by this backend architecture audit. |
+| Disposable local PostgreSQL catalog inspection | Passed (read-only) | 30 completed migrations, 31 public tables/views, 28 foreign keys, and 25 checks. Does not prove populated production data compatibility. |
+| Local Development Swagger/OpenAPI smoke check | Passed after route correction | `/swagger`, `/swagger/`, and `/openapi/v1.json` returned HTTP 200 on port 5175. This is a narrow local check, not a full API journey. |
+| Unit, integration, and browser suites | Not run for this audit | Existing project evidence is tracked separately in `TEST-COVERAGE-GOAL.md`; this audit does not re-certify it. |
+| Production Entra/Graph/HIS, SMTP, storage, and multi-instance behavior | Not verified | Requires staging providers, production-like configuration, concurrent worker tests, and deployment evidence. |
+
+## Remediation order
+
+The order below deliberately puts data invariants and durable work ownership before operational hardening. Do not combine the proposed database constraints or worker rewrite into one large release: each phase has its own failure modes and rollback boundary.
+
+### Phase 0 — Confirm policy and deployment boundaries
+
+1. Use the legacy Node organization rules in the matrix below as the compatibility baseline. Have the database/domain owner confirm proposed deviations and decide whether each invariant belongs in a database constraint or an authoritative write service.
+2. Restore the legacy `/api/auth/me` profile synchronization behavior unless the product owner explicitly approves a behavior change.
+3. Use the retired workers' polling, batch, lease, retry, and attempt defaults as initial compatibility values. Operations still needs to set health semantics and alert thresholds from service objectives and actual volumes. Keep `/api/health` as liveness; decide whether separate readiness/health should expose database and worker status.
+4. Keep production data-preserving. No table rebuild, public declaration ID change, migration-history rewrite, password/token cutover, or bulk data cleanup is in scope for this plan.
+
+**Exit criteria:** decisions are recorded in this plan or explicitly marked deferred with an owner; no unresolved null/global rule is encoded as a universal tenant constraint.
+
+### Phase 1 — Enforce organization relationship invariants
+
+**Relationship review matrix**
+
+| Relationship | Current representation | Design decision required |
+|---|---|---|
+| User → Organization | `User.organizationId` FK | Legacy allows `NULL` organization for global HR/admin users. Preserve unless access policy changes. |
+| User → Department | Independent `User.departmentId` and `User.organizationId` FKs | Legacy resolves departments by both name and effective organization; normal global-user writes do not link an organization-scoped department. Enforce at every write boundary or with a constraint preserving null/global cases. |
+| User → Team → Department | `User.teamId` FK and `Team.departmentId` FK | The Node baseline did not enforce a composite team/department/organization invariant. Define the intended rule before adding constraints. |
+| User → Manager | `User.managerId` self-FK | Legacy requires equal organizations when both parties are scoped. A null organization on either side, or an unresolved manager, is allowed. |
+| Declaration → Declarer | Separate `Declaration.organizationId` and `declarerUserId` FKs | Legacy derives scope from caller; non-admins cannot spoof another organization. Admins may choose an organization, including for another declarer; the Node route did not enforce declarer/scope equality. Confirm this admin workflow before constraining it. |
+| Declaration → Counterparty | Counterparty may have null organization | Legacy resolves by exact organization, including `NULL`; it never reuses another organization's same-name counterparty. Global rows are allowed. |
+| Declaration read scope | Declaration organization may be `NULL` | Legacy treats a row as outside scope only when both caller and declaration are scoped and differ; null/global cases remain in-scope under that policy. |
+| Workflow HR assignments | Workflow rule and assignee keys are independently constrained | Legacy prefers same-org HR, then global HR, then any global approver, and finally any HR approver. The last fallback can cross organizations; preserve only if accepted, otherwise remove as a deliberate security-policy change. |
+
+**Implementation steps:**
+
+1. Inspect writers and readers in `AdminUserService`, `HisStaffProvisioningService`, `DeclarationService.Write.cs`, `DeclarationService.Mutations.cs`, workflow services, `Tools/GheFixtures`, and integration test setup. Capture each current validation and its user-facing error. Keep authorization checks in services even after adding database constraints so requests receive useful 4xx responses.
+2. Add read-only reconciliation queries to `Tests/Integration/PostgresSchemaTests.cs` or an operator script. Return counts and stable row identifiers for violations of confirmed rules; do not log employee names, email, or other PII. Run against a disposable database first, then a production snapshot with database-owner review.
+3. Classify rows against the compatibility rules above. Do not auto-reassign users, declarations, counterparties, or workflow owners. A blanket composite FK may reject intentional NULL/global or admin-created relationships; prove semantic compatibility before adding one.
+4. Add API-level checks to every active write path and align seed/fixture writers. Centralize the rule where multiple services share it; keep route/controller logic thin. Add a database-constraint error mapping for the named constraints so concurrent invalid writes become stable domain errors rather than generic 500s.
+5. Add a new forward-only migration after `0026_remove_local_phone_auth.sql`; never edit an applied script. Prefer composite FKs/checks for simple same-org relationships, with supporting unique keys where PostgreSQL requires them. Use `NOT VALID` followed by a separate validation migration only when it materially reduces deployment locking; review this runner's per-migration transaction and production table size before choosing the rollout. Keep global nullable cases intentional rather than relying on accidental composite-FK null semantics.
+6. If a rule cannot be represented safely with FK/check constraints, document the single authoritative service invariant and enumerate every writer. Consider a trigger only when bypassing the service boundary is a real supported path and the invariant cannot be enforced declaratively.
+7. Add direct PostgreSQL negative tests for invalid relationship pairs and positive tests for every approved null/global exception. Add API cross-org tests for list, detail, update, submit/status, workflow, file download/delete, and report/export routes. Add race coverage where a relationship can change between authorization and mutation.
+
+**Verification commands:** `dotnet test Tests/Tests.csproj -c Release --filter Category=Database`, then the full backend suite; apply the entire migration chain to a fresh PostgreSQL database and assert constraint definitions in `PostgresSchemaTests`. Shared-database verification must additionally record preflight counts, backfill/reconciliation outcomes, and validated-constraint state. Do not claim a clean compile as migration proof.
+
+**Rollback boundary:** Before production migration, preserve a restorable database snapshot. Prefer forward correction if a constraint definition is wrong. Do not drop/rewrite migration history or silently weaken constraints during rollback; coordinate application write validation with the migration rollout.
+
+**Exit criteria:** all approved invariants are enforced or explicitly owned by one service boundary; invalid direct SQL writes fail for database-enforced rules; allowed global/cross-org cases still work; no existing row is changed without a reviewed reconciliation.
+
+### Phase 2 — Shorten outbox transactions and formalize leases
+
+**Files:** `Backend/Hosting/EmailOutboxWorker.cs`, `Backend/Hosting/AttachmentCleanupWorker.cs`, outbox SQL in `Backend/Services/NotificationService.cs` and `Backend/Services/AttachmentCleanupQueue.cs`, migrations only if the existing lease columns are insufficient, and PostgreSQL integration coverage.
+
+1. Extract a small claim operation per worker. In a short transaction, select due rows with `FOR UPDATE SKIP LOCKED`, mark them `processing`, set `lockedAt` and a unique per-claim `lockedBy` token, return only the bounded work payload, and commit before touching SMTP or blob storage. The current schema has `lockedAt`/`lockedBy`; reuse those fields if they are sufficient rather than adding a lease table by default.
+2. Perform one external operation (or a deliberately bounded number) outside the transaction. Start with one-row claims to make a lease's age predictable; increase bounded concurrency only after measurement. Ensure the SMTP/Azure operation has a timeout compatible with the lease. Renew leases only if a supported operation can legitimately outlast the lease.
+3. Record success/retry/failure in a short transaction with a compare-and-set predicate on row ID, `status='processing'`, and the claim token. A stale worker must not overwrite a newer worker's state. Keep exponential retry bounds and max-attempt behavior.
+4. For blob deletion, preserve idempotency: deleting an already missing blob should complete cleanup. For email, retain and document at-least-once delivery; SMTP cannot guarantee exactly-once after a send succeeds but before the DB acknowledgement commits. Do not claim duplicates are eliminated.
+5. Make shutdown cancellation deliberate: stop claiming new rows, bound in-flight calls, and avoid using an unbounded `CancellationToken.None` unless the operation is intentionally allowed to finish after host shutdown.
+6. Add controllable fake SMTP/storage adapters or test seams to pause/fail external calls. Verify multiple workers can claim disjoint rows while one provider call is blocked; verify process failure after claim releases work after lease expiry; verify a late worker cannot update a lease it no longer owns; verify retries and terminal failure states.
+
+**Exit criteria:** no network call occurs while a database transaction is open; claims are durable and bounded; stale recovery and compare-and-set behavior pass PostgreSQL race tests; existing retry/retention/API behavior is preserved.
+
+### Phase 3 — Make worker failures observable without leaking data
+
+**Files:** both hosted workers, a small shared worker-status/health abstraction if needed, health mappings in `Backend/Program.cs`, deployment/operations docs, and worker tests.
+
+1. Replace empty catch bodies with structured logs containing worker name, safe event ID, exception type, and an allow-listed provider/SQL error code. Never log exception messages from SMTP/HIS/provider responses, message body, email address, access token, credential, or blob reference.
+2. Keep row-specific transient errors in outbox fields; use an operational error counter for batch-level failures such as database connectivity. Avoid writing a new error row to the same unavailable database.
+3. Track last successful poll, last batch completion, consecutive batch failures, pending/failed row counts, and lease recoveries. Expose aggregate health only; do not include queue payloads or user-identifying data.
+4. Preserve `/api/health` as liveness. If operations needs readiness, add a separate readiness endpoint/health check with explicit policy for disabled optional email, unavailable blob storage, and database outages. Do not make an intentionally disabled integration look unhealthy.
+5. Test disabled workers, idle queues, transient DB/provider failures, max-attempt exhaustion, recovery, and sanitized logs. Confirm an outage is visible to operators while liveness still answers.
+
+**Exit criteria:** operators can distinguish idle, degraded, and failed workers; tests prove logs/health do not expose secrets or payloads; optional integrations follow documented readiness semantics.
+
+### Phase 4 — Restore the legacy Graph/HIS sync contract
+
+**Decision first:** either (A) implement profile synchronization or (B) retire the ineffective sign-in call/marker. Do not leave a successful timestamp that implies fields were refreshed when they were not.
+
+**Option A implementation:**
+
+1. In `StaffProfileSyncService`, retain the existing identity chain: validated API `oid` must equal Graph `/me.id`; use Graph `employeeId` only to query the approved HTTPS/allow-listed HIS host. Do not match accounts by email or display name.
+2. The current SQL selects the matching `User.id` but does not compare it with `localUserId` before updating the caller's sync timestamp. Change the lookup to include the matched ID, organization, employee code, and fields approved as HIS-owned; require the matched ID to equal the authenticated `localUserId` and organization rules to match Phase 1. If it resolves to another local user, treat this as an identity conflict and do not update either account.
+3. Apply the legacy field ownership: HIS owns name, employee code, department, position, branch/organization, employment status/type, termination date, and a safely resolved manager. The application owns role, `isActive`, identity link, team membership, workflow permissions, declarations, and approval history. The old flow did not use HIS email to link accounts; retain Entra contact email unless a separately approved contract changes this.
+4. In one short DB transaction, update only approved changed fields and `staffProfileSyncedAt`; record an audit event if the regulated profile-change policy requires it. Do not hold the transaction open during Graph/HIS requests.
+5. Give optional upstream failures an explicit outcome and safe telemetry. Define whether identity mismatch blocks `/api/auth/me` or preserves login but records a sync failure. Test that policy; avoid silently returning success for mismatches.
+
+**Compatibility details:** the legacy flow used a separate delegated Graph token with `User.Read` for `/api/auth/me`, compared Graph `/me.id` with the validated API-token `oid`, and used Graph `employeeId` to query HIS. HIS host and branch-to-organization mapping were explicit allow-listed configuration. HIS no-match/incomplete/upstream failures were optional enrichment; identity mismatch or unsafe mapping remained blocking.
+
+**Verification:** contract tests for Graph object mismatch, missing employee ID, HIS timeout/redirect/invalid record, local user mismatch, org mismatch, successful changed/unchanged values, disabled feature, and token redaction. Verify SPA consent scopes match this inherited contract.
+
+### Phase 5 — Make Development logging resilient on Windows
+
+**Files:** `Backend/Program.cs`, `Backend/appsettings.Development.json`, logging configuration/tests, and local setup docs.
+
+1. Configure Development logging explicitly to use console/debug sinks without requiring write access to the Windows `.NET Runtime` Event Log source. Keep Production provider selection separate and explicit.
+2. Do not suppress the application error log wholesale. Ensure the original sanitized exception type and request ID still reach a working sink. If generic custom providers remain possible, isolate provider failure so it cannot replace the request response.
+3. Add a WebApplicationFactory test with the Development logging configuration and an intentional unhandled endpoint/test exception. Assert the response remains the sanitized JSON contract, the request ID is returned, and logging failure does not abort the connection.
+4. Re-run the `/swagger`, `/openapi/v1.json`, health, and not-found smoke checks under a standard non-elevated Windows account. Confirm 404/500 response behavior and that logs remain useful.
+
+**Exit criteria:** local Windows developers need no administrative Event Log permission; error handling retains the original failure context without returning sensitive exception data.
+
+### Phase 6 — Complete the OIDC/Entra verification boundary
+
+No weakening of the current provider validation is recommended. Extend evidence around the existing MSAL and JWT boundary instead.
+
+1. Keep separate settings for authority, issuer, API audience, allowed SPA client IDs, and required delegated API scope. Verify production values against actual signed access tokens; do not put a SPA scope URI where the API audience belongs.
+2. Add/extend automated token-boundary tests for wrong issuer/audience, invalid signature, expired token, unrecognized signing key, missing `oid`/`iat`, untrusted `azp`, missing required `scp`, JWKS/metadata timeout or malformed response, and resulting 401 versus retryable 503 behavior. Continue to assert disabled/unlinked local users and role changes are resolved from PostgreSQL.
+3. Retain MSAL Authorization Code with PKCE, library-managed `sessionStorage`, silent API token acquisition, explicit interaction-required recovery, and sign-out cleanup. Test reload, expired session, multiple cached accounts, and logout in the browser against the ASP.NET API.
+4. The legacy contract used tenant-specific `OIDC_AUTHORITY`/`OIDC_ISSUER`, API app ID as `OIDC_AUDIENCE`, SPA app ID in `OIDC_ALLOWED_CLIENT_IDS`, and exposed scope `access_as_user`; SPA scope was `api://<api-app-id>/access_as_user`. Redirect defaulted to page origin, which had to exactly match a registered URI. The only documented Graph permission was delegated `User.Read`. Verify actual registrations, redirect and post-logout URIs, audience/scope, client allowlist, consent and conditional access in staging; capture non-secret `iss`, `aud`, `azp`, `scp`, `oid`, `iat`, and expiry evidence; test disabled/unlinked accounts and key rotation; test the approved HIS hostname, TLS, redirect denial, and upstream failure behavior. These contract examples are not evidence of accepted staging/production configuration.
+5. Keep fixture results and staging Entra results in separate columns of the release record. A local JWKS provider proves token plumbing only; it does not prove tenant registration or provider consent.
+
+**Exit criteria:** automated negative token tests pass; a real staging user completes login, token renewal, API authorization, and logout; no token/secret appears in logs, browser custom storage, or API responses; downstream consent is approved.
+
+### Phase 7 — End-to-end and documentation closeout
+
+1. Exercise representative user journeys: sign in and load `/api/auth/me`; list/create/edit/submit a declaration; approve/return/resubmit; upload/download/delete an attachment; access audit history; view/export scoped reports; perform admin changes; verify failure recovery and cross-organization denials.
+2. Run the database-only suite, full .NET suite, frontend typecheck/unit/quality/build, and Playwright suite against the ASP.NET API with PostgreSQL, Azurite, and the .NET fixtures. Record exact commands and whether any tests were skipped.
+3. Verify clean PostgreSQL migration/seed/start behavior and, separately, populated-database upgrade/reconciliation. Include catalog assertions for all accepted org constraints and retained audit rows.
+4. Test multiple API instances for outbox claim exclusivity and recovery. Test live Entra/Graph/HIS and SMTP only in approved staging; do not describe local fixtures as production verification.
+5. Update `docs/ARCHITECTURE.md`, `docs/SCHEMA.md`, `docs/IDENTITY-CONTRACT.md`, `docs/HIS-PROFILE-SYNC.md`, `docs/SETUP.md`, and `docs/TEST-COVERAGE-GOAL.md` only after implementation evidence exists. Keep this audit as the active plan and mark each item implemented, verified, deferred, or blocked with evidence.
+
+**Definition of done:** all P1 findings are fixed and covered by regression tests; P2 database/sync/provider questions are resolved or explicitly accepted by their owners; shared-data migrations are reconciled and rollback boundaries documented; full CI and required staging checks are recorded; current architecture docs match the runtime.
+
+## Legacy decisions and remaining owner inputs
+
+The retired Node.js backend and its docs answer several behavior questions. Treat these as the ASP.NET compatibility contract unless an owner approves a deliberate change:
+
+- `/api/auth/me` synchronized the HIS-owned profile fields listed in Phase 4; the current timestamp-only implementation is a regression.
+- Organization semantics are in the Phase 1 matrix: scoped manager equality when both are scoped; organization-scoped department resolution; nullable global users/counterparties and unscoped declarations; exact-organization counterparty lookup; caller-derived declaration scope with admin override; and the historical HR fallback that can choose cross-organization HR. Confirm only the flagged policy choices before enforcing new database constraints.
+- Retired worker defaults were email poll 5 seconds, batch 10 (maximum 20), lease 15 minutes, five attempts, exponential retry from 30 seconds capped at one hour; attachment cleanup used poll 5 seconds, batch 10, lease 15 minutes, five attempts, retry from 5 seconds capped at six hours. Both used short claim transactions, external I/O after commit, compare-and-set completion, and sanitized structured logs. These are implementation defaults, not measured service objectives or alert thresholds.
+- Identity config was tenant/app-registration driven: API audience was the API app ID; the allowed client was the SPA app ID; exposed API scope was `access_as_user`; Graph delegated `User.Read` served profile sync. Redirect defaulted to page origin and required an exact registered URI. The old UAT HIS hostname and `BET` branch mapping were examples, not production approvals.
+- The old deployment guide used additive forward-only migrations and application/config rollback; application rollback did not require schema rollback. It recommended database backups but did not specify migration-specific table sizes, lock budget, maintenance window, RPO/RTO, or a tested restore point.
+
+The following remain deployment/owner inputs because the historical repository does not establish them:
+
+- Operations owner: production health/metrics and paging thresholds for queue age/depth, last successful poll, exhausted rows, and provider/database failures, based on service objectives and observed volumes.
+- Identity/deployment owner: accepted staging/production tenant and app IDs, exact redirect/post-logout URLs, Graph consent, HIS hosts/credentials, and branch-to-organization mappings.
+- Database/deployment owner: production table sizes and anomaly counts; acceptable lock duration; migration window; backup snapshot and restore point; and rehearsed recovery plan. Use an additive forward migration, preflight/reconcile existing rows, preserve a restorable snapshot, and verify constraints afterward. Set concrete limits from the target environment rather than inferring them from Node source.
+
+## Definition of done
+
+The audit and proposed implementation plan are complete; remediation is not. The sync behavior and tenant-pairing rules require owner decisions before their corresponding code/schema work. No schema or runtime remediation has been implemented by this audit.
