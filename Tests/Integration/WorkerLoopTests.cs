@@ -97,6 +97,7 @@ public sealed class WorkerLoopTests
             DELETE FROM "DeclarationFile";
             DELETE FROM "UploadedFile";
             DELETE FROM "Declaration";
+            DELETE FROM "User" WHERE id IN (92101, 92102);
             DELETE FROM "Department" WHERE id = 92601;
             DELETE FROM "Organization" WHERE id = 92001;
             INSERT INTO "Organization" (id, name, "shortCode", "updatedAt")
@@ -105,8 +106,12 @@ public sealed class WorkerLoopTests
             VALUES (92601, 92001, 'Marketing', now());
             INSERT INTO "User" (id, name, email, role, "teamMemberNumber", position,
                                 "organizationId", "departmentId", "updatedAt")
+            VALUES (92102, 'Loop Manager', 'loop.manager@verify.test', 'approver', 'LP-2',
+                    'Line Manager', 92001, 92601, now());
+            INSERT INTO "User" (id, name, email, role, "teamMemberNumber", position,
+                                "organizationId", "departmentId", "managerId", "updatedAt")
             VALUES (92101, 'Loop User', 'loop@verify.test', 'teamMember', 'LP-1', 'Analyst',
-                    92001, 92601, now());
+                    92001, 92601, 92102, now());
             """, connection);
         await command.ExecuteNonQueryAsync();
     }
