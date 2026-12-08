@@ -1,6 +1,6 @@
 # ASP.NET Backend Architecture Audit
 
-**Status:** Source review complete; remediation implemented (see the progress record at the end; CI evidence pending for the latest commit).  
+**Status:** Source review complete; remediation implemented and CI-verified (see the implementation record at the end; CI run 48112031795 passed the ASP.NET backend, migration-ownership, frontend, and Playwright jobs at commit `579757d9`).  
 **Reviewed:** 2026-12-08  
 **Scope:** ASP.NET host composition, API request paths, authentication and authorization, PostgreSQL schema and ownership, transaction boundaries, background workers, integrations, and the verification surface. The review applies the application-audit, database-normalization, OpenID integration, and documentation workflows.
 
