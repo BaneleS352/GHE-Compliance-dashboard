@@ -35,7 +35,12 @@ psql "$maintenance_url" -v ON_ERROR_STOP=1 -q \
   -c "CREATE DATABASE \"${target_db}\";"
 
 echo "[INFO] Restoring into the target database."
-pg_restore --no-owner --no-privileges --exit-on-error --dbname="$target_url" "$dump_file"
+# A newer pg_dump client emits settings the older server may not know
+# (PostgreSQL 17 adds `SET transaction_timeout = 0;`, rejected by 16).
+# Stream the SQL through a filter and let psql stop on the first real error.
+pg_restore --no-owner --no-privileges --file=- "$dump_file" \
+  | sed -E '/^SET transaction_timeout/d' \
+  | psql "$target_url" -v ON_ERROR_STOP=1 -q
 
 compare() {
   local description="$1"
