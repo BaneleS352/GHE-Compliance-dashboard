@@ -183,7 +183,7 @@ public sealed class WorkerOutboxTests
         var state = await ReadCleanupStateAsync(retried.Id);
         Assert.Multiple(() =>
         {
-            Assert.That(state.Status, Is.EqualTo("pending"));
+            Assert.That(state.Status, Is.EqualTo("retry"));
             Assert.That(state.Attempts, Is.EqualTo(1));
         });
     }
@@ -198,7 +198,7 @@ public sealed class WorkerOutboxTests
             INSERT INTO "EmailOutbox"
                 (event, "declarationId", "recipientEmail", subject, body, "dedupeKey",
                  status, "attemptCount", "maxAttempts", "nextAttemptAt", "lockedAt", "lockedBy", "updatedAt")
-            VALUES ('test_event', 'GHE-TEST-0001', 'worker@example.test', 'subject', 'body', $1,
+            VALUES ('managerApproval', 'GHE-TEST-0001', 'worker@example.test', 'subject', 'body', $1,
                     $2, $3, $4, $5, $6, $7, now())
             """, connection);
         command.Parameters.AddWithValue($"dedupe-{Interlocked.Increment(ref _dedupeCounter)}");

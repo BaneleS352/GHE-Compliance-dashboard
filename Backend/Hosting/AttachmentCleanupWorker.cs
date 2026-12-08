@@ -128,7 +128,8 @@ public sealed class AttachmentCleanupWorker(
             WITH due AS (
                 SELECT id
                 FROM "AttachmentCleanupOutbox"
-                WHERE status = 'pending' AND "nextAttemptAt" <= now()
+                WHERE status IN ('pending', 'retry') AND "nextAttemptAt" <= now()
+                  AND "attemptCount" < $3
                 ORDER BY "nextAttemptAt" ASC, "createdAt" ASC
                 LIMIT $2
                 FOR UPDATE SKIP LOCKED
@@ -141,6 +142,7 @@ public sealed class AttachmentCleanupWorker(
             """, connection, transaction);
         claim.Parameters.AddWithValue(claimToken);
         claim.Parameters.AddWithValue(BatchSize);
+        claim.Parameters.AddWithValue(MaxAttempts);
 
         var claimed = new List<ClaimedCleanup>();
         await using (var reader = await claim.ExecuteReaderAsync(cancellationToken))
@@ -176,12 +178,15 @@ public sealed class AttachmentCleanupWorker(
         else
         {
             // Bounded exponential backoff from 5 seconds, capped at 6 hours,
-            // computed from the pre-increment attempt count.
+            // computed from the pre-increment attempt count. Exhausted rows
+            // stay in 'retry' with attemptCount = MaxAttempts (the schema's
+            // allowed value set), so the claim predicate excludes them and
+            // they remain for reconciliation, exactly like the retired worker.
             await using var retry = new NpgsqlCommand(
                 """
                 UPDATE "AttachmentCleanupOutbox"
                 SET "attemptCount" = "attemptCount" + 1,
-                    status = CASE WHEN "attemptCount" + 1 >= $3 THEN 'failed' ELSE 'pending' END,
+                    status = 'retry',
                     "nextAttemptAt" = CASE WHEN "attemptCount" + 1 >= $3
                         THEN "nextAttemptAt"
                         ELSE now() + make_interval(secs => LEAST(21600, 5 * power(2, LEAST("attemptCount", 12)))::int)
