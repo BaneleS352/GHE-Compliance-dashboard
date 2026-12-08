@@ -86,12 +86,15 @@ public sealed class WorkerStatus(string name)
     {
         lock (_gate)
         {
+            // A failure is reported as degraded even before the first
+            // successful poll, so a worker that never starts healthy is not
+            // indistinguishable from one that has not run yet.
             var state = _disabled
                 ? "disabled"
-                : _lastSuccessfulPoll is null
-                    ? "starting"
-                    : _consecutiveFailures > 0
-                        ? "degraded"
+                : _consecutiveFailures > 0
+                    ? "degraded"
+                    : _lastSuccessfulPoll is null
+                        ? "starting"
                         : "healthy";
             return new WorkerHealthSnapshot(
                 Name, state, _lastSuccessfulPoll, _lastBatchCompleted,
