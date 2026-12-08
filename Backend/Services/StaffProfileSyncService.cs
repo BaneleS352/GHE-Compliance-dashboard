@@ -238,12 +238,23 @@ public sealed class StaffProfileSyncService(
                 return (null, true);
             }
 
-            await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
-            using var document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
-            if (!document.RootElement.TryGetProperty("success", out var success) ||
-                success.ValueKind != JsonValueKind.True ||
-                !document.RootElement.TryGetProperty("data", out var data))
+            JsonElement data;
+            try
             {
+                await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
+                using var document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
+                if (!document.RootElement.TryGetProperty("success", out var success) ||
+                    success.ValueKind != JsonValueKind.True ||
+                    !document.RootElement.TryGetProperty("data", out var parsedData))
+                {
+                    return (null, true);
+                }
+
+                data = parsedData.Clone();
+            }
+            catch (JsonException)
+            {
+                // Malformed upstream bodies are optional enrichment failures.
                 return (null, true);
             }
 

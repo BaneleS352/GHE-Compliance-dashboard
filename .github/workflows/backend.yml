@@ -107,4 +107,17 @@ jobs:
         run: dotnet test Tests/Tests.csproj -c Release --no-build --nologo --filter "FullyQualifiedName~ApiSmokeTests"
 
       - name: Integration gate — database schema and races
-        run: dotnet test Tests/Tests.csproj -c Release --no-build --nologo --filter "Category=Database"
+        run: |
+          set -o pipefail
+          dotnet test Tests/Tests.csproj -c Release --no-build --nologo --filter "Category=Database" 2>&1 | tee database-tests.log
+
+      - name: Emit database test failures as annotations
+        # This repository is private, so annotations are the only failure
+        # detail readable without signed-in logs.
+        if: failure()
+        shell: bash
+        run: |
+          grep -E "Failed |Error Message|Failed!|Expected|But was|Exception|at Tests\." database-tests.log \
+            | head -n 60 | while IFS= read -r line; do
+              echo "::error::${line:0:900}"
+            done

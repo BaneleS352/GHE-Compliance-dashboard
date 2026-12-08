@@ -322,21 +322,31 @@ public sealed class StaffProfileSyncTests
 
     private sealed class RoutingHandler(HttpResponseMessage hisResponse) : HttpMessageHandler
     {
-        protected override Task<HttpResponseMessage> SendAsync(
+        private byte[]? _hisBody;
+        private string? _hisContentType;
+
+        protected override async Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var url = request.RequestUri!.ToString();
             if (url.StartsWith("https://graph.microsoft.com/v1.0/me", StringComparison.Ordinal))
             {
-                return Task.FromResult(Json(new { id = ObjectId, employeeId = "HB-204478" }));
+                return Json(new { id = ObjectId, employeeId = "HB-204478" });
             }
 
             if (url.StartsWith("https://his.test/staff", StringComparison.Ordinal))
             {
-                return Task.FromResult(hisResponse);
+                // Each request gets a fresh response: the service may query the
+                // alternate parameter name after a no-match.
+                _hisBody ??= await hisResponse.Content.ReadAsByteArrayAsync(cancellationToken);
+                _hisContentType ??= hisResponse.Content.Headers.ContentType?.ToString() ?? "application/json";
+                return new HttpResponseMessage(hisResponse.StatusCode)
+                {
+                    Content = new ByteArrayContent(_hisBody) { Headers = { ContentType = System.Net.Http.Headers.MediaTypeHeaderValue.Parse(_hisContentType) } },
+                };
             }
 
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
         }
     }
 
