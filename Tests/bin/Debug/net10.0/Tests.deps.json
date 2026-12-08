@@ -39,6 +39,7 @@
       "Tests/1.0.0": {
         "dependencies": {
           "Backend": "1.0.0",
+          "GheFixtures": "1.0.0",
           "Microsoft.AspNetCore.Mvc.Testing": "10.0.15",
           "Microsoft.NET.Test.Sdk": "17.14.0",
           "NUnit": "4.3.2",
@@ -1219,6 +1220,20 @@
         },
         "compile": {
           "Backend.dll": {}
+        }
+      },
+      "GheFixtures/1.0.0": {
+        "dependencies": {
+          "Backend": "1.0.0"
+        },
+        "runtime": {
+          "GheFixtures.dll": {
+            "assemblyVersion": "1.0.0.0",
+            "fileVersion": "1.0.0.0"
+          }
+        },
+        "compile": {
+          "GheFixtures.dll": {}
         }
       },
       "Microsoft.AspNetCore.Antiforgery/10.0.0.0": {
@@ -3326,6 +3341,11 @@
       "hashPath": "system.memory.data.6.0.0.nupkg.sha512"
     },
     "Backend/1.0.0": {
+      "type": "project",
+      "serviceable": false,
+      "sha512": ""
+    },
+    "GheFixtures/1.0.0": {
       "type": "project",
       "serviceable": false,
       "sha512": ""
