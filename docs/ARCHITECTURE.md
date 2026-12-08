@@ -51,7 +51,7 @@ Employee-code/password/OTP local authentication is for explicitly enabled nonpro
 
 File metadata and durable cleanup work live in PostgreSQL; blob bytes are private and accessed only through authenticated API routes. `IAttachmentStorage` currently has an Azurite adapter. Production storage is undecided, and Azurite is not treated as a production durability/availability service. Choose a provider and plan opaque-reference plus pending-cleanup transition before production cutover.
 
-Email delivery and attachment cleanup run as internal `BackgroundService` workers in the API host. PostgreSQL outboxes, `FOR UPDATE SKIP LOCKED`, leases, bounded retries, and idempotent operations let multiple API instances coordinate work. Email delivery is at-least-once; SMTP remains disabled unless explicitly configured.
+Email delivery and attachment cleanup run as internal `BackgroundService` workers in the API host. PostgreSQL outboxes, `FOR UPDATE SKIP LOCKED`, leases, bounded retries, and idempotent operations let multiple API instances coordinate work. Workers claim rows and record outcomes in short transactions, perform SMTP/blob I/O between them, and complete with a compare-and-set on the claim token; `/api/health/workers` exposes aggregate worker state (never queue payloads or user data) while `/api/health` stays liveness. Email delivery is at-least-once; SMTP remains disabled unless explicitly configured.
 
 Document protection uses a packaged Python helper in the ASP.NET image. PDF/XLSX round-trip acceptance in that image remains a deployment gate. Passwords, document content, credentials, and provider error bodies must not be logged or returned.
 
