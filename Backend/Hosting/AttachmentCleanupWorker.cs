@@ -4,22 +4,25 @@ using Npgsql;
 namespace Backend.Hosting;
 
 /// <summary>
-/// Durable attachment cleanup worker ported from
-/// <c>services/attachmentCleanupWorker.ts</c>: claims due rows with
-/// `FOR UPDATE SKIP LOCKED`, recovers stale locks, deletes blobs, and records
-/// bounded exponential retries (five automatic attempts; exhausted jobs remain
-/// in PostgreSQL for reconciliation). Runs inside the API process by decision
-/// (plan §Phase 8) and is safe with multiple API instances.
+/// Durable attachment cleanup worker. A short transaction claims due rows with
+/// `FOR UPDATE SKIP LOCKED` and a per-claim token; blob deletion happens after
+/// that transaction commits; completion is a compare-and-set in a second short
+/// transaction. Stale leases are recovered, retries are bounded (five
+/// automatic attempts with exponential backoff), and exhausted jobs remain in
+/// PostgreSQL for reconciliation. Safe with multiple API instances.
 /// </summary>
 public sealed class AttachmentCleanupWorker(
     NpgsqlDataSource dataSource,
     IAttachmentStorage storage,
+    WorkerStatusRegistry statusRegistry,
     ILogger<AttachmentCleanupWorker> logger) : BackgroundService
 {
     private const int BatchSize = 10;
     private const int MaxAttempts = 5;
-    private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(30);
-    private static readonly TimeSpan LeaseTimeout = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan LeaseTimeout = TimeSpan.FromMinutes(15);
+
+    private readonly WorkerStatus _status = statusRegistry.Get("attachment-cleanup");
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -27,133 +30,181 @@ public sealed class AttachmentCleanupWorker(
         {
             try
             {
-                await ProcessBatchAsync(stoppingToken);
+                await RunCycleAsync(stoppingToken);
+                _status.RecordSuccessfulPoll(DateTimeOffset.UtcNow);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
                 break;
             }
-            catch (Exception)
+            catch (Exception exception)
             {
-                // Sanitized failure only; the outbox records authoritative state.
+                _status.RecordFailure();
+                logger.LogWarning(
+                    "Attachment cleanup worker cycle failed {ErrorCode} {ExceptionType}",
+                    SafeErrorCode(exception),
+                    exception.GetType().Name);
             }
 
-            await Task.Delay(PollInterval, stoppingToken);
+            try
+            {
+                await Task.Delay(PollInterval, stoppingToken);
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
         }
     }
 
-    private async Task ProcessBatchAsync(CancellationToken cancellationToken)
+    private async Task RunCycleAsync(CancellationToken stoppingToken)
     {
-        var connection = await dataSource.OpenConnectionAsync(cancellationToken);
-        await using var _ = connection;
-        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
-
-        const string claimSql = """
-            SELECT id, "storageReference", "attemptCount"
-            FROM "AttachmentCleanupOutbox"
-            WHERE status = 'pending' AND "nextAttemptAt" <= now()
-            ORDER BY "nextAttemptAt" ASC
-            LIMIT $1
-            FOR UPDATE SKIP LOCKED
-            """;
-        var claimed = new List<(long Id, string Reference, int Attempts)>();
-        await using (var claim = new NpgsqlCommand(claimSql, connection, transaction))
+        var recovered = await RecoverStaleLeasesAsync(stoppingToken);
+        var token = $"{Environment.MachineName}:{Environment.ProcessId}:{Guid.NewGuid():N}";
+        var claimed = await ClaimBatchAsync(token, stoppingToken);
+        if (claimed.Count == 0)
         {
-            claim.Parameters.AddWithValue(BatchSize);
-            await using var reader = await claim.ExecuteReaderAsync(cancellationToken);
-            while (await reader.ReadAsync(cancellationToken))
-            {
-                claimed.Add((reader.GetInt64(0), reader.GetString(1), reader.GetInt32(2)));
-            }
+            _status.RecordBatchCompleted(DateTimeOffset.UtcNow, 0, 0, recovered);
+            return;
         }
 
-        var workerId = Environment.MachineName + ":" + Environment.ProcessId;
-        foreach (var (id, reference, attempts) in claimed)
+        var completed = 0;
+        var failed = 0;
+        foreach (var item in claimed)
         {
-            await using (var lockRow = new NpgsqlCommand(
-                """
-                UPDATE "AttachmentCleanupOutbox"
-                SET status = 'processing', "lockedAt" = now(), "lockedBy" = $1
-                WHERE id = $2
-                """, connection, transaction))
+            if (stoppingToken.IsCancellationRequested)
             {
-                lockRow.Parameters.AddWithValue(workerId);
-                lockRow.Parameters.AddWithValue(id);
-                await lockRow.ExecuteNonQueryAsync(cancellationToken);
+                // Remaining rows keep their lease and are recovered after
+                // expiry; the in-flight delete below is allowed to finish.
+                break;
             }
 
-            var deleted = await storage.DeleteAsync(reference, CancellationToken.None);
+            var deleted = await storage.DeleteAsync(item.Reference, CancellationToken.None);
+            var recorded = await CompleteAsync(item, token, deleted, stoppingToken);
+            if (!recorded)
+            {
+                logger.LogWarning("Attachment cleanup completion skipped {ReasonCode}", "lease_lost");
+                continue;
+            }
+
             if (deleted)
             {
-                await using var success = new NpgsqlCommand(
-                    "DELETE FROM \"AttachmentCleanupOutbox\" WHERE id = $1", connection, transaction);
-                success.Parameters.AddWithValue(id);
-                await success.ExecuteNonQueryAsync(cancellationToken);
-                logger.LogInformation("Attachment cleanup succeeded (opaque reference reconciled).");
+                completed++;
             }
             else
             {
-                await ScheduleRetryAsync(connection, transaction, id, attempts + 1, cancellationToken);
+                failed++;
+            }
+        }
+
+        _status.RecordBatchCompleted(DateTimeOffset.UtcNow, completed, failed, recovered);
+    }
+
+    private async Task<long> RecoverStaleLeasesAsync(CancellationToken cancellationToken)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var recover = new NpgsqlCommand(
+            """
+            UPDATE "AttachmentCleanupOutbox"
+            SET status = 'pending', "lockedAt" = NULL, "lockedBy" = NULL, "updatedAt" = now()
+            WHERE status = 'processing' AND "lockedAt" < now() - $1
+            """, connection);
+        recover.Parameters.AddWithValue(LeaseTimeout);
+        var recovered = await recover.ExecuteNonQueryAsync(cancellationToken);
+        if (recovered > 0)
+        {
+            logger.LogWarning("Recovered {Count} stale attachment cleanup leases.", recovered);
+        }
+
+        return recovered;
+    }
+
+    internal async Task<List<ClaimedCleanup>> ClaimBatchAsync(string claimToken, CancellationToken cancellationToken)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        await using var claim = new NpgsqlCommand(
+            """
+            WITH due AS (
+                SELECT id
+                FROM "AttachmentCleanupOutbox"
+                WHERE status = 'pending' AND "nextAttemptAt" <= now()
+                ORDER BY "nextAttemptAt" ASC, "createdAt" ASC
+                LIMIT $2
+                FOR UPDATE SKIP LOCKED
+            )
+            UPDATE "AttachmentCleanupOutbox" o
+            SET status = 'processing', "lockedAt" = now(), "lockedBy" = $1, "updatedAt" = now()
+            FROM due
+            WHERE o.id = due.id
+            RETURNING o.id, o."storageReference"
+            """, connection, transaction);
+        claim.Parameters.AddWithValue(claimToken);
+        claim.Parameters.AddWithValue(BatchSize);
+
+        var claimed = new List<ClaimedCleanup>();
+        await using (var reader = await claim.ExecuteReaderAsync(cancellationToken))
+        {
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                claimed.Add(new ClaimedCleanup(reader.GetInt64(0), reader.GetString(1)));
             }
         }
 
         await transaction.CommitAsync(cancellationToken);
-
-        // Stale-lock recovery happens outside the claim transaction so a
-        // crashed worker's leases are reclaimed after the lease window.
-        await using (var recover = new NpgsqlCommand(
-            """
-            UPDATE "AttachmentCleanupOutbox"
-            SET status = 'pending', "lockedAt" = NULL, "lockedBy" = NULL
-            WHERE status = 'processing' AND "lockedAt" < now() - $1
-            """, connection))
-        {
-            recover.Parameters.AddWithValue(LeaseTimeout);
-            var recovered = await recover.ExecuteNonQueryAsync(CancellationToken.None);
-            if (recovered > 0)
-            {
-                logger.LogWarning("Recovered {Count} stale attachment cleanup leases.", recovered);
-            }
-        }
+        return claimed;
     }
 
-    private static async Task ScheduleRetryAsync(
-        NpgsqlConnection connection, NpgsqlTransaction transaction, long id, int attempt,
-        CancellationToken cancellationToken)
+    internal async Task<bool> CompleteAsync(
+        ClaimedCleanup item, string claimToken, bool deleted, CancellationToken cancellationToken)
     {
-        if (attempt >= MaxAttempts)
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+
+        int affected;
+        if (deleted)
         {
-            await using var fail = new NpgsqlCommand(
+            await using var success = new NpgsqlCommand(
+                """
+                DELETE FROM "AttachmentCleanupOutbox"
+                WHERE id = $1 AND status = 'processing' AND "lockedBy" = $2
+                """, connection, transaction);
+            success.Parameters.AddWithValue(item.Id);
+            success.Parameters.AddWithValue(claimToken);
+            affected = await success.ExecuteNonQueryAsync(cancellationToken);
+        }
+        else
+        {
+            // Bounded exponential backoff from 5 seconds, capped at 6 hours,
+            // computed from the pre-increment attempt count.
+            await using var retry = new NpgsqlCommand(
                 """
                 UPDATE "AttachmentCleanupOutbox"
-                SET status = 'failed', "lastErrorCode" = 'max_attempts_exhausted',
-                    "lockedAt" = NULL, "lockedBy" = NULL
-                WHERE id = $1
+                SET "attemptCount" = "attemptCount" + 1,
+                    status = CASE WHEN "attemptCount" + 1 >= $3 THEN 'failed' ELSE 'pending' END,
+                    "nextAttemptAt" = CASE WHEN "attemptCount" + 1 >= $3
+                        THEN "nextAttemptAt"
+                        ELSE now() + make_interval(secs => LEAST(21600, 5 * power(2, LEAST("attemptCount", 12)))::int)
+                    END,
+                    "lastErrorCode" = 'blob_delete_failed',
+                    "lockedAt" = NULL, "lockedBy" = NULL, "updatedAt" = now()
+                WHERE id = $1 AND status = 'processing' AND "lockedBy" = $2
                 """, connection, transaction);
-            fail.Parameters.AddWithValue(id);
-            await fail.ExecuteNonQueryAsync(cancellationToken);
-            return;
+            retry.Parameters.AddWithValue(item.Id);
+            retry.Parameters.AddWithValue(claimToken);
+            retry.Parameters.AddWithValue(MaxAttempts);
+            affected = await retry.ExecuteNonQueryAsync(cancellationToken);
         }
 
-        // Bounded exponential backoff: 30s * 2^(attempt-1), capped at 1 hour.
-        var backoff = TimeSpan.FromSeconds(30 * Math.Pow(2, Math.Min(attempt - 1, 7)));
-        if (backoff > TimeSpan.FromHours(1))
-        {
-            backoff = TimeSpan.FromHours(1);
-        }
-
-        await using var retry = new NpgsqlCommand(
-            """
-            UPDATE "AttachmentCleanupOutbox"
-            SET status = 'pending', "attemptCount" = $1,
-                "nextAttemptAt" = now() + make_interval(secs => $2),
-                "lastErrorCode" = 'blob_delete_failed',
-                "lockedAt" = NULL, "lockedBy" = NULL
-            WHERE id = $3
-            """, connection, transaction);
-        retry.Parameters.AddWithValue(attempt);
-        retry.Parameters.AddWithValue(backoff.TotalSeconds);
-        retry.Parameters.AddWithValue(id);
-        await retry.ExecuteNonQueryAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return affected == 1;
     }
+
+    private static string SafeErrorCode(Exception exception) => exception switch
+    {
+        NpgsqlException { SqlState: { Length: > 0 } sqlState } => sqlState,
+        _ => exception.GetType().Name,
+    };
 }
+
+internal sealed record ClaimedCleanup(long Id, string Reference);

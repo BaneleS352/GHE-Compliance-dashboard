@@ -14,6 +14,25 @@ var hostArgs = migrationJobRequested
     : args;
 var builder = WebApplication.CreateBuilder(hostArgs);
 
+// Explicit provider selection: Development must not require write access to
+// the Windows ".NET Runtime" Event Log source, and provider failures must not
+// obscure request failures. Production keeps console output plus the Windows
+// Event Log when the OS provides it.
+builder.Logging.ClearProviders();
+if (builder.Environment.IsDevelopment())
+{
+    builder.Logging.AddSimpleConsole();
+    builder.Logging.AddDebug();
+}
+else
+{
+    builder.Logging.AddConsole();
+    if (OperatingSystem.IsWindows())
+    {
+        builder.Logging.AddEventLog();
+    }
+}
+
 if (migrationJobRequested)
 {
     builder.Services.AddPostgresDataSource(builder.Configuration, builder.Environment, isRequired: true);
@@ -59,6 +78,8 @@ builder.Services.AddHttpContextAccessor();
 builder.Services.AddHttpClient();
 
 builder.Services.AddSingleton<SmtpEmailSender>();
+builder.Services.AddSingleton<IEmailSender>(sp => sp.GetRequiredService<SmtpEmailSender>());
+builder.Services.AddSingleton<WorkerStatusRegistry>();
 builder.Services.AddAttachmentStorage(builder.Configuration, builder.Environment);
 if (AttachmentStorageRegistration.IsPostgresConfigured(builder.Configuration))
 {
@@ -194,6 +215,12 @@ app.MapGet("/api/health", () => Results.Ok(new
     status = "ok",
     timestamp = DateTimeOffset.UtcNow,
 })).AllowAnonymous();
+
+// Aggregate worker health (no queue payloads, addresses, or storage
+// references). Liveness stays at /api/health; this endpoint lets operators
+// distinguish idle, degraded, and disabled background workers.
+app.MapGet("/api/health/workers", (WorkerStatusRegistry registry) =>
+    Results.Ok(new { workers = registry.Snapshot() })).AllowAnonymous();
 
 app.MapControllers();
 RequestDelegate notFoundHandler = async context =>

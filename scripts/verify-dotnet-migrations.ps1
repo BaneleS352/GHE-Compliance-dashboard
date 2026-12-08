@@ -69,7 +69,7 @@ Write-Output "applied $applied scripts successfully (ledger updated in each tran
 # Catalog verification.
 $queries = [ordered]@{
     "ledger rows finished" = 'SELECT COUNT(*) FROM public."_prisma_migrations" WHERE "finished_at" IS NOT NULL AND "rolled_back_at" IS NULL;'
-    "latest migration recorded" = 'SELECT COUNT(*) FROM public."_prisma_migrations" WHERE "migration_name" = ''0026_remove_local_phone_auth'' AND "finished_at" IS NOT NULL;'
+    "latest migration recorded" = 'SELECT COUNT(*) FROM public."_prisma_migrations" WHERE "migration_name" = ''0027_organization_integrity'' AND "finished_at" IS NOT NULL;'
     "core tables" = 'SELECT COUNT(*) FROM (SELECT to_regclass(t.reg) FROM (VALUES (''public."User"''),(''public."Declaration"''),(''public."EmailOutbox"''),(''public."AttachmentCleanupOutbox"''),(''public."WorkflowInstanceStep"''),(''public."DeclarationAuditEvent"''),(''public."SystemConfig"''),(''public."ApprovalOption"'')) AS t(reg) WHERE to_regclass(t.reg) IS NOT NULL) s;'
     "reporting views" = 'SELECT COUNT(*) FROM (SELECT to_regclass(t.reg) FROM (VALUES (''public.v_declaration_status_summary''),(''public.v_declarations_monthly''),(''public.v_declaration_type_breakdown''),(''public.v_workflow_current_step''),(''public.v_workflow_step_sla''),(''public.v_counterparty_concentration''),(''public.v_high_value_declarations'')) AS t(reg) WHERE to_regclass(t.reg) IS NOT NULL) s;'
     "audit trigger function" = 'SELECT COUNT(*) FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname=''public'' AND p.proname=''reject_declaration_audit_mutation'';'

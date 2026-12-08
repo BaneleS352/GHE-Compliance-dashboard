@@ -10,7 +10,7 @@ namespace Backend.Hosting;
 /// be disabled, credentials are never logged, and message contents stay out
 /// of logs/telemetry.
 /// </summary>
-public sealed class SmtpEmailSender(IConfiguration configuration)
+public sealed class SmtpEmailSender(IConfiguration configuration) : IEmailSender
 {
     public bool Enabled =>
         !string.IsNullOrWhiteSpace(configuration["SMTP_HOST"]) &&
@@ -67,173 +67,220 @@ public sealed class SmtpEmailSender(IConfiguration configuration)
 }
 
 /// <summary>
-/// Durable email outbox worker ported from <c>services/emailOutboxWorker.ts</c>:
-/// claims due rows with `FOR UPDATE SKIP LOCKED`, locks/recovers stale
-/// processing rows, delivers through SMTP, and records sent/retry/failed
-/// state with bounded exponential backoff. Delivery is at-least-once.
+/// Durable email outbox worker. Claim, external send, and completion are
+/// three separate steps: the claim and the completion each run in a short
+/// transaction that ends before/after the SMTP call, so a slow provider never
+/// holds row locks or a pooled connection. Leases are recovered after expiry,
+/// and completion is a compare-and-set on the claim token so a stale worker
+/// cannot overwrite a newer claim. Delivery is at-least-once (SMTP cannot be
+/// exactly-once across a send/acknowledge boundary).
 /// </summary>
 public sealed class EmailOutboxWorker(
     NpgsqlDataSource dataSource,
-    SmtpEmailSender sender,
+    IEmailSender sender,
+    WorkerStatusRegistry statusRegistry,
     ILogger<EmailOutboxWorker> logger) : BackgroundService
 {
-    private const int BatchSize = 20;
-    private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(15);
-    private static readonly TimeSpan LeaseTimeout = TimeSpan.FromMinutes(5);
+    private const int BatchSize = 10;
+    private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan LeaseTimeout = TimeSpan.FromMinutes(15);
+
+    private readonly WorkerStatus _status = statusRegistry.Get("email-outbox");
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        if (!sender.Enabled)
+        {
+            _status.RecordDisabled();
+            return;
+        }
+
         while (!stoppingToken.IsCancellationRequested)
         {
             try
             {
-                if (sender.Enabled)
-                {
-                    await ProcessBatchAsync(stoppingToken);
-                }
+                await RunCycleAsync(stoppingToken);
+                _status.RecordSuccessfulPoll(DateTimeOffset.UtcNow);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
                 break;
             }
-            catch (Exception)
+            catch (Exception exception)
             {
-                // Sanitized failure only.
+                _status.RecordFailure();
+                logger.LogWarning(
+                    "Email outbox worker cycle failed {ErrorCode} {ExceptionType}",
+                    SafeErrorCode(exception),
+                    exception.GetType().Name);
             }
 
-            await Task.Delay(PollInterval, stoppingToken);
+            try
+            {
+                await Task.Delay(PollInterval, stoppingToken);
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
         }
     }
 
-    private async Task ProcessBatchAsync(CancellationToken cancellationToken)
+    private async Task RunCycleAsync(CancellationToken stoppingToken)
     {
-        var connection = await dataSource.OpenConnectionAsync(cancellationToken);
-        await using var _ = connection;
-        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
-
-        const string claimSql = """
-            SELECT id, "recipientEmail", subject, body, "attemptCount"
-            FROM "EmailOutbox"
-            WHERE status = 'pending' AND "nextAttemptAt" <= now()
-            ORDER BY "nextAttemptAt" ASC, "createdAt" ASC
-            LIMIT $1
-            FOR UPDATE SKIP LOCKED
-            """;
-        var claimed = new List<(long Id, string Email, string Subject, string Body, int Attempts)>();
-        await using (var claim = new NpgsqlCommand(claimSql, connection, transaction))
+        var recovered = await RecoverStaleLeasesAsync(stoppingToken);
+        var token = $"{Environment.MachineName}:{Environment.ProcessId}:{Guid.NewGuid():N}";
+        var claimed = await ClaimBatchAsync(token, stoppingToken);
+        if (claimed.Count == 0)
         {
-            claim.Parameters.AddWithValue(BatchSize);
-            await using var reader = await claim.ExecuteReaderAsync(cancellationToken);
-            while (await reader.ReadAsync(cancellationToken))
-            {
-                claimed.Add((
-                    reader.GetInt64(0),
-                    reader.GetString(1),
-                    reader.GetString(2),
-                    reader.GetString(3),
-                    reader.GetInt32(4)));
-            }
+            _status.RecordBatchCompleted(DateTimeOffset.UtcNow, 0, 0, recovered);
+            return;
         }
 
-        var workerId = Environment.MachineName + ":" + Environment.ProcessId;
-        foreach (var (id, email, subject, body, attempts) in claimed)
+        var completed = 0;
+        var failed = 0;
+        foreach (var item in claimed)
         {
-            await using (var lockRow = new NpgsqlCommand(
-                """
-                UPDATE "EmailOutbox"
-                SET status = 'processing', "lockedAt" = now(), "lockedBy" = $1
-                WHERE id = $2
-                """, connection, transaction))
+            if (stoppingToken.IsCancellationRequested)
             {
-                lockRow.Parameters.AddWithValue(workerId);
-                lockRow.Parameters.AddWithValue(id);
-                await lockRow.ExecuteNonQueryAsync(cancellationToken);
+                // Stop starting new sends; the remaining rows keep their lease
+                // and are recovered after expiry. An in-flight send below is
+                // deliberately allowed to finish (bounded by the SMTP timeout).
+                break;
             }
 
-            var errorCode = await sender.SendAsync(email, subject, body, CancellationToken.None);
+            var errorCode = await sender.SendAsync(
+                item.Email, item.Subject, item.Body, CancellationToken.None);
+            var recorded = await CompleteAsync(item, token, errorCode, stoppingToken);
+            if (!recorded)
+            {
+                // Lease lost (recovered elsewhere): never overwrite newer state.
+                logger.LogWarning("Email outbox completion skipped {ReasonCode}", "lease_lost");
+                continue;
+            }
+
             if (errorCode is null)
             {
-                await using var success = new NpgsqlCommand(
-                    """
-                    UPDATE "EmailOutbox"
-                    SET status = 'sent', "sentAt" = now(), "lockedAt" = NULL, "lockedBy" = NULL,
-                        "lastErrorCode" = NULL
-                    WHERE id = $1
-                    """, connection, transaction);
-                success.Parameters.AddWithValue(id);
-                await success.ExecuteNonQueryAsync(cancellationToken);
+                completed++;
             }
             else
             {
-                await ScheduleRetryAsync(connection, transaction, id, attempts + 1, errorCode, cancellationToken);
+                failed++;
+            }
+        }
+
+        _status.RecordBatchCompleted(DateTimeOffset.UtcNow, completed, failed, recovered);
+    }
+
+    internal async Task<long> RecoverStaleLeasesAsync(CancellationToken cancellationToken)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var recover = new NpgsqlCommand(
+            """
+            UPDATE "EmailOutbox"
+            SET status = 'pending', "lockedAt" = NULL, "lockedBy" = NULL, "updatedAt" = now()
+            WHERE status = 'processing' AND "lockedAt" < now() - $1
+            """, connection);
+        recover.Parameters.AddWithValue(LeaseTimeout);
+        var recovered = await recover.ExecuteNonQueryAsync(cancellationToken);
+        if (recovered > 0)
+        {
+            logger.LogWarning("Recovered {Count} stale email outbox leases.", recovered);
+        }
+
+        return recovered;
+    }
+
+    internal async Task<List<ClaimedEmail>> ClaimBatchAsync(string claimToken, CancellationToken cancellationToken)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        await using var claim = new NpgsqlCommand(
+            """
+            WITH due AS (
+                SELECT id
+                FROM "EmailOutbox"
+                WHERE status = 'pending' AND "nextAttemptAt" <= now()
+                ORDER BY "nextAttemptAt" ASC, "createdAt" ASC
+                LIMIT $2
+                FOR UPDATE SKIP LOCKED
+            )
+            UPDATE "EmailOutbox" o
+            SET status = 'processing', "lockedAt" = now(), "lockedBy" = $1, "updatedAt" = now()
+            FROM due
+            WHERE o.id = due.id
+            RETURNING o.id, o."recipientEmail", o.subject, o.body, o."attemptCount", o."maxAttempts"
+            """, connection, transaction);
+        claim.Parameters.AddWithValue(claimToken);
+        claim.Parameters.AddWithValue(BatchSize);
+
+        var claimed = new List<ClaimedEmail>();
+        await using (var reader = await claim.ExecuteReaderAsync(cancellationToken))
+        {
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                claimed.Add(new ClaimedEmail(
+                    reader.GetInt64(0),
+                    reader.GetString(1),
+                    reader.GetString(2),
+                    reader.GetString(3)));
             }
         }
 
         await transaction.CommitAsync(cancellationToken);
-
-        // Recover stale leases from crashed workers.
-        await using (var recover = new NpgsqlCommand(
-            """
-            UPDATE "EmailOutbox"
-            SET status = 'pending', "lockedAt" = NULL, "lockedBy" = NULL
-            WHERE status = 'processing' AND "lockedAt" < now() - $1
-            """, connection))
-        {
-            recover.Parameters.AddWithValue(LeaseTimeout);
-            var recovered = await recover.ExecuteNonQueryAsync(CancellationToken.None);
-            if (recovered > 0)
-            {
-                logger.LogWarning("Recovered {Count} stale email outbox leases.", recovered);
-            }
-        }
+        return claimed;
     }
 
-    private static async Task ScheduleRetryAsync(
-        NpgsqlConnection connection, NpgsqlTransaction transaction, long id, int attempt,
-        string errorCode, CancellationToken cancellationToken)
+    internal async Task<bool> CompleteAsync(
+        ClaimedEmail item, string claimToken, string? errorCode, CancellationToken cancellationToken)
     {
-        var maxAttempts = 5;
-        await using (var readMax = new NpgsqlCommand(
-            "SELECT \"maxAttempts\" FROM \"EmailOutbox\" WHERE id = $1", connection, transaction))
-        {
-            readMax.Parameters.AddWithValue(id);
-            maxAttempts = (await readMax.ExecuteScalarAsync(cancellationToken) as int?) ?? 5;
-        }
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
 
-        if (attempt >= maxAttempts)
+        int affected;
+        if (errorCode is null)
         {
-            await using var fail = new NpgsqlCommand(
+            await using var success = new NpgsqlCommand(
                 """
                 UPDATE "EmailOutbox"
-                SET status = 'failed', "lastErrorCode" = $1,
-                    "lockedAt" = NULL, "lockedBy" = NULL
-                WHERE id = $2
+                SET status = 'sent', "sentAt" = now(), "lockedAt" = NULL, "lockedBy" = NULL,
+                    "lastErrorCode" = NULL, "updatedAt" = now()
+                WHERE id = $1 AND status = 'processing' AND "lockedBy" = $2
                 """, connection, transaction);
-            fail.Parameters.AddWithValue(errorCode);
-            fail.Parameters.AddWithValue(id);
-            await fail.ExecuteNonQueryAsync(cancellationToken);
-            return;
+            success.Parameters.AddWithValue(item.Id);
+            success.Parameters.AddWithValue(claimToken);
+            affected = await success.ExecuteNonQueryAsync(cancellationToken);
         }
-
-        var backoff = TimeSpan.FromSeconds(30 * Math.Pow(2, Math.Min(attempt - 1, 7)));
-        if (backoff > TimeSpan.FromHours(1))
+        else
         {
-            backoff = TimeSpan.FromHours(1);
+            await using var retry = new NpgsqlCommand(
+                """
+                UPDATE "EmailOutbox"
+                SET "attemptCount" = "attemptCount" + 1,
+                    status = CASE WHEN "attemptCount" + 1 >= "maxAttempts" THEN 'failed' ELSE 'pending' END,
+                    "nextAttemptAt" = CASE WHEN "attemptCount" + 1 >= "maxAttempts"
+                        THEN "nextAttemptAt"
+                        ELSE now() + make_interval(secs => LEAST(3600, 30 * power(2, LEAST("attemptCount", 7)))::int)
+                    END,
+                    "lastErrorCode" = $3,
+                    "lockedAt" = NULL, "lockedBy" = NULL, "updatedAt" = now()
+                WHERE id = $1 AND status = 'processing' AND "lockedBy" = $2
+                """, connection, transaction);
+            retry.Parameters.AddWithValue(item.Id);
+            retry.Parameters.AddWithValue(claimToken);
+            retry.Parameters.AddWithValue(errorCode);
+            affected = await retry.ExecuteNonQueryAsync(cancellationToken);
         }
 
-        await using var retry = new NpgsqlCommand(
-            """
-            UPDATE "EmailOutbox"
-            SET status = 'pending', "attemptCount" = $1,
-                "nextAttemptAt" = now() + make_interval(secs => $2),
-                "lastErrorCode" = $3,
-                "lockedAt" = NULL, "lockedBy" = NULL
-            WHERE id = $4
-            """, connection, transaction);
-        retry.Parameters.AddWithValue(attempt);
-        retry.Parameters.AddWithValue(backoff.TotalSeconds);
-        retry.Parameters.AddWithValue(errorCode);
-        retry.Parameters.AddWithValue(id);
-        await retry.ExecuteNonQueryAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return affected == 1;
     }
+
+    private static string SafeErrorCode(Exception exception) => exception switch
+    {
+        NpgsqlException { SqlState: { Length: > 0 } sqlState } => sqlState,
+        _ => exception.GetType().Name,
+    };
 }
+
+internal sealed record ClaimedEmail(long Id, string Email, string Subject, string Body);

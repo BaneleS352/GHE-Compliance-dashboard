@@ -88,9 +88,10 @@ jobs:
       - name: Assert migration ledger remains complete
         shell: bash
         run: |
+          expected=$(ls Backend/Database/Migrations/*.sql | wc -l)
           applied=$(psql "postgresql://ghe_user:ghe_password@localhost:5432/ghe_prisma_adoption" -v ON_ERROR_STOP=1 -Atqc 'SELECT count(*) FROM public."_prisma_migrations" WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL')
           unresolved=$(psql "postgresql://ghe_user:ghe_password@localhost:5432/ghe_prisma_adoption" -v ON_ERROR_STOP=1 -Atqc 'SELECT count(*) FROM public."_prisma_migrations" WHERE finished_at IS NULL AND rolled_back_at IS NULL')
-          test "$applied" = "30"
+          test "$applied" = "$expected"
           test "$unresolved" = "0"
 
       - name: Unit gate — scrypt vector (Node compatibility)

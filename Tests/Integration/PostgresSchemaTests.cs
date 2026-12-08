@@ -1,4 +1,4 @@
-﻿using Backend.Database;
+using Backend.Database;
 using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 
@@ -166,7 +166,7 @@ public sealed class PostgresSchemaTests
             ("ledger rows are complete",
                 "SELECT COUNT(*) FROM public.\"_prisma_migrations\" WHERE \"finished_at\" IS NOT NULL AND \"rolled_back_at\" IS NULL"),
             ("ledger records the latest migration",
-                "SELECT COUNT(*) FROM public.\"_prisma_migrations\" WHERE \"migration_name\" = '0026_remove_local_phone_auth' AND \"finished_at\" IS NOT NULL"),
+                "SELECT COUNT(*) FROM public.\"_prisma_migrations\" WHERE \"migration_name\" = '0027_organization_integrity' AND \"finished_at\" IS NOT NULL"),
             ("User table exists", "SELECT to_regclass('public.\"User\"') IS NOT NULL"),
             ("Declaration table exists", "SELECT to_regclass('public.\"Declaration\"') IS NOT NULL"),
             ("EmailOutbox table exists", "SELECT to_regclass('public.\"EmailOutbox\"') IS NOT NULL"),
@@ -240,7 +240,7 @@ public sealed class PostgresSchemaTests
         await using var latest = new NpgsqlCommand(
             """
             SELECT COUNT(*) FROM public."_prisma_migrations"
-            WHERE "migration_name" = '0026_remove_local_phone_auth' AND "finished_at" IS NOT NULL
+            WHERE "migration_name" = '0027_organization_integrity' AND "finished_at" IS NOT NULL
             """, connection);
         Assert.That(await latest.ExecuteScalarAsync(), Is.EqualTo(1L));
     }
@@ -400,5 +400,74 @@ public sealed class PostgresSchemaTests
         await using var connection = await dataSource.OpenConnectionAsync();
         await using var command = new NpgsqlCommand(sql, connection);
         return await command.ExecuteScalarAsync();
+    }
+
+    [Test]
+    public async Task Organization_integrity_constraints_reject_invalid_direct_writes()
+    {
+        if (_clusterIgnored)
+        {
+            Assert.Ignore(_ignoreReason);
+        }
+
+        var dataSource = NpgsqlDataSource.Create(FreshUrl!);
+        await using var _ = dataSource;
+        await PostgresMigrationRunner.RunAsync(dataSource, NullLogger.Instance, CancellationToken.None);
+
+        await using var connection = await dataSource.OpenConnectionAsync();
+        await using (var fixture = new NpgsqlCommand("""
+            INSERT INTO "Organization" (id, name, "shortCode", "updatedAt")
+            VALUES (99001, 'Integrity Org A', 'IOA', now()), (99002, 'Integrity Org B', 'IOB', now())
+            ON CONFLICT (id) DO NOTHING;
+            INSERT INTO "Department" (id, "organizationId", name, "updatedAt")
+            VALUES (99101, 99001, 'Integrity Dept A', now()), (99102, 99002, 'Integrity Dept B', now())
+            ON CONFLICT (id) DO NOTHING;
+            INSERT INTO "User" (id, name, email, role, "teamMemberNumber", position, "organizationId", "departmentId", "updatedAt")
+            VALUES (99201, 'Integrity A', 'integrity.a@verify.test', 'teamMember', 'IA-1', 'Analyst', 99001, 99101, now()),
+                   (99202, 'Integrity B', 'integrity.b@verify.test', 'teamMember', 'IB-2', 'Analyst', 99002, 99102, now()),
+                   (99203, 'Integrity Global', 'integrity.g@verify.test', 'approver', 'IG-3', 'HR', NULL, NULL, now())
+            ON CONFLICT (id) DO NOTHING;
+            """, connection))
+        {
+            await fixture.ExecuteNonQueryAsync();
+        }
+
+        // Department must belong to the user's organization.
+        var wrongDepartment = Assert.ThrowsAsync<PostgresException>(async () =>
+        {
+            await using var command = new NpgsqlCommand("""
+                INSERT INTO "User" (id, name, email, role, "teamMemberNumber", position, "organizationId", "departmentId", "updatedAt")
+                VALUES (99204, 'Integrity Wrong Dept', 'integrity.wd@verify.test', 'teamMember', 'IWD-4', 'Analyst', 99001, 99102, now())
+                """, connection);
+            await command.ExecuteNonQueryAsync();
+        });
+        Assert.That(wrongDepartment!.ConstraintName, Is.EqualTo("User_departmentId_organizationId_fkey"));
+
+        // A global user cannot link an organization-scoped department.
+        var globalDepartment = Assert.ThrowsAsync<PostgresException>(async () =>
+        {
+            await using var command = new NpgsqlCommand("""
+                INSERT INTO "User" (id, name, email, role, "teamMemberNumber", position, "organizationId", "departmentId", "updatedAt")
+                VALUES (99205, 'Integrity Global Dept', 'integrity.gd@verify.test', 'teamMember', 'IGD-5', 'Analyst', NULL, 99101, now())
+                """, connection);
+            await command.ExecuteNonQueryAsync();
+        });
+        Assert.That(globalDepartment!.ConstraintName, Is.EqualTo("User_global_department_check"));
+
+        // Manager organization must match when both are scoped.
+        var crossOrganizationManager = Assert.ThrowsAsync<PostgresException>(async () =>
+        {
+            await using var command = new NpgsqlCommand(
+                """UPDATE "User" SET "managerId" = 99202 WHERE id = 99201""", connection);
+            await command.ExecuteNonQueryAsync();
+        });
+        Assert.That(crossOrganizationManager!.ConstraintName, Is.EqualTo("User_manager_organization_check"));
+
+        // A global manager remains allowed for a scoped user.
+        await using (var allowed = new NpgsqlCommand(
+            """UPDATE "User" SET "managerId" = 99203 WHERE id = 99201""", connection))
+        {
+            Assert.That(await allowed.ExecuteNonQueryAsync(), Is.EqualTo(1));
+        }
     }
 }
