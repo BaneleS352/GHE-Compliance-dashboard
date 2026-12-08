@@ -149,11 +149,21 @@ public sealed class WorkerLoopTests
         Assert.That(await OutboxReferencesAsync(), Is.EquivalentTo(new[] { reference }),
             "deleting a draft must durably enqueue blob cleanup");
 
+        // The hosted worker performs the blob delete and clears the row.
         var storage = new FakeStorage();
         var worker = CleanupWorker(storage);
-        var claimed = await worker.ClaimBatchAsync("cleanup-worker", CancellationToken.None);
-        Assert.That(claimed, Has.Count.EqualTo(1));
-        Assert.That(await worker.CompleteAsync(claimed[0], "cleanup-worker", deleted: true, CancellationToken.None), Is.True);
+        await worker.StartAsync(CancellationToken.None);
+        try
+        {
+            await WaitUntilAsync(
+                async () => storage.Deleted.Contains(reference) &&
+                    await CountAsync("""SELECT count(*) FROM "AttachmentCleanupOutbox" """) == 0,
+                TimeSpan.FromSeconds(20));
+        }
+        finally
+        {
+            await worker.StopAsync(CancellationToken.None);
+        }
 
         var remaining = await OutboxReferencesAsync();
         Assert.Multiple(() =>
@@ -436,6 +446,22 @@ public sealed class WorkerLoopTests
         while (DateTime.UtcNow < deadline)
         {
             if (condition())
+            {
+                return;
+            }
+
+            await Task.Delay(100);
+        }
+
+        Assert.Fail($"condition not met within {timeout.TotalSeconds:0}s");
+    }
+
+    private static async Task WaitUntilAsync(Func<Task<bool>> condition, TimeSpan timeout)
+    {
+        var deadline = DateTime.UtcNow + timeout;
+        while (DateTime.UtcNow < deadline)
+        {
+            if (await condition())
             {
                 return;
             }
