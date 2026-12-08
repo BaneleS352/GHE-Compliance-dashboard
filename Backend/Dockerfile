@@ -29,8 +29,8 @@ COPY --from=publish /app/publish .
 # ships without an HTTP client binary). The pinned Python sidecar powers
 # password-protected export documents (plan §Phase 7/§Stage 2); its pinned
 # dependencies ride with the image so the deployed endpoint works. The
-# sidecar lives inside the Backend build context (Docker cannot COPY paths
-# outside the context); it is a provenance copy of the Node script.
+# helper lives inside the Backend build context, so it can be copied into the
+# final image without introducing a Node runtime dependency.
 USER root
 RUN apt-get update \
     && apt-get install -y --no-install-recommends curl python3 python3-pip \
@@ -41,8 +41,7 @@ RUN python3 -m pip install --no-cache-dir --break-system-packages \
         --requirement /app/protect-requirements.txt \
     && rm /app/protect-requirements.txt
 USER $APP_UID
-# Keep the external port 3001 stable across the Node → ASP.NET cutover
-# (plan §Phase 1 deployment seam).
+# Keep the API's published container port stable for the SPA proxy and Compose.
 ENV ASPNETCORE_HTTP_PORTS=3001
 ENV GHE_PROTECT_PYTHON=/usr/bin/python3
 ENV GHE_PROTECT_SCRIPT=/app/protect_document.py

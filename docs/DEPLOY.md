@@ -2,15 +2,15 @@
 
 ## Readiness status
 
-The current API implementation and Compose `backend` are ASP.NET. The production attachment-storage provider, hosting/network/support environment, Prisma-migrated database adoption evidence, full API parity, performance benchmark, and backup/restore cutover rehearsal remain open. The checked-in Azurite configuration is suitable for local and controlled testing, not a production durability/availability commitment. Do not treat this guide as production approval until the open gates in [the migration plan](ASP.NET-MIGRATION-PLAN.md) are closed.
+The ASP.NET API is the only backend, and the Node backend plus its CI/runtime dependencies have been retired. The Compose stack is for local and controlled testing. Production storage, target hosting/network controls, staging Entra/Graph/HIS acceptance, live email/TLS operations, accessibility acceptance, telemetry, and backup/restore rehearsal remain external release items in [TEST-COVERAGE-GOAL.md](TEST-COVERAGE-GOAL.md). Performance comparison and rollback rehearsal were accepted by the owner as documented exceptions in the retirement record; they are not measured evidence.
 
-Production must run one backend at a time. Do not start Node and ASP.NET against the same live database or route production traffic between them.
+Do not treat Compose as production approval. In particular, the current attachment adapter is Azurite-only, local PostgreSQL is non-TLS, and Compose does not provide the production secret, backup, monitoring, or reverse-proxy setup.
 
-## Docker local/controlled deployment
+## Local and controlled Compose stack
 
-1. Copy `.env.example` to `.env` and configure the database, Entra SPA/API registration, CORS, and local storage. Keep secrets in a deployment secret store outside development.
-2. For the bundled non-TLS PostgreSQL service, explicitly set the API environment to a nonproduction environment. Never weaken PostgreSQL certificate verification in Production.
-3. Apply schema changes with the separate ASP.NET migration job, then start the API and frontend:
+Copy `.env.example` to `.env`, configure the Entra client/API values and database credentials, and keep real secrets outside source control. For the bundled PostgreSQL service, use a nonproduction `BACKEND_ENVIRONMENT` because that service is non-TLS.
+
+Apply migrations with the separate job, then start the stack:
 
 ```powershell
 docker compose --profile schema-migrate run --rm schema-migrate
@@ -19,62 +19,36 @@ docker compose ps
 docker compose logs -f backend
 ```
 
-The API uses `DATABASE_URL`; the `schema-migrate` one-shot uses `DATABASE_MIGRATION_URL`. Use distinct least-privilege credentials: only the migration job receives DDL rights. API startup and internal workers never apply migrations. Email delivery and attachment cleanup are hosted inside the API process; email delivery remains disabled until an approved SMTP relay is configured.
+The API reads `DATABASE_URL`; the one-shot `schema-migrate` job reads `DATABASE_MIGRATION_URL`. Use separate least-privilege roles outside local development. The API and hosted workers do not apply migrations at startup. The frontend binds to `127.0.0.1:3000`, the API to `127.0.0.1:3001`, and Azurite to `127.0.0.1:10000` by default. `/api/health` reports liveness only.
 
-The frontend defaults to host port 3000 and the API to host port 3001. Both bind to loopback by default. `/api/health` is a liveness check and does not prove that PostgreSQL, object storage, email, HIS, or background queues are ready.
+`docker compose up -d azurite` can start only the blob emulator. The .NET test fixtures run through `Tools/GheFixtures`; they are not part of the normal application Compose stack. Never connect fixture services, seeded identities, or local credentials to production data or tenants.
 
-### Local test identity
+The optional `attachment-migration` profile runs the .NET one-off migration for historical local-disk uploads. Inventory source rows and verify copied bytes and references before retiring source data. It mounts the legacy `uploads` volume read-only.
 
-The opt-in stub Compose overlay is for isolated local tests only. It uses a throwaway identity issuer and isolated database; never use it with production data. The provider currently uses Node-based test tooling even though its OIDC discovery/JWKS endpoints have been adapted for ASP.NET. End-to-end ASP.NET stub acceptance remains a migration gate.
+## Production deployment responsibilities
 
-Local employee-code/password/OTP authentication requires explicit `LOCAL_AUTH_ENABLED=true` outside Production. ASP.NET must reject that setting in Production. Production authentication uses provider-issued Entra/OIDC bearer tokens.
+The hosting platform is not selected by this repository. Any approved deployment must:
 
-## Manual ASP.NET deployment outline
+1. Build the API image from `Backend/Dockerfile` and the SPA image from `Enterprise Compliance Platform/Dockerfile`.
+2. Configure `ASPNETCORE_ENVIRONMENT=Production`, verified TLS for PostgreSQL, exact OIDC issuer/audience/client/scope values, approved CORS origins, and secrets through an approved secret manager.
+3. Run the migration image once with a distinct DDL credential before deploying the API. Verify migration ledger names/checksums and schema state.
+4. Run the API as non-root behind a TLS reverse proxy. Restrict trusted forwarded headers to known proxy addresses; keep OpenAPI unavailable in Production.
+5. Select and implement durable private attachment storage. Do not use Azurite as the production durability decision.
+6. Configure backup/restore, SMTP and HIS/Graph integrations where enabled, health monitoring, log retention, cleanup/dead-letter alert ownership, and an audited first-admin provisioning process.
+7. Record staging identity, API, email, integration, browser, and accessibility acceptance before release.
 
-The target host and platform are not yet selected, so these are deployment responsibilities rather than a platform-specific runbook:
-
-1. Build and publish `Backend/Backend.csproj` for the approved runtime/container platform.
-2. Configure `ASPNETCORE_ENVIRONMENT=Production`, a TLS-verified PostgreSQL runtime connection, Entra authority/issuer/audience/allowed clients/scope, approved CORS origins, and the selected secret provider.
-3. Run the published ASP.NET migration job once with a distinct DDL credential before starting the API. Verify the migration ledger and catalog.
-4. Run the API as a non-root service behind the approved TLS reverse proxy. Trust forwarded headers only from configured proxy addresses. Keep OpenAPI disabled in Production.
-5. Configure private production attachment storage, SMTP (if enabled), HIS/Graph settings, health/monitoring, backup/restore, log retention, and operational alert ownership.
-6. Use a reviewed and audited process to provision the first administrator. The legacy Node bootstrap command is not a supported ASP.NET operational procedure; this bootstrap path must be specified and approved before cutover.
-
-Do not deploy the current Azurite-only adapter as a production storage decision by default. Select and test the production provider, then plan the transition for existing opaque attachment references and pending cleanup rows.
-
-## Attachments and document protection
-
-The ASP.NET API stores metadata and cleanup work in PostgreSQL and keeps blob access behind authenticated `/api/files` routes. The current adapter is Azurite-only. Its cleanup worker retries from the PostgreSQL outbox; monitor pending/retry/exhausted work and define operator reconciliation before production.
-
-The opt-in `attachment-migration` Compose profile is a temporary Node-based utility for copying historical local-disk files into Azurite. It mounts the legacy `uploads` volume read-only. Inventory all remaining legacy rows, verify copied content and updated references, and keep source files until recovery is no longer needed. Remove the profile and Node dependency only after the migration is complete and evidenced.
-
-The ASP.NET image includes the pinned Python document-protection helper. The deployment-image PDF/XLSX encryption round-trip and failure behavior still require CI acceptance. The password must not be logged or persisted; failures must never return unprotected input.
+The health route is a liveness check; it does not establish database, storage, mail, HIS, or worker readiness. Email delivery and attachment cleanup are hosted within the ASP.NET API process and coordinate through PostgreSQL leases/outboxes.
 
 ## Identity and integration configuration
 
-- Entra: configure the exact tenant issuer, API audience, SPA client ID allow-list, and required delegated scope. Local roles and scopes are read from PostgreSQL, not token role claims.
-- HIS/Graph: disabled unless explicitly configured. Use HTTPS, approved host allow-lists, redirect rejection, bounded timeouts, and secrets from the deployment secret store. Validate branch-to-organization mappings against provisioned organizations.
-- SMTP: disabled by default. Configure host, port, TLS, optional paired credentials, and sender identity. Email delivery is at-least-once because a process can fail after provider acceptance and before recording success.
-- Storage: production provider and identity/network configuration remain open and are a cutover blocker.
+- **Entra/OIDC:** validate exact tenant issuer, API audience, authorized SPA clients, and delegated scope. Local role and record scope come from PostgreSQL.
+- **Local authentication:** employee-code/password/OTP support is nonproduction-only and requires explicit backend/frontend settings. Do not enable it in a production deployment.
+- **HIS/Graph:** disabled unless configured. Use HTTPS, host allow-lists, redirect rejection, bounded timeouts, and managed secrets; validate organization mapping against provisioned data.
+- **SMTP:** disabled by default. Configure TLS, paired credentials when used, sender identity, and dead-letter recovery ownership. Delivery is at-least-once.
+- **Document protection:** the backend image packages the pinned Python helper. Protected PDF/XLSX output is required to fail closed; passwords must not be logged or stored.
 
-## Backup, cutover, and rollback
+## Data, rollback, and release evidence
 
-Before cutover, choose database/blob retention and backup owners, take backups, and rehearse restore into an isolated environment. Prove the restored data is readable by the rollback runtime.
+Back up PostgreSQL and selected blob storage and rehearse restore before production cutover. The Node backend is no longer present in the working tree; rollback to it requires a deliberate source-history recovery plus a compatible database/blob restore, not simply switching an image tag. Never run two backend versions against the same live database unless a reviewed migration and compatibility plan explicitly supports it.
 
-During the approved exclusive window: stop Node API and workers; drain requests and pause writes; take final PostgreSQL and object-storage backups; run exactly one ASP.NET migration job; verify ledger/catalog results; start ASP.NET as the sole backend; switch the existing `/api` origin; then execute the approved login, declaration, approval, admin, report, file, email, and integration smoke journeys.
-
-If rollback criteria are met, stop ASP.NET first, restore the rehearsed database and blob state compatible with Node, verify that state, and only then restart Node as the sole backend. Never point Node at an ASP.NET-mutated schema or object layout it cannot safely read.
-
-## Verification and current remaining gates
-
-Run the tests and CI gates in [the migration plan](ASP.NET-MIGRATION-PLAN.md). Do not infer a pass from source presence or workflow definitions. Before Node runtime removal, record:
-
-- route/contract and security parity for all retained endpoints;
-- fresh-database migration and adoption of an actual Prisma-migrated database;
-- ASP.NET OIDC/local-auth test journeys and database-backed abuse cases;
-- production storage and document-protection image acceptance;
-- performance benchmark against Node in equivalent isolated environments;
-- backup/restore, exclusive cutover, and rollback rehearsal;
-- current CI results and updated operator documentation.
-
-After these gates pass, retire Node backend CI/runtime dependencies. Retain a one-off Node data tool only while its input inventory and removal condition are explicit and bounded.
+Record the deployed commit, migration version, environment, CI runs, staging identity/integration checks, browser acceptance, and operator approvals. Follow the remaining acceptance list in [TEST-COVERAGE-GOAL.md](TEST-COVERAGE-GOAL.md); do not infer production readiness from a successful local image build.

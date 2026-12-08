@@ -11,8 +11,9 @@ Two-service architecture: ASP.NET Core backend + React/Vite frontend.
 | Fixtures | .NET 10 console/web host (`Tools/GheFixtures`) | 55439 (OIDC), 2525 (SMTP), 55444 (inbox), 55446 (HIS) |
 | Frontend | React 18, Vite, TypeScript | 5173 (dev), 80 (Docker) |
 
-The Node.js backend was retired on 2026-12-07 after its routes, workers,
-migrations, seed, and test fixtures were ported to .NET. Git history retains it.
+The Node.js backend was retired on 2026-12-07. The .NET fixture host now owns
+the seed, OIDC test provider, SMTP inbox, HIS stub, and legacy attachment
+migration. Git history retains the Node source.
 
 ## Key Paths
 
@@ -30,7 +31,8 @@ migrations, seed, and test fixtures were ported to .NET. Git history retains it.
 | `Enterprise Compliance Platform/src/services/api.ts` | API client + `toApiDeclaration`/`mapDeclaration` mappers |
 | `Enterprise Compliance Platform/src/types/declaration.ts` | `Declaration` interface (single source of truth) |
 | `Enterprise Compliance Platform/e2e/` | Playwright browser journeys (66 tests) |
-| `docs/ASP.NET-MIGRATION-PLAN.md` | Migration source of truth, decision log, retirement record |
+| `docs/ASP.NET-MIGRATION-PLAN.md` | Historical migration plan and retirement record |
+| `docs/CODEBASE-AUDIT-CLEANUP.md` | Current source audit and cleanup tracker |
 
 ## Testing
 
@@ -47,7 +49,9 @@ cd "Enterprise Compliance Platform"; npx playwright test --retries=0
 
 CI (`GHE Compliance Dashboard CI`) runs the .NET backend checks, PostgreSQL
 lifecycle and migration-ownership gates, the frontend quality/tests/build, and
-the Playwright suite against the ASP.NET API with the .NET fixture host.
+Playwright against the ASP.NET API with the .NET fixture host. Docker CI builds
+the SPA/API/fixture images, applies migrations to disposable PostgreSQL, and
+smoke-tests the Nginx-to-API health route.
 
 ## Important Details
 
@@ -70,9 +74,9 @@ the Playwright suite against the ASP.NET API with the .NET fixture host.
   and validates ledger names/checksums before applying anything.
 - The root `.env` is the shared local configuration (Compose + `dev.bat`);
   `Enterprise Compliance Platform/.env.local` configures the SPA.
-- `dev.bat` starts Azurite via `docker-compose.azurite.yml` and the .NET OIDC
-  test provider from `Tools/GheFixtures`; `dev-local-auth.bat` starts the
-  ASP.NET backend with local employee-code authentication.
+- `dev.bat` starts Azurite from root `docker-compose.yml` and can start the
+  .NET OIDC test provider from `Tools/GheFixtures` for dummy-user development.
+  Nonproduction employee-code authentication uses `LOCAL_AUTH_ENABLED=true`.
 
 ## Work State
 
@@ -85,10 +89,11 @@ the Playwright suite against the ASP.NET API with the .NET fixture host.
   Node backend, its CI jobs, and its dependency audit were removed.
 
 ### Active
-- Whole-codebase audit and cleanup; see `docs/CODEBASE-AUDIT-CLEANUP.md`.
-- Frontend product hardening in `docs/FRONTEND-AUDIT-REMEDIATION-PLAN.md`.
-- The migration plan's performance-comparison and cutover-rehearsal benchmark
-  rows are recorded as owner-accepted exceptions in the retirement record.
+- Cross-repository source audit and cleanup; see `docs/CODEBASE-AUDIT-CLEANUP.md`.
+- External acceptance: Docker/Nginx staging, Entra/Graph/HIS, live email/TLS,
+  accessibility, telemetry, and operational backup/restore.
+- Performance comparison and cutover/rollback rehearsal were accepted as
+  documented owner exceptions; they are not measured results.
 
 ### Blocked
 - Local Docker-backed checks and Smart App Control restrictions can block
@@ -96,8 +101,7 @@ the Playwright suite against the ASP.NET API with the .NET fixture host.
 
 ## Next Move
 1. Continue the cross-repository source audit and keep the audit tracker current.
-2. Complete the external acceptance items (Docker/Nginx, staging Entra/Graph/HIS,
-   live email/TLS, accessibility) when those environments are available.
+2. Complete external acceptance with staging and production-like environments.
 
 ## Relevant Files
 - `docs/ASP.NET-MIGRATION-PLAN.md` — migration source of truth and retirement record

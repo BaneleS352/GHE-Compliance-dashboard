@@ -1,7 +1,7 @@
 # Test Coverage Completion Goal
 
-**Status:** Active — local implementation and automated gates complete; external acceptance pending
-**Started:** 2026-11-27  
+**Status:** Active — automated implementation gates are complete; external acceptance remains pending
+**Last updated:** 2026-12-08  
 **Scope:** Browser, frontend unit, backend API/PostgreSQL/Azurite, CI, staging, deployment, accessibility, and operational acceptance.
 
 ## Purpose
@@ -13,20 +13,17 @@ storage lifecycle, and deployment configuration must be exercised at the layer
 where a regression would actually occur.
 
 This is the authoritative coverage backlog. The
-[frontend remediation plan](FRONTEND-AUDIT-REMEDIATION-PLAN.md) and
-[codebase audit](CODEBASE-AUDIT-CLEANUP.md) retain historical evidence and link
-here for remaining coverage work.
+[frontend remediation plan](FRONTEND-AUDIT-REMEDIATION-PLAN.md) retains dated
+implementation evidence and links here for remaining coverage work.
 
 ## Current State
 
-### Verified baseline
+### Latest recorded baseline
 
-- Playwright passes **31/31** tests against fresh embedded PostgreSQL and the
-  throwaway RS256/JWKS provider: desktop 27/27 and mobile 4/4.
-- Frontend Vitest passes **290/290** tests.
-- Frontend typecheck and a strict standalone TypeScript check of the E2E specs
-  and Playwright configuration pass.
-- Focused backend PostgreSQL regressions pass with Azurite skipped.
+- Playwright passed **66/66** against the ASP.NET API and .NET fixture host in
+  CI run `47795135916` (recorded 2026-12-07).
+- Use live CI output for current results; the detailed counts below are dated
+  checkpoints, not guarantees for later revisions.
 
 ### Existing browser coverage
 
@@ -40,12 +37,12 @@ here for remaining coverage work.
 - Basic dashboard/report smoke checks and one protected Excel download.
 - Mobile navigation, declaration-card search, and partial-draft continuation.
 
-### Implemented and verified — 2026-11-27
+### Implemented and verified — 2026-11-27 checkpoint
 
 - **P0 gate integrity:** local-auth calls use the shared API client; PostgreSQL
   integration and smoke use separate CI databases; Playwright CI disables
   retries and retains reports/results. Frontend quality, typecheck, unit tests,
-  production build, backend tests/build, `pg:test`, and `pg:smoke` pass.
+  production build, and backend .NET tests/build pass.
 - **Phase 1 files/exports:** real-Azurite upload, persisted draft evidence,
   preview/download/delete, validation, rollback, and read-only locking are
   covered. Protected Excel/PDF exports are opened with the correct password and
@@ -62,15 +59,18 @@ here for remaining coverage work.
   local HTTP provider to verify delivery, provider-failure retry with a worker
   restart, and dead-lettering after the bounded attempt count. HTTP provider
   failures now retain their SMTP transport error code in the outbox.
-- **Verification:** Playwright **55/55**, frontend Vitest **306/306**, backend
-  Vitest **535/535**, PostgreSQL integration **117/117**, and clean smoke
-  **22/22** passed. Frontend/backend TypeScript and production builds passed.
+- **Verification at that checkpoint:** Playwright **55/55**, frontend Vitest
+  **306/306**, the retired Node backend Vitest suite **535/535**, PostgreSQL
+  integration **117/117**, and clean smoke **22/22** passed. Current backend
+  gates use .NET; the latest browser evidence is 66/66 in CI run
+  `47795135916`.
 
 ### Remaining external acceptance and accepted local limitations
 
-- Docker/Nginx image acceptance could not run because Docker Desktop is
-  unavailable. The production bundles build, but deployed proxy/static-asset
-  behavior still needs the stub stack or staging environment.
+- Docker CI is configured to build the app/fixture images and smoke-test the
+  Nginx-to-API health path. Run evidence for the current workflow revision is
+  still required; staging reverse-proxy and static-asset acceptance remains
+  environment-dependent.
 - Real Entra authorization-code/PKCE, returning login, provider logout, Graph
   consent, and HIS synchronization require a configured staging tenant.
 - Live email-provider delivery against the production provider, TLS credential
@@ -82,11 +82,9 @@ here for remaining coverage work.
   keyboard, label, ARIA, focus, and dialog coverage is in place.
 - Production telemetry collection, retention, and cleanup alerting require an
   approved collector and operational owner.
-- Frontend dependency audit reports zero vulnerabilities. Backend audit still
-  reports 13 advisories (10 moderate, 3 high) in the Prisma CLI/Azurite development
-  dependency chain; the available forced fixes downgrade Azurite or Swagger and
-  are not accepted as safe non-breaking changes. The release owner must accept
-  this development-tool risk or schedule a controlled dependency upgrade.
+- Node/Prisma backend tooling and its dependency audit were retired. Review the
+  current `secOps.yml` output for remaining frontend and Python dependency
+  findings; historical backend advisories are not current findings.
 
 Use live command output for current counts. The numbers above are the dated
 baseline, not permanent guarantees.
@@ -120,7 +118,7 @@ baseline, not permanent guarantees.
 P0 and P1 items block release sign-off. P2 and P3 items require explicit
 completion or a documented risk acceptance with an owner and target date.
 
-## Workstreams
+## Completed implementation workstreams (historical plan)
 
 ### Phase 0 — Restore trustworthy gates
 
@@ -130,8 +128,9 @@ completion or a documented risk acceptance with an owner and target date.
 2. Give PostgreSQL integration and smoke checks separate disposable databases.
    The smoke database must be empty before migration and seeding.
 3. Run frontend quality, typecheck, unit tests, and production build in CI.
-4. Run backend tests with PostgreSQL and Azurite, then `pg:test`, backend build,
-   and `pg:smoke` against their intended isolated databases.
+4. Run `dotnet test Tests/Tests.csproj -c Release` with the documented
+   disposable PostgreSQL settings, then the frontend unit, quality, typecheck,
+   build, and Playwright commands from `Enterprise Compliance Platform`.
 5. Run Playwright with retries disabled for release evidence and upload the HTML
    report plus failure screenshots/traces.
 

@@ -1,5 +1,12 @@
 # GHE Frontend Audit Remediation Plan
 
+**Current status (2026-12-08):** the planned frontend remediation and local
+automated implementation gates are complete. The ASP.NET browser suite reached
+66/66 in CI run `47795135916`. Remaining browser, staging, deployment,
+accessibility, email, and telemetry acceptance is tracked in
+[`TEST-COVERAGE-GOAL.md`](TEST-COVERAGE-GOAL.md). The dated sections below are
+implementation history; older Node commands and counts are not current gates.
+
 ## Purpose
 
 Address the findings from the GHE frontend review while preserving the
@@ -17,7 +24,7 @@ This plan covers:
 - shared data-access and security consistency across lookup, download, export,
   refresh, and configuration flows.
 
-## Implementation status — 2 October 2026 (gates re-verified 6 October 2026)
+## Historical implementation status — 2 October 2026 (gates re-verified 6 October 2026)
 
 Phases 1–6 are implemented and covered by tests (backend 445/445 across
 26 files, frontend 270/270 across 23 files, typecheck and production
@@ -741,17 +748,21 @@ Product changes found necessary by the E2E resurrection:
 - Seed: Sipho Nkosi reports to Lindiwe Zulu, giving the approver-submit
   journey a resolvable manager.
 
-Run the existing gates after implementation:
+Current local gates (run from the repository root unless noted):
 
-```text
-cd NodejsBackend && npm test
-cd NodejsBackend && npm run pg:test
-cd NodejsBackend && npm run build
-cd NodejsBackend && npm run pg:smoke
-cd "Enterprise Compliance Platform" && npm test
-cd "Enterprise Compliance Platform" && npm run typecheck
-cd "Enterprise Compliance Platform" && npm run build
+```powershell
+dotnet test Tests/Tests.csproj -c Release
+cd "Enterprise Compliance Platform"
+npm test
+npm run typecheck
+npm run quality
+npm run build
+npx playwright test --retries=0
 ```
+
+PostgreSQL integration and browser gates need their documented test database,
+Azurite, and .NET fixtures. See [SETUP.md](SETUP.md) and
+[TEST-COVERAGE-GOAL.md](TEST-COVERAGE-GOAL.md).
 
 Add focused tests before relying on the full suite:
 
@@ -824,7 +835,7 @@ Run a clean browser session against a migrated PostgreSQL database and record ev
 
 ### Phase 7C — release gate
 
-- Run backend tests, frontend tests, frontend typecheck, frontend production build, `pg:test`, and `pg:smoke` from a clean checkout.
+- Run backend tests, frontend tests, frontend typecheck/quality/build, Docker image acceptance, and browser acceptance from a clean checkout.
 - Run the real staging OIDC flow with a test tenant and real signed tokens.
 - Record browser evidence, environment, commit, migration version, and date.
 - Mark each acceptance item done, failed, or not applicable; unresolved items keep this plan open.

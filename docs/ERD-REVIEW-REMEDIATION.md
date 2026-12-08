@@ -1,6 +1,9 @@
-# ERD Review Remediation
+# ERD Review Remediation (Historical Record)
 
-Status of the recommendations reviewed against the Prisma schema and application routes on 2026-10-28.
+Recommendations reviewed against the former Prisma schema/application on
+2026-10-28. Their SQL implementation now lives in
+`Backend/Database/Migrations/*.sql`; use [SCHEMA.md](SCHEMA.md) as the current
+overview. This dated review is retained as history.
 
 ## Implemented in migration `0012_financial_precision_integrity`
 

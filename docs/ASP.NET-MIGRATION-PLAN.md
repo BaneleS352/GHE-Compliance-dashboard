@@ -1,13 +1,24 @@
 # GHE Backend Migration: Node.js to ASP.NET
 
-**Status:** ASP.NET feature port substantially implemented; parity, operational decisions, and production cutover remain
-**Last reviewed:** 2026-12-04
-**Scope:** Replace `NodejsBackend` with the ASP.NET service in `Backend`, preserving the React API contract and documented security and domain behavior.  
-**Working rule:** Node.js source, PostgreSQL schema/migrations, frontend API client, and current tests define existing behavior. The Potions and Pixels repository is a reference for ASP.NET conventions only.
+**Status:** Node backend retirement complete (2026-12-07); production deployment acceptance remains tracked separately
+**Last reviewed:** 2026-12-08
+**Scope:** Historical migration record for replacing `NodejsBackend` with `Backend` while preserving the React API contract and documented security/domain behavior.
+
+The ASP.NET API is the sole backend. The Node backend, CI jobs, dependency audit,
+seed, test identity provider, SMTP/HIS fixtures, and legacy attachment migrator
+have been retired or ported to .NET. CI run `47795135916` recorded Playwright
+66/66 against the ASP.NET API and .NET fixture host. The owner accepted the
+performance-comparison and cutover/rollback-rehearsal rows as documented
+exceptions; they are not measured evidence. Production and staging acceptance
+remains in [TEST-COVERAGE-GOAL.md](TEST-COVERAGE-GOAL.md).
+
+The remaining-stage descriptions and source inventories below are retained as
+dated migration history. The 2026-12-07 retirement decision in the progress log
+is the final status and supersedes earlier open-stage checklists.
 
 This plan is intended to evolve with implementation. Record decisions and evidence in the decision log at the end. Do not infer that an item is complete from a design proposal; implementation and verification evidence are required.
 
-## Remaining completion plan (execution authority)
+## Historical migration-stage plan
 
 This section supersedes earlier progress summaries where they conflict. It is grounded in the current source tree and the progress entries below. “Implemented” means code/configuration exists; it does not mean parity or production operation has been verified. The latest local build/test and CI evidence is recorded in the dated progress log; CI results must be checked before relying on CI as proof.
 

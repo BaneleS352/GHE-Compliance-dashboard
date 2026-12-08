@@ -1,124 +1,73 @@
-# Identity and Authorization Contract (OpenID Phase 1)
+# Identity and Authorization Contract
 
-This is the single written contract for identity and authorization. All
-backend routes consume it through `authenticate`/`authorize` and the
-normalized `AuthRequest.user`; no route parses tokens or provider claims.
+## Provider tokens
 
-## Provider identity
+Production API requests use an Entra OpenID Connect access token in the
+`Authorization: Bearer` header. The SPA uses MSAL Authorization Code with PKCE.
+The ASP.NET bearer handler validates signature, configured issuer, audience,
+token lifetime, required `iat` and `oid`, an allowed client in `azp`, and the
+required delegated scope in `scp`. Missing or invalid credentials return
+`401`; transient provider/JWKS failures return a sanitized `503`.
 
-- Protocol: OpenID Connect against Microsoft Entra ID (Authorization Code
-  + PKCE in the SPA; bearer access tokens at the API).
-- Tenant/issuer: `OIDC_AUTHORITY` (JWKS at `<authority>/discovery/v2.0/keys`);
-  `OIDC_ISSUER` defaults to the authority. Non-standard issuers override it
-  explicitly — no silent fallback.
-- Audience: `OIDC_AUDIENCE` must exactly match the access token's `aud` claim.
-  This API expects Entra v2 tokens, whose audience is the API registration's
-  Application (client) ID; it is not the full `api://.../scope` string the SPA
-  requests.
-- Client: `azp` must match one of `OIDC_ALLOWED_CLIENT_IDS`.
-- Delegated permission: `scp` must contain `OIDC_REQUIRED_SCOPE`.
-- Subject: the Entra object ID (`oid` claim). Email and display name are read
-  from the local application row and are not used to resolve identity.
-- Raw provider claims never reach domain services. The middleware maps them
-  to `AuthRequest.user` and drops everything else.
+Configure:
 
-## Application identity
+- `OIDC_AUTHORITY`: provider authority and metadata/JWKS base.
+- `OIDC_ISSUER`: expected issuer; defaults to `OIDC_AUTHORITY`.
+- `OIDC_AUDIENCE`: exact API audience claim.
+- `OIDC_ALLOWED_CLIENT_IDS`: comma-separated SPA client IDs permitted in
+  `azp`.
+- `OIDC_REQUIRED_SCOPE`: required delegated scope from `scp`.
 
-- The Prisma `User` row is authoritative for id, name, email, role,
-  organization, department, manager, and workflow permissions.
-- Provider linkage: `User.providerSubject` (globally unique) plus
-  `User.providerIssuer`. The deployment supports one configured issuer;
-  multi-issuer identity uniqueness is not supported. No mutable email or
-  display name is used for correlation.
+Entra v2 tokens commonly use the API registration's client ID as `aud`; verify
+the actual access token and app registration rather than copying the SPA scope
+URI into `OIDC_AUDIENCE`.
 
-## Resolution algorithm (`middleware/auth.ts`)
+## Application user and permissions
 
-1. Validate the bearer token: RS256 signature via JWKS, exact issuer,
-   exact audience, required `exp`/`iat`, allowed `azp`, and required `scp`.
-   Invalid tokens return `401`; provider key/network outages return `503`.
-2. Require a string `oid` → else `401`.
-3. Resolve the local user by `providerSubject`. Ordinary protected API routes
-   do not provision users; an unknown subject returns `403`.
-4. `GET /api/auth/me` is the login/profile-sync boundary. For non-test
-   providers, it may create a least-privilege `teamMember` account after the
-   backend verifies the caller's Graph identity and attempts the HIS lookup.
-   A complete matching HIS record populates HIS-owned profile fields. A HIS
-   lookup miss or optional HIS service failure creates a minimal account for a
-   first login or preserves the existing profile. Graph permission failures,
-   missing employee identifiers, identity mismatches, branch/department
-   resolution failures, and local uniqueness conflicts remain errors.
-5. Existing users are refreshed from HIS only during `/api/auth/me`; other API
-   requests read the local row without triggering synchronization. Synchronization
-   never changes local role, `isActive`, or application-owned data. Email and
-   display name are not identity-link keys.
-6. Populate `AuthRequest.user` (numeric id, role, display fields) from the
-   verified local row. Local role changes apply on the next request; tokens
-   carry no application role.
+`ICurrentUserContext` resolves the validated provider `oid` to the local
+PostgreSQL `User` row. Provider email, display name, and role claims are not
+authorization sources. An unprovisioned or disabled application account is
+denied; the API does not create Entra users on ordinary requests. Local role,
+active state, organization, department, manager, workflow assignment, and
+record-scope rules come from PostgreSQL and are checked by the API.
 
-## Explicit identity linking
+`GET /api/auth/me` returns the local profile. If a Graph token is explicitly
+provided in `X-Microsoft-Graph-Token` and optional staff sync is enabled, the
+profile sync service runs; see [HIS-PROFILE-SYNC.md](HIS-PROFILE-SYNC.md) for
+the current implementation boundary. Admin identity linking is an explicit,
+audited workflow; email/name matching is not an account-linking process.
 
-An admin can call `POST /api/admin/users/:id/identity-link` for an unlinked
-account. The request requires the Entra `oid` and an evidence reference to a
-tenant-admin verification record. Before calling it, the tenant administrator
-must verify that the immutable object ID belongs to the intended employee and
-that the local account's role and organization are correct. The operation is
-atomic, only succeeds for a row whose subject is still null, cannot replace a
-link, and writes actor, target, issuer, subject, and evidence reference to
-`IdentityLinkAudit`. A duplicate subject or already-linked account returns
-`409`. Evidence documents must remain in the organization's approved record
-system; the API stores only the reference. Recovery from a changed subject
-requires a separate reviewed process; do not edit the link directly.
+## Nonproduction local authentication
 
-## Disablement and token revocation
+Employee-code/password/OTP authentication is available only when
+`LOCAL_AUTH_ENABLED=true` outside Production. Startup rejects this option in
+Production. Local bearer tokens are cryptographically validated and then
+resolved to the active local account; role/profile token claims do not grant
+permissions. Local-auth enrollment/provisioning may use HIS but cannot grant
+an application role or reactivate a disabled account.
 
-The API validates signed access tokens locally against the configured issuer,
-audience, claims, and cached/discovered signing keys. It does not call Entra
-for each request.
-Consequently, revoking a provider session or disabling a provider account
-does not provide immediate invalidation of an already-issued access token;
-access is bounded by the token's `exp` unless the local account is disabled.
-The local `isActive` flag is checked on every authenticated
-request and can be changed through the admin user update endpoint. Tenant
-operators must also set an appropriately short access-token lifetime.
+## Test identities
 
-## Role ownership
+The .NET tool `Tools/GheFixtures` provides the throwaway OIDC/JWKS provider,
+seed, SMTP capture inbox, and HIS stub for development and CI. It runs on
+loopback by default and must use isolated test data. Never configure its
+issuer, signing key, seeded accounts, or test-token endpoint in production.
 
-Local database roles remain authoritative. Frontend route guards are UX
-only. Entra app roles/groups are not consumed unless a separately approved
-decision moves role ownership to the provider.
+## Token revocation and client storage
 
-## Test identity
+The API validates signed access tokens locally against configured metadata and
+keys. Disabling the local `User` account takes effect on each authenticated
+request; revoking a provider session does not immediately invalidate an
+already-issued token. Tenant operators must set an appropriate token lifetime.
+The SPA uses the MSAL-managed `sessionStorage` cache and clears its session on
+sign-out.
 
-Unit, integration, smoke, and E2E harnesses use a throwaway local provider
-(`src/test-utils/test-jwks-server.ts`): per-run RSA keypair, JWKS document,
-and controlled minting (custom issuer/audience/expiry/algorithm/oid).
-Production points `OIDC_AUTHORITY` at the real tenant. Test tokens never
-leave the harness, and no test issues production credentials.
+## Configuration checklist
 
-## Environment contract
-
-| Variable | Backend | Required | Purpose |
-|---|---|---|---|
-| `OIDC_AUTHORITY` | yes | yes | Tenant authority (JWKS base) |
-| `OIDC_AUDIENCE` | yes | yes | Accepted access-token audience |
-| `OIDC_ALLOWED_CLIENT_IDS` | yes | yes | Comma-separated SPA client IDs accepted in `azp` |
-| `OIDC_REQUIRED_SCOPE` | yes | yes | Delegated API scope required in `scp` |
-| `OIDC_ISSUER` | yes | no (defaults to authority) | Expected `iss` claim |
-| `VITE_ENTRA_CLIENT_ID` | frontend | yes | SPA application id |
-| `VITE_ENTRA_AUTHORITY` | frontend | yes | Tenant authority for MSAL |
-| `VITE_ENTRA_API_SCOPE` | frontend | yes | Scope for API access tokens |
-| `VITE_ENTRA_REDIRECT_URI` | frontend | no (defaults to origin) | Registered SPA redirect |
-| `GHE_PYTHON_BIN` | backend | no | Python interpreter for doc-encryption sidecars |
-| `TEST_JWKS_PORT` | test only | no (default 55439) | Throwaway provider port |
-
-## Configuration verification
-
-After filling the root `.env` and frontend `.env.local` from the Entra app registrations, confirm the API validates tokens by signing in through the SPA and checking that `GET /api/auth/me` succeeds for a linked user. The API returns a sanitized `X-Request-Id` for correlation with server diagnostics. The former Node-side configuration verifier was retired with the Node backend; its checks (client/scope consistency, issuer equality, JWKS reachability, and the noninteractive authorization preflight) remain the recommended manual review list before deployment.
-
-## Authentication diagnostics
-
-Browser diagnostics use fixed operation names such as `msal_initialize_or_redirect` and `api_auth_me`. They include only the error class, MSAL error code(s), MSAL correlation ID, API status, and API request ID when available. They do not include error messages, stacks, claims, request headers, bearer tokens, authorization codes, or configured secret values.
-
-The verifier prints a short SHA-256 fingerprint of the tenant authority, SPA client ID, API scope, and redirect URI used by its authorization preflight. The SPA includes the same fingerprint with MSAL failures, allowing a developer to spot stale or different Vite runtime configuration without printing those values.
-
-The API returns an `X-Request-Id` response header and logs that ID with a fixed authentication stage and reason (for example `delegated_scope / required_scope_missing` or `local_identity_lookup / identity_not_provisioned`). Its request log omits the URL and query string. Use the request ID to correlate an API response with server logs; MSAL correlation IDs apply to provider-side sign-in failures that happen before the API is called.
+Before staging, verify the authority and issuer match the tenant metadata, the
+API audience matches the signed token's `aud`, the SPA client ID is allow-listed,
+the delegated scope matches `scp`, the local user is linked to the correct
+immutable provider subject, and Production has `LOCAL_AUTH_ENABLED=false`.
+OpenAPI is available only in Development. Correlate API diagnostics with the
+sanitized `X-Request-Id`; never include bearer tokens or provider credentials
+in support logs.

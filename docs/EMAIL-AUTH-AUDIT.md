@@ -1,5 +1,11 @@
 # Employee-ID Email Authentication Audit
 
+This is a dated audit record, not the current implementation guide. The local
+employee-code/OTP flow is now implemented in ASP.NET; use
+[SETUP.md](SETUP.md), [IDENTITY-CONTRACT.md](IDENTITY-CONTRACT.md), and
+[TEST-COVERAGE-GOAL.md](TEST-COVERAGE-GOAL.md) for current setup and release
+acceptance.
+
 Audit date: 2026-11-23
 
 ## Scope

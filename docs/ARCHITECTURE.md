@@ -55,6 +55,6 @@ Email delivery and attachment cleanup run as internal `BackgroundService` worker
 
 Document protection uses a packaged Python helper in the ASP.NET image. PDF/XLSX round-trip acceptance in that image remains a deployment gate. Passwords, document content, credentials, and provider error bodies must not be logged or returned.
 
-## Current transition boundary
+## Deployment boundary
 
-Root Compose builds ASP.NET for `backend` and includes an ASP.NET `schema-migrate` job. It retains a separate Node image only in the opt-in legacy attachment-migration profile; test and CI dependencies are also still being retired. The local OIDC test provider now serves metadata/JWKS but still needs an end-to-end ASP.NET stub-flow acceptance. Do not treat this transitional repository shape as the completed Node retirement state.
+Root Compose builds the ASP.NET `backend`, React/Nginx `frontend`, PostgreSQL, and Azurite. The `schema-migrate` and `attachment-migration` profiles are one-shot .NET tools; no Node.js backend runtime remains. The test identity, SMTP inbox, HIS stub, seed, and legacy attachment migrator are implemented by `Tools/GheFixtures`. Docker Compose is local/controlled-test configuration; production storage, hosting, backup/restore, and staging acceptance remain open as listed in `TEST-COVERAGE-GOAL.md`.

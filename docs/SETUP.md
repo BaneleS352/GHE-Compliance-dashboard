@@ -2,23 +2,24 @@
 
 ## Prerequisites
 
-- .NET 10 SDK
-- Node.js 22 or later and npm (currently used for the frontend, Azurite, and the temporary local OIDC test-provider helper; it does not run the API)
-- PostgreSQL 16 or compatible
+- .NET 10 SDK for the API and fixture host.
+- Node.js 22 or later and npm for the React/Vite frontend and Playwright.
+- PostgreSQL 16 or compatible. The launcher does not install or start PostgreSQL.
+- Docker Desktop for the Azurite attachment emulator.
 
 ## Windows quick start
 
-1. Ensure PostgreSQL is running and configure the development connection in the root `.env` copied from `.env.example`.
+1. Copy `.env.example` to `.env` and configure a local PostgreSQL connection. `dev.bat` uses `DATABASE_URL` for both runtime and migration locally; use distinct least-privilege credentials outside local development.
 2. Configure the SPA in `Enterprise Compliance Platform/.env.local`.
 3. Run `dev.bat`.
 
-The launcher builds and starts `Backend/` with `dotnet`, reads backend settings from the root `.env`, runs the ASP.NET deployment-time schema migration, starts the React/Vite frontend, and starts Azurite. It does not start the Node API. The launcher still requires Node/npm to run Azurite and, when dummy-user mode is enabled, the temporary OIDC test provider. PostgreSQL is not installed or started by the launcher.
+The launcher builds the ASP.NET API, applies the explicit deployment-time schema migration, starts Azurite from the root `docker-compose.yml`, starts the .NET fixture host when dummy-user mode is enabled, and launches the React/Vite frontend. PostgreSQL must already be running.
 
-The API is `http://localhost:3001`; Vite is `http://localhost:5173`. Entra configuration is read from the backend environment file and the SPA environment file. Set `LOCAL_AUTH_ENABLED=true` only for nonproduction local employee login; Production rejects that setting.
+The API is at `http://localhost:3001`; Vite is at `http://localhost:5173`. For nonproduction employee-code authentication, set `LOCAL_AUTH_ENABLED=true` in the root `.env` and `VITE_ENABLE_LOCAL_AUTH=true` in the SPA `.env.local`. The API rejects local authentication in Production.
 
-## Manual ASP.NET startup
+## Manual API and frontend startup
 
-Set the backend environment variables in the shell (ASP.NET does not load the Node `.env` file itself), including `DATABASE_URL`, `DATABASE_MIGRATION_URL`, `OIDC_AUTHORITY`, `OIDC_ISSUER`, `OIDC_AUDIENCE`, `OIDC_ALLOWED_CLIENT_IDS`, and `OIDC_REQUIRED_SCOPE`. For local non-TLS PostgreSQL, run under `ASPNETCORE_ENVIRONMENT=Development`.
+Set the backend variables in the shell; ASP.NET does not automatically load `.env`. Required settings include `DATABASE_URL`, `DATABASE_MIGRATION_URL`, `OIDC_AUTHORITY`, `OIDC_ISSUER`, `OIDC_AUDIENCE`, `OIDC_ALLOWED_CLIENT_IDS`, and `OIDC_REQUIRED_SCOPE`. Use Development for local non-TLS PostgreSQL.
 
 ```powershell
 dotnet build Backend/Backend.csproj
@@ -30,43 +31,38 @@ In another terminal:
 
 ```powershell
 cd "Enterprise Compliance Platform"
-npm install
+npm ci
 npm run dev
 ```
 
-ASP.NET owns the schema migrations. The API and hosted workers do not apply migrations on startup. Use separate runtime and DDL credentials outside local development.
+The migration job is the sole schema owner. The API and its hosted workers do not migrate at startup. Use a separate DDL credential for migration in shared or production environments.
 
-## Local OIDC test provider
+## Local fixtures, attachments, and email
 
-When `VITE_ENABLE_DUMMY_USERS=true`, `dev.bat` starts the .NET OIDC test provider from `Tools/GheFixtures`. It is isolated local-test tooling, not the API and never for production. Do not connect it to production databases or tenant credentials.
+`Tools/GheFixtures` provides the throwaway OIDC/JWKS provider, deterministic database seed, SMTP capture inbox, HTTPS HIS stub, and legacy attachment migration command. It is local/test tooling and must not be connected to production data or tenant credentials. `dev.bat` starts the OIDC provider only when `VITE_ENABLE_DUMMY_USERS=true` is set in the SPA environment file.
 
-## Attachments and email
+Azurite is the only attachment-storage adapter currently implemented. Start it with `docker compose up -d azurite`; it binds to loopback port 10000 by default. Azurite is not the production storage decision.
 
-`dev.bat` starts Azurite through `docker-compose.azurite.yml` on `127.0.0.1:10000`. Start it manually with `docker compose -f docker-compose.azurite.yml up` if needed.
+Email delivery is disabled unless `EMAIL_DELIVERY_ENABLED=true` and SMTP settings are configured. Delivery and attachment cleanup run as internal ASP.NET hosted services; there is no separate worker container.
 
-The current ASP.NET storage adapter requires Azurite. Production storage remains undecided; Azurite is not a production durability/availability decision. The legacy `uploads` migration command is `dotnet run --project Tools/GheFixtures -- migrate-attachments` and is exposed through the opt-in Compose `attachment-migration` profile. Inventory and verify legacy rows before deleting its source data or removing the tool.
-
-Email delivery is disabled unless `EMAIL_DELIVERY_ENABLED=true` and SMTP settings are provided. Delivery and attachment cleanup run as internal ASP.NET hosted workers; there is no separate email-worker process/profile in the current Compose design. Use a safe SMTP capture destination for local testing.
-
-## Tests and verification
+## Verification commands
 
 ```powershell
-dotnet test Tests/Tests.csproj
+dotnet test Tests/Tests.csproj -c Release
 cd "Enterprise Compliance Platform"
 npm test
 npm run typecheck
+npm run quality
 npm run build
+npx playwright test --retries=0
 ```
 
-PostgreSQL integration tests use disposable databases configured through `TEST_DATABASE_URL`; they may be skipped when the required test database is not configured. Check test output and CI results rather than assuming a skip is a pass. The Node test suite remains available as a migration comparison source until API parity and retirement gates are accepted; it is not the production backend.
-
-Playwright tests are under `Enterprise Compliance Platform/e2e`. Follow the current CI workflow for the required database, identity-provider, and browser setup; the legacy Node test provider is still part of that setup until end-to-end ASP.NET provider acceptance is complete.
+PostgreSQL integration checks require the documented disposable `TEST_DATABASE_URL`; inspect output to distinguish passed checks from skipped checks. Playwright needs PostgreSQL, Azurite, and the fixture host's SMTP test certificate/configuration. CI is the authoritative runtime gate when local Docker or executable policy blocks newly built binaries.
 
 ## Troubleshooting
 
-- **PostgreSQL TLS failure:** local Compose PostgreSQL has no TLS. Use Development only for local environments; Production must retain certificate verification.
-- **Missing OIDC configuration:** set all required `OIDC_*` values or use the isolated local test provider. Never weaken token validation to make a test pass.
-- **Migration failure:** run the explicit `--migrate` job with the correct database and inspect sanitized logs. Do not start the API with DDL permissions as a workaround.
-- **Azurite unavailable:** start the emulator and verify port 10000. This is local/test setup, not a substitute for selecting production storage.
-- **Port conflict:** inspect ports 3001 and 5173 before starting another process.
-- **Node.js requirement:** Node remains needed by the frontend and temporary Azurite/test-provider/legacy-data tools. Its API runtime is not used by `dev.bat`.
+- **PostgreSQL TLS failure:** local PostgreSQL may be non-TLS; use Development locally. Production requires verified TLS.
+- **Migration failure:** run `--migrate` with the migration connection and inspect sanitized logs. Do not grant DDL rights to the API as a workaround.
+- **Azurite unavailable:** use `docker compose up -d azurite` and check port 10000.
+- **Missing OIDC configuration:** configure every required `OIDC_*` value or use the isolated local fixture provider. Do not weaken token validation.
+- **Port conflict:** check ports 3001, 5173, 10000, and 55439 before starting services.

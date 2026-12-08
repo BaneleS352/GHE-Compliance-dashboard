@@ -9,17 +9,18 @@ The current declaration UI presents Team Member Details in this order: Team Memb
 | [SETUP.md](SETUP.md) | Local prerequisites, environment, database, tests |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Services, request flow, roles, workflows, notifications |
 | [API.md](API.md) | Route inventory, permissions, request conventions |
-| [SCHEMA.md](SCHEMA.md) | Prisma models, JSON fields, indexes, seed data |
+| [SCHEMA.md](SCHEMA.md) | PostgreSQL schema, migration ownership, relationships, and integrity rules |
 | [SECURITY.md](SECURITY.md) | Implemented controls and deployment responsibilities |
 | [DEPLOY.md](DEPLOY.md) | Docker deployment and production checklist |
 | [CI-CD.md](CI-CD.md) | CI gates, Docker smoke coverage, and CD limitations |
-| [DATABASE-NORMALIZATION-GOAL.md](DATABASE-NORMALIZATION-GOAL.md) | Authoritative schema, migration, and data-integrity plan |
+| [CODEBASE-AUDIT-CLEANUP.md](CODEBASE-AUDIT-CLEANUP.md) | Current source audit and cleanup tracker |
+| [DATABASE-NORMALIZATION-GOAL.md](DATABASE-NORMALIZATION-GOAL.md) | Historical normalization decisions and verification record |
 | [TEST-COVERAGE-GOAL.md](TEST-COVERAGE-GOAL.md) | Authoritative test coverage backlog, acceptance gates, and release evidence requirements |
 | [IDENTITY-CONTRACT.md](IDENTITY-CONTRACT.md) | Authoritative OpenID/Entra identity contract |
 
 Supplementary package notes: [Enterprise Compliance Platform/README.md](../Enterprise%20Compliance%20Platform/README.md) and [Enterprise Compliance Platform/docs/TESTING.md](../Enterprise%20Compliance%20Platform/docs/TESTING.md). Generated Playwright reports and historical design files are not authoritative technical documentation.
 
-Quick links: API `http://localhost:3001/api/docs`, health `http://localhost:3001/api/health`, Docker UI `http://localhost:3000`, local UI `http://localhost:5173`.
+Quick links: API health `http://localhost:3001/api/health`, local Compose UI `http://localhost:3000`, local Vite UI `http://localhost:5173`. OpenAPI is available only in Development at `http://localhost:3001/api/docs`.
 
 The development seed creates two organizations plus sample configuration and workflow data. Authentication uses the OpenID/Entra contract; tests use a throwaway local JWKS provider. Never treat test identities or seed data as production credentials.
 # Documentation completion workflow

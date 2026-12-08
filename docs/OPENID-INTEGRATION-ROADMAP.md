@@ -1,5 +1,10 @@
 # OpenID Connect Integration and Codebase Cleanup Roadmap
 
+> **Historical roadmap:** the ASP.NET API is now the only backend, and the
+> Node backend/runtime tooling has been retired. The current identity contract
+> is [IDENTITY-CONTRACT.md](IDENTITY-CONTRACT.md); remaining staging and
+> deployment acceptance is tracked in [TEST-COVERAGE-GOAL.md](TEST-COVERAGE-GOAL.md).
+
 > Status update (2026-10-06): the core OIDC cutover is implemented in the
 > current branch. Backend middleware validates Entra-style RS256/JWKS tokens,
 > resolves the provisioned local User, binds `providerSubject`, and keeps local

@@ -1,5 +1,12 @@
 # Database Normalization and Reporting Goal
 
+**Current status (2026-12-08):** the PostgreSQL-only schema, normalized
+relationships, migration ownership, and reporting model are implemented in the
+ASP.NET backend. This file is a historical design/verification record; its
+older Prisma-era worklists are not current executable tasks. The live schema
+source is `Backend/Database/Migrations/*.sql`; see [SCHEMA.md](SCHEMA.md) and
+[TEST-COVERAGE-GOAL.md](TEST-COVERAGE-GOAL.md) for current state and gates.
+
 ## Purpose
 
 Move the GHE Compliance Dashboard to a PostgreSQL-first relational model with
@@ -9,7 +16,7 @@ can be changed without repeating a broad compatibility migration.
 This is the authoritative design and completion plan. Resolved audit history is
 summarized rather than repeated as separate review narratives.
 
-## Current State
+## Historical baseline and design decisions
 
 PostgreSQL is the only provider for development, CI, and production. The
 versioned migration chain is:

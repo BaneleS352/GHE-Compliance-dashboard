@@ -14,17 +14,17 @@ ASP.NET is the only backend. The Node.js backend was retired after its routes, w
 
 ## Local development
 
-`dev.bat` builds and starts the ASP.NET API and React frontend. Azurite runs from the Docker Compose file; the OIDC test provider comes from the .NET fixture tool.
+`dev.bat` builds and starts the ASP.NET API and React frontend. It starts Azurite with the root Compose file and can start the isolated .NET OIDC fixture host for dummy-user development.
 
 ```powershell
 dev.bat
 ```
 
-The API listens on port 3001 and the Vite frontend on port 5173. Configure local database, OIDC, Azurite, and optional integration settings in the root `.env` and frontend `.env.local`. Local employee authentication is available only when explicitly enabled outside Production.
+The API listens on port 3001 and the Vite frontend on port 5173. Configure local database and backend integrations in the root `.env`, and SPA identity settings in `Enterprise Compliance Platform/.env.local`. Employee-code authentication requires explicit backend and frontend flags and is unavailable in Production.
 
 ## Docker
 
-`docker-compose.yml` builds the ASP.NET API, frontend, PostgreSQL, and Azurite. The separate `schema-migrate` profile runs the ASP.NET deployment-time migration job; migrations do not run when the API starts. Email and attachment cleanup workers run inside the API process.
+`docker-compose.yml` builds the ASP.NET API, frontend, PostgreSQL, and Azurite. The separate `schema-migrate` profile runs the ASP.NET deployment-time migration job; migrations do not run when the API starts. Email and attachment cleanup workers run inside the API process. Compose is for local or controlled testing; production hosting and attachment storage are still deployment decisions.
 
 ```powershell
 docker compose --profile schema-migrate run --rm schema-migrate
@@ -39,11 +39,14 @@ The current Compose storage adapter requires Azurite. Production attachment stor
 dotnet test Tests/Tests.csproj
 ```
 
-PostgreSQL integration gates require the documented disposable test database configuration. Frontend checks are in `Enterprise Compliance Platform/`. Browser journeys run through Playwright against the ASP.NET API with the .NET fixture host.
+PostgreSQL integration gates require the documented disposable test database configuration. Frontend checks are in `Enterprise Compliance Platform/`. Browser journeys run through Playwright against the ASP.NET API with the .NET fixture host. See [the coverage goal](docs/TEST-COVERAGE-GOAL.md) for current external acceptance items.
 
 ## Documentation
 
+- [Documentation index](docs/README.md)
+- [Codebase audit and cleanup tracker](docs/CODEBASE-AUDIT-CLEANUP.md)
 - [Migration plan and retirement record](docs/ASP.NET-MIGRATION-PLAN.md)
+- [Test coverage and release acceptance](docs/TEST-COVERAGE-GOAL.md)
 - [Deployment guide](docs/DEPLOY.md)
 - [Architecture](docs/ARCHITECTURE.md)
 - [Docker guide](DOCKER.md)

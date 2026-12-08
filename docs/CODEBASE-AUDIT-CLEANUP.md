@@ -1,0 +1,45 @@
+# Codebase Audit and Cleanup Tracker
+
+**Status:** Active; source behavior still requires periodic review.
+**Updated:** 2026-12-08
+
+This tracker records current audit work. For release readiness, use
+[TEST-COVERAGE-GOAL.md](TEST-COVERAGE-GOAL.md). Migration plans and dated audit
+reports are historical evidence, not live checklists.
+
+## Completed in this documentation and Docker update
+
+- Aligned setup, architecture, deployment, CI, security, identity, schema, and
+  HIS documentation with the ASP.NET/React/.NET fixture architecture.
+- Marked the ASP.NET migration and frontend remediation plans as historical
+  records with their final CI evidence and remaining external acceptance.
+- Replaced stale Docker guide instructions for deleted Compose overlays.
+- Updated Docker CI to validate the current Compose file, build the frontend,
+  backend, and .NET fixture image, apply migrations against disposable
+  PostgreSQL, and smoke-test Nginx proxying to API health.
+- Corrected the frontend Docker build to pass the local-auth flag into the
+  build stage, force dummy-user mode off in container images, and remove the
+  retired stub Nginx configuration path.
+
+## Source review finding
+
+- `StaffProfileSyncService` currently returns without writing HIS profile
+  fields; after finding a matching local employee record, it updates only
+  `staffProfileSyncedAt`. Earlier HIS and migration notes described broader
+  Entra profile provisioning/refresh. `HIS-PROFILE-SYNC.md` now documents the
+  observed ASP.NET behavior. Decide whether profile-field synchronization is
+  still required and track any implementation change separately from this
+  documentation update.
+
+## Remaining audit and acceptance work
+
+- Continue source review across API authorization, database invariants,
+  attachment lifecycle, hosted workers, and frontend/API contract mapping.
+- Run Docker CI or an equivalent controlled stack before claiming the image
+  workflow passed; this change has not been executed here.
+- Complete staging Entra/Graph/HIS, live email/TLS, accessibility, telemetry,
+  production storage, reverse-proxy, and backup/restore acceptance as tracked
+  in `TEST-COVERAGE-GOAL.md`.
+- Retain the owner-accepted performance comparison and cutover/rollback
+  rehearsal exceptions with their stated expiry condition; do not describe
+  them as completed benchmarks.

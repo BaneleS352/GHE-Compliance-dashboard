@@ -1,5 +1,9 @@
 # Security & Hardening — Audit Fix Log
 
+The finding tables below are historical records from the Node-to-ASP.NET
+transition. Current controls live in `Backend/`, `Backend/Database/`, and the
+React SPA; use the sections below and current source/tests for today's state.
+
 Authentication is now OpenID Connect/Entra-based. The numbered findings below
 are historical remediation records; current authentication behavior is defined
 by `docs/IDENTITY-CONTRACT.md`, not by the retired password/JWT examples in
@@ -65,7 +69,7 @@ The application has been hardened across authentication, workflow authorization,
 
 ---
 
-## Production posture (Phase 7 — implemented, test-pinned)
+## Current security posture
 
 - Token storage: the SPA keeps provider tokens only in the MSAL-managed
   `sessionStorage` cache (`cacheLocation: "sessionStorage"` in
@@ -76,21 +80,17 @@ The application has been hardened across authentication, workflow authorization,
   remains available if a deployment threat model requires it, but the
   current posture is session-scoped storage with no long-lived browser
   credential.
-- Interactive API docs: `GET /api/docs` is mounted only when
-  `NODE_ENV !== "production"` (`docsEnabled()` in
-  `NodejsBackend/src/config/env.ts`, wired in `src/index.ts`, pinned by
-  `production-posture.test.ts`). Production answers the docs path with the
-  standard `404`.
-- Demo data: `NodejsBackend/src/seed.ts` refuses to run when
-  `NODE_ENV=production` unless `GHE_ALLOW_PROD_SEED=1` is set explicitly
-  (`assertNonProductionSeed()`, pinned by unit tests plus a subprocess
-  test proving the refusal happens before any database work). Seeded users
-  carry no credentials — sign-in is provider-managed.
+- Interactive API docs: OpenAPI is mapped only in ASP.NET Development; it is
+  not exposed in Production (`Backend/Program.cs`).
+- Demo/test data: the deterministic seed and throwaway identity provider live
+  in `Tools/GheFixtures`. Keep them on isolated development/test databases;
+  they are not production provisioning tools.
+- Database changes: only the explicit ASP.NET `--migrate` job applies schema
+  changes. The API runtime should not receive DDL credentials.
 - Demo login: there is no quick-login, demo-user selector, preset
-  password, or development fallback anywhere in the product UI — the
-  OIDC cutover removed them and `LandingScreen` is provider sign-in only.
-  No `VITE_DEMO_MODE` flag exists because there is no demo path left to
-  gate.
+  password, or development fallback in the production UI; provider sign-in is
+  the production identity flow. Development-only test personas are provided
+  by the guarded fixture tooling and are not a production login path.
 - Document protection scope (confirmed): generated report PDFs and
   explicitly exported spreadsheets are password-protected with a
   downloader-set per-export password (POST body only, passed to the
@@ -100,10 +100,11 @@ The application has been hardened across authentication, workflow authorization,
   uploaded formats would require conversion/repackaging that alters file
   fidelity and needs separate stakeholder approval.
 
-## Audit hardening (2026-10-08)
+## Historical audit hardening (2026-10-08)
 
-A code audit found and fixed the following; each item is pinned by a
-regression test unless noted:
+The following findings were recorded against the former Node implementation.
+They are retained as migration history; use the current ASP.NET source and
+tests to verify today's implementation:
 
 - Request throttling was missing despite the installed dependency:
   `express-rate-limit` now guards all routes globally with stricter
@@ -166,6 +167,6 @@ regression test unless noted:
 
 ## Verification status
 
-- Backend build passes.
-- Targeted workflow, report, and configuration tests pass.
-- If Windows/OneDrive file locks produce Prisma or esbuild access errors, use a local checkout or the documented external PostgreSQL/test-provider path; treat the result as unverified until the command succeeds.
+See [TEST-COVERAGE-GOAL.md](TEST-COVERAGE-GOAL.md) for dated verification
+evidence and current release acceptance. The older Prisma/esbuild guidance has
+been retired with the Node backend.

@@ -23,6 +23,10 @@ if exist ".env" (
     for /f "usebackq eol=# tokens=1,* delims==" %%A in (".env") do set "%%A=%%~B"
 )
 
+:: The Vite development server should load SPA-only values from .env.local,
+:: not inherit Docker build arguments from the shared root .env.
+for %%V in (VITE_ENABLE_LOCAL_AUTH VITE_ENABLE_DUMMY_USERS VITE_ENTRA_AUTHORITY VITE_ENTRA_CLIENT_ID VITE_ENTRA_API_SCOPE VITE_ENTRA_REDIRECT_URI) do set "%%V="
+
 :: ── Prerequisite checks ───────────────────────────────────────────
 echo Checking requirements...
 where node >nul 2>nul
@@ -100,7 +104,7 @@ echo.
 echo [3/6] Starting the local Azurite attachment emulator...
 powershell -NoProfile -Command "if (Test-NetConnection -ComputerName 127.0.0.1 -Port 10000 -InformationLevel Quiet) { exit 0 } else { exit 1 }" >nul 2>nul
 if errorlevel 1 (
-    start "Azurite" cmd /k "cd /d "%~dp0" && docker compose -f docker-compose.azurite.yml up"
+    start "Azurite" cmd /k "cd /d "%~dp0" && docker compose up azurite"
     powershell -NoProfile -Command "$ready = $false; for ($i = 0; $i -lt 30; $i++) { if (Test-NetConnection -ComputerName 127.0.0.1 -Port 10000 -InformationLevel Quiet) { $ready = $true; break }; Start-Sleep -Seconds 1 }; if ($ready) { exit 0 } else { exit 1 }" >nul 2>nul
     if errorlevel 1 (
         echo.

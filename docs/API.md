@@ -1,13 +1,13 @@
 # API reference
 
-Base URL: `http://localhost:3001`; JSON requests use `Content-Type: application/json`. Protected routes require an Entra/OpenID access token in `Authorization: Bearer <token>`. Interactive Swagger documentation is served at `/api/docs`.
+Base URL: `http://localhost:3001`; JSON requests use `Content-Type: application/json`. Protected routes require an Entra/OpenID access token in `Authorization: Bearer <token>`. OpenAPI is enabled only in Development at `/api/docs`; it is disabled in Production.
 
 ## Public and health
 
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/api/health` | Liveness response |
-| GET | `/api/auth/me` | authenticated; returns the current user and runs the configured login-time profile sync |
+| GET | `/api/auth/me` | authenticated; returns the current local profile and may run optional Graph/HIS sync when configured |
 
 ## User and declaration routes
 
@@ -49,4 +49,4 @@ Admin namespaces and permissions:
 
 Successful mutations return the affected resource or a confirmation; deletes may return `204`. Validation and authorization failures use 4xx responses. Unknown routes return `{ "error": "Not found" }`; unexpected failures return `{ "error": "Internal server error" }`. Do not rely on error message text as a stable API contract.
 
-`OIDC_AUTHORITY`, `OIDC_AUDIENCE`, `OIDC_ALLOWED_CLIENT_IDS`, and `OIDC_REQUIRED_SCOPE` are required; `OIDC_ISSUER` defaults to the authority. `PORT` defaults to `3001`; `CORS_ORIGIN` accepts comma-separated origins. In production, CORS is denied unless explicitly configured. JSON and URL-encoded request bodies are limited to 1 MB. Email delivery is disabled by default; set `EMAIL_DELIVERY_ENABLED=true` and configure `SMTP_HOST`, `SMTP_PORT`, and `SMTP_FROM` to enqueue and deliver notifications through the PostgreSQL outbox worker. The API uses `public.enqueue_email_notification`; run `npm run email:worker` as a separate process.
+`OIDC_AUTHORITY`, `OIDC_AUDIENCE`, `OIDC_ALLOWED_CLIENT_IDS`, and `OIDC_REQUIRED_SCOPE` are required; `OIDC_ISSUER` defaults to the authority. The ASP.NET host listens on port 3001 in the checked-in Docker image. Configure approved origins with comma-separated `CORS_ORIGIN` values; Production denies browser origins unless explicitly configured. Email delivery is disabled by default. When enabled with SMTP settings, the API enqueues notifications and its internal hosted worker delivers them from PostgreSQL. Attachment cleanup also runs as an internal hosted worker; neither worker is a separate Node/npm process.

@@ -6,7 +6,7 @@ React frontend for the GHE Compliance Dashboard.
 
 ```bash
 npm install
-npm run dev          # Vite dev server (proxies /api to backend:3001)
+npm run dev          # Vite dev server (proxies /api to http://localhost:3001)
 ```
 
 ## Testing
@@ -32,4 +32,4 @@ The frontend communicates with the backend REST API via an HTTP service layer:
 Component → api.ts (high-level) → httpClient.ts (fetch wrapper) → Backend REST API
 ```
 
-The Vite dev server proxies `/api` requests to `http://localhost:3001` (configured in `vite.config.ts`).
+The Vite dev server proxies `/api` requests to `http://localhost:3001` by default. Set `E2E_API_URL` to override the API target. The development-only `/__dev-auth` proxy forwards to the .NET fixture provider on port 55439 when dummy-user mode is enabled in `.env.local`.
