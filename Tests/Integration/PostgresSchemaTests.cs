@@ -206,7 +206,7 @@ public sealed class PostgresSchemaTests
         // The deployed ledger must contain exactly the frozen script set.
         var ledgerCount = await ExecuteScalarAsync(
             dataSource, "SELECT COUNT(*) FROM public.\"_prisma_migrations\" WHERE \"finished_at\" IS NOT NULL AND \"rolled_back_at\" IS NULL");
-        Assert.That(ledgerCount, Is.EqualTo(30), "the frozen migration stream contains 30 scripts");
+        Assert.That(ledgerCount, Is.EqualTo(ExpectedMigrationCount()), "the frozen migration stream is fully recorded");
     }
 
     [Test]
@@ -235,7 +235,7 @@ public sealed class PostgresSchemaTests
             WHERE "finished_at" IS NOT NULL AND "rolled_back_at" IS NULL
             """, connection);
         var ledgerRows = (long)(await count.ExecuteScalarAsync())!;
-        Assert.That(ledgerRows, Is.EqualTo(30), "the CLI deployment must record the complete frozen stream");
+        Assert.That(ledgerRows, Is.EqualTo(ExpectedMigrationCount()), "the CLI deployment must record the complete frozen stream");
 
         await using var latest = new NpgsqlCommand(
             """
@@ -318,7 +318,7 @@ public sealed class PostgresSchemaTests
             var ledgerRows = await ExecuteScalarAsync(
                 dataSource,
                 "SELECT COUNT(*) FROM public.\"_prisma_migrations\" WHERE \"finished_at\" IS NOT NULL AND \"rolled_back_at\" IS NULL");
-            Assert.That(ledgerRows, Is.EqualTo(30));
+            Assert.That(ledgerRows, Is.EqualTo(ExpectedMigrationCount()));
         }
         finally
         {
@@ -401,6 +401,15 @@ public sealed class PostgresSchemaTests
         await using var command = new NpgsqlCommand(sql, connection);
         return await command.ExecuteScalarAsync();
     }
+
+    /// <summary>Number of embedded migration scripts, so adding a migration
+    /// does not require editing every ledger assertion.</summary>
+    private static long ExpectedMigrationCount() =>
+        typeof(PostgresMigrationRunner).Assembly
+            .GetManifestResourceNames()
+            .Count(name =>
+                name.StartsWith("Backend.Database.Migrations.", StringComparison.Ordinal) &&
+                name.EndsWith(".sql", StringComparison.Ordinal));
 
     [Test]
     public async Task Organization_integrity_constraints_reject_invalid_direct_writes()
