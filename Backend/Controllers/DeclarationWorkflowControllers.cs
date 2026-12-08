@@ -64,15 +64,8 @@ public sealed class DeclarationsController(
 
         // Node returns `{ ...declarationResponse(declaration), workflowSteps }`
         // at the top level (no wrapper); the SPA maps the top-level fields.
-        var payload = System.Text.Json.Nodes.JsonNode.Parse(
-            System.Text.Json.JsonSerializer.Serialize(detail.Declaration, JsonOptions))!.AsObject();
-        payload["workflowSteps"] = System.Text.Json.Nodes.JsonNode.Parse(
-            System.Text.Json.JsonSerializer.Serialize(detail.WorkflowSteps, JsonOptions));
-        return Ok(payload);
+        return Ok(DeclarationDetailPayload.Build(detail));
     }
-
-    private static readonly System.Text.Json.JsonSerializerOptions JsonOptions =
-        new(System.Text.Json.JsonSerializerDefaults.Web);
 
     [HttpGet("{id}/audit")]
     public async Task<ActionResult<IReadOnlyList<DeclarationAuditEventDto>>> GetAudit(

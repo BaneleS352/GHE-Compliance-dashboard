@@ -1,10 +1,14 @@
 using System.Net;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json.Nodes;
-using GheFixtures;
 using Microsoft.AspNetCore.Http.Json;
 
-return await FixtureHost.RunAsync(args);
+namespace GheFixtures;
+
+internal static class FixtureEntryPoint
+{
+    public static async Task<int> Main(string[] args) => await FixtureHost.RunAsync(args);
+}
 
 internal static class FixtureHost
 {

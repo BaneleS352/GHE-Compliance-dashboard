@@ -51,6 +51,49 @@ public sealed class WorkerStatusTests
     }
 
     [Test]
+    public void Metrics_export_tagged_worker_counters()
+    {
+        var measurements = new List<(string Instrument, long Value, string? Worker)>();
+        using var listener = new System.Diagnostics.Metrics.MeterListener();
+        listener.InstrumentPublished = (instrument, meterListener) =>
+        {
+            if (instrument.Meter.Name == WorkerMetrics.MeterName)
+            {
+                meterListener.EnableMeasurementEvents(instrument);
+            }
+        };
+        listener.SetMeasurementEventCallback<long>((instrument, value, tags, _) =>
+        {
+            string? worker = null;
+            foreach (var tag in tags)
+            {
+                if (tag.Key == "worker")
+                {
+                    worker = tag.Value?.ToString();
+                }
+            }
+
+            measurements.Add((instrument.Name, value, worker));
+        });
+        listener.Start();
+
+        var status = new WorkerStatus("metrics-worker");
+        status.RecordDisabled();
+        status.RecordSuccessfulPoll(DateTimeOffset.UtcNow);
+        status.RecordBatchCompleted(DateTimeOffset.UtcNow, completed: 2, failed: 1, recovered: 0);
+        status.RecordFailure();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(measurements, Does.Contain(("ghe.workers.disabled", 1L, "metrics-worker")));
+            Assert.That(measurements, Does.Contain(("ghe.workers.polls.succeeded", 1L, "metrics-worker")));
+            Assert.That(measurements, Does.Contain(("ghe.workers.polls.failed", 1L, "metrics-worker")));
+            Assert.That(measurements, Does.Contain(("ghe.workers.rows.completed", 2L, "metrics-worker")));
+            Assert.That(measurements, Does.Contain(("ghe.workers.rows.failed", 1L, "metrics-worker")));
+        });
+    }
+
+    [Test]
     public void Registry_returns_one_status_per_worker()
     {
         var registry = new WorkerStatusRegistry();

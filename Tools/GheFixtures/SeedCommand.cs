@@ -12,11 +12,20 @@ namespace GheFixtures;
 /// </summary>
 internal static class SeedCommand
 {
+    /// <summary>Environment-driven switches for the seed, passed explicitly so
+    /// tests do not mutate process environment variables.</summary>
+    internal sealed record SeedOptions(
+        bool LocalAuthEnabled, bool TestIdentitySeed, string? OidcIssuer, string? NodeEnv);
+
     public static async Task<int> RunAsync(string[] args)
     {
         _ = args;
-        var nodeEnv = FixtureEnv.Get("NODE_ENV") ?? "";
-        if (string.Equals(nodeEnv, "production", StringComparison.OrdinalIgnoreCase) &&
+        var options = new SeedOptions(
+            LocalAuthEnabled: string.Equals(FixtureEnv.Get("LOCAL_AUTH_ENABLED"), "true", StringComparison.OrdinalIgnoreCase),
+            TestIdentitySeed: string.Equals(FixtureEnv.Get("GHE_TEST_IDENTITY_SEED"), "true", StringComparison.OrdinalIgnoreCase),
+            OidcIssuer: FixtureEnv.Get("OIDC_ISSUER")?.Trim(),
+            NodeEnv: FixtureEnv.Get("NODE_ENV"));
+        if (string.Equals(options.NodeEnv, "production", StringComparison.OrdinalIgnoreCase) &&
             FixtureEnv.Get("GHE_ALLOW_PROD_SEED") != "1")
         {
             Console.Error.WriteLine("{\"event\":\"seed_blocked\",\"errorName\":\"ProductionSeedRefused\"}");
@@ -29,9 +38,25 @@ internal static class SeedCommand
 
         await using var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync();
+        await SeedAsync(connection, options, log: true);
+        return 0;
+    }
+
+    /// <summary>Runs the full fixture seed on an open connection. Idempotent:
+    /// every write is an upsert or a guarded insert.</summary>
+    internal static async Task SeedAsync(NpgsqlConnection connection, SeedOptions options, bool log = false)
+    {
+        void Log(string message)
+        {
+            if (log)
+            {
+                Console.WriteLine(message);
+            }
+        }
+
         await using var transaction = await connection.BeginTransactionAsync();
 
-        Console.WriteLine("Seeding database...");
+        Log("Seeding database...");
 
         foreach (var organization in SeedData.Organizations)
         {
@@ -43,7 +68,7 @@ internal static class SeedCommand
                 """, organization.Id, organization.Name, organization.ShortCode);
         }
 
-        Console.WriteLine($"Seeded {SeedData.Organizations.Length} organizations");
+        Log($"Seeded {SeedData.Organizations.Length} organizations");
 
         // Department master rows first: departmentId is the sole department source.
         var departmentIdByUser = new Dictionary<long, long?>();
@@ -69,9 +94,9 @@ internal static class SeedCommand
                 DbValue(departmentIdByUser[user.Id]), user.Position, DbValue(user.OrganizationId));
         }
 
-        if (string.Equals(FixtureEnv.Get("LOCAL_AUTH_ENABLED"), "true", StringComparison.OrdinalIgnoreCase))
+        if (options.LocalAuthEnabled)
         {
-            if (string.Equals(nodeEnv, "production", StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(options.NodeEnv, "production", StringComparison.OrdinalIgnoreCase))
             {
                 throw new InvalidOperationException("Refusing to seed local credentials in production");
             }
@@ -82,7 +107,7 @@ internal static class SeedCommand
                 SET "localAuthEnabled" = true, "passwordHash" = $1, "passwordEnrollmentRequired" = true, "updatedAt" = now()
                 WHERE id = ANY($2)
                 """, passwordHash, new long[] { 1, 3, 4, 5 });
-            Console.WriteLine("Seeded local employee-ID credentials for development stub users");
+            Log("Seeded local employee-ID credentials for development stub users");
         }
 
         foreach (var user in SeedData.Users)
@@ -97,14 +122,14 @@ internal static class SeedCommand
                 user.ManagerId.Value, user.Id);
         }
 
-        if (string.Equals(FixtureEnv.Get("GHE_TEST_IDENTITY_SEED"), "true", StringComparison.OrdinalIgnoreCase))
+        if (options.TestIdentitySeed)
         {
-            if (string.Equals(nodeEnv, "production", StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(options.NodeEnv, "production", StringComparison.OrdinalIgnoreCase))
             {
                 throw new InvalidOperationException("Refusing to seed test provider identities in production");
             }
 
-            var issuer = FixtureEnv.Get("OIDC_ISSUER")?.Trim();
+            var issuer = options.OidcIssuer;
             if (string.IsNullOrEmpty(issuer))
             {
                 throw new InvalidOperationException("GHE_TEST_IDENTITY_SEED requires OIDC_ISSUER");
@@ -173,10 +198,10 @@ internal static class SeedCommand
                 }
             }
 
-            Console.WriteLine("Linked local test accounts to the throwaway provider with audit records");
+            Log("Linked local test accounts to the throwaway provider with audit records");
         }
 
-        Console.WriteLine($"Seeded {SeedData.Users.Length} users");
+        Log($"Seeded {SeedData.Users.Length} users");
 
         // Counterparties: one row per (organizationId, name) from declaration data.
         var counterpartyIdByKey = new Dictionary<string, long>(StringComparer.Ordinal);
@@ -193,7 +218,7 @@ internal static class SeedCommand
                 declaration.OrganizationId, declaration.ContactPerson);
         }
 
-        Console.WriteLine($"Seeded {counterpartyIdByKey.Count} counterparties");
+        Log($"Seeded {counterpartyIdByKey.Count} counterparties");
 
         var (highThreshold, mediumThreshold) = await ReadPriorityThresholdsAsync(connection, transaction);
         var declarationPkById = new Dictionary<string, long>(StringComparer.Ordinal);
@@ -264,7 +289,7 @@ internal static class SeedCommand
                 declaration.PublicOfficial, DbValue(declaration.Substantiation));
         }
 
-        Console.WriteLine($"Seeded {SeedData.Declarations.Length} declarations (+ snapshots/details)");
+        Log($"Seeded {SeedData.Declarations.Length} declarations (+ snapshots/details)");
 
         // Teams from declaration team strings (best-effort, under the snapshot department).
         foreach (var declaration in SeedData.Declarations)
@@ -316,7 +341,7 @@ internal static class SeedCommand
                 """, step.RuleId, step.Order, step.Role, step.Label);
         }
 
-        Console.WriteLine($"Seeded {SeedData.WorkflowRules.Length} workflow rules (+ {SeedData.WorkflowRuleSteps.Length} rule steps)");
+        Log($"Seeded {SeedData.WorkflowRules.Length} workflow rules (+ {SeedData.WorkflowRuleSteps.Length} rule steps)");
 
         foreach (var instance in SeedData.WorkflowInstances)
         {
@@ -389,7 +414,7 @@ internal static class SeedCommand
                 """, instanceId, instance.Steps.Select(s => s.Order).ToArray());
         }
 
-        Console.WriteLine($"Seeded {SeedData.WorkflowInstances.Length} workflow instances (+ step rows)");
+        Log($"Seeded {SeedData.WorkflowInstances.Length} workflow instances (+ step rows)");
 
         await ResetIdentitySequencesAsync(connection, transaction);
 
@@ -411,9 +436,8 @@ internal static class SeedCommand
         }
 
         await transaction.CommitAsync();
-        Console.WriteLine("Seeded system config and approval options");
-        Console.WriteLine("Seed users have no passwords: sign-in is provider-managed (Entra ID).");
-        return 0;
+        Log("Seeded system config and approval options");
+        Log("Seed users have no passwords: sign-in is provider-managed (Entra ID).");
     }
 
     private static string CounterpartyKey(long? organizationId, string name) =>

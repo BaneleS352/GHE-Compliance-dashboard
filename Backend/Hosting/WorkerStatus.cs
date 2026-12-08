@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics.Metrics;
 
 namespace Backend.Hosting;
 
@@ -20,7 +21,8 @@ public sealed record WorkerHealthSnapshot(
 /// Thread-safe per-worker status used by the hosted workers and the aggregate
 /// health endpoint. States: <c>starting</c> (no poll yet), <c>disabled</c>
 /// (integration intentionally off), <c>healthy</c>, or <c>degraded</c> (the
-/// last cycle failed).
+/// last cycle failed). Counters are also exported through
+/// <see cref="WorkerMetrics"/> for deployment telemetry.
 /// </summary>
 public sealed class WorkerStatus(string name)
 {
@@ -43,6 +45,8 @@ public sealed class WorkerStatus(string name)
             _consecutiveFailures = 0;
             _disabled = false;
         }
+
+        WorkerMetrics.PollSucceeded(Name);
     }
 
     public void RecordBatchCompleted(DateTimeOffset at, int completed, int failed, long recovered)
@@ -54,6 +58,8 @@ public sealed class WorkerStatus(string name)
             _rowsFailed += failed;
             _leaseRecoveries += recovered;
         }
+
+        WorkerMetrics.BatchCompleted(Name, completed, failed, recovered);
     }
 
     public void RecordFailure()
@@ -62,6 +68,8 @@ public sealed class WorkerStatus(string name)
         {
             _consecutiveFailures++;
         }
+
+        WorkerMetrics.PollFailed(Name);
     }
 
     public void RecordDisabled()
@@ -70,6 +78,8 @@ public sealed class WorkerStatus(string name)
         {
             _disabled = true;
         }
+
+        WorkerMetrics.Disabled(Name);
     }
 
     public WorkerHealthSnapshot Snapshot()
@@ -88,6 +98,45 @@ public sealed class WorkerStatus(string name)
                 _consecutiveFailures, _rowsCompleted, _rowsFailed, _leaseRecoveries);
         }
     }
+}
+
+/// <summary>
+/// OpenTelemetry-compatible meter for worker activity. Instruments carry a
+/// <c>worker</c> tag and no user-identifying values, so a collector can alert
+/// on stalled or failing workers without exposing queue payloads.
+/// </summary>
+public static class WorkerMetrics
+{
+    public const string MeterName = "Ghe.Workers";
+
+    public static readonly Meter Meter = new(MeterName, "1.0");
+
+    private static readonly Counter<long> PollsSucceeded = Meter.CreateCounter<long>(
+        "ghe.workers.polls.succeeded", description: "Worker poll cycles that completed without an unhandled failure.");
+    private static readonly Counter<long> PollsFailed = Meter.CreateCounter<long>(
+        "ghe.workers.polls.failed", description: "Worker poll cycles that ended in an unhandled failure.");
+    private static readonly Counter<long> RowsCompleted = Meter.CreateCounter<long>(
+        "ghe.workers.rows.completed", description: "Outbox rows processed successfully.");
+    private static readonly Counter<long> RowsFailed = Meter.CreateCounter<long>(
+        "ghe.workers.rows.failed", description: "Outbox rows whose provider operation failed and was retried or exhausted.");
+    private static readonly Counter<long> LeasesRecovered = Meter.CreateCounter<long>(
+        "ghe.workers.leases.recovered", description: "Stale worker leases returned to the queue.");
+    private static readonly Counter<long> DisabledWorkers = Meter.CreateCounter<long>(
+        "ghe.workers.disabled", description: "Worker starts skipped because the optional integration is disabled.");
+
+    public static void PollSucceeded(string worker) => PollsSucceeded.Add(1, new KeyValuePair<string, object?>("worker", worker));
+
+    public static void PollFailed(string worker) => PollsFailed.Add(1, new KeyValuePair<string, object?>("worker", worker));
+
+    public static void BatchCompleted(string worker, int completed, int failed, long recovered)
+    {
+        var tag = new KeyValuePair<string, object?>("worker", worker);
+        if (completed > 0) RowsCompleted.Add(completed, tag);
+        if (failed > 0) RowsFailed.Add(failed, tag);
+        if (recovered > 0) LeasesRecovered.Add(recovered, tag);
+    }
+
+    public static void Disabled(string worker) => DisabledWorkers.Add(1, new KeyValuePair<string, object?>("worker", worker));
 }
 
 /// <summary>Registry backing the aggregate worker health endpoint.</summary>

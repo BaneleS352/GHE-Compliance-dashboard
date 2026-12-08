@@ -64,3 +64,18 @@ jobs:
             | head -n 60 | while IFS= read -r line; do
               echo "::error::${line:0:900}"
             done
+
+      - name: Backup/restore rehearsal
+        # A deployment backup is only useful if the restored database is
+        # schema- and ledger-complete; rehearse on disposable databases.
+        shell: bash
+        run: |
+          bash scripts/rehearse-backup-restore.sh \
+            "postgresql://ghe_user:ghe_password@localhost:5432/ghe_dotnet_migration_cli" \
+            "postgresql://ghe_user:ghe_password@localhost:5432/ghe_restore_rehearsal"
+
+      - name: Verify the restored database is current for the migration runner
+        env:
+          ASPNETCORE_ENVIRONMENT: Development
+          DATABASE_MIGRATION_URL: postgresql://ghe_user:ghe_password@localhost:5432/ghe_restore_rehearsal
+        run: dotnet run --project Backend -c Release --no-build -- --migrate
