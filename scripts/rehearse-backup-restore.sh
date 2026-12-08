@@ -24,6 +24,7 @@ target_db="$(printf '%s' "$target_url" | sed -E 's#^.*/([^/?]+).*$#\1#')"
 maintenance_url="$(printf '%s' "$target_url" | sed -E "s#/${target_db}([?].*)?\$#/postgres#")"
 dump_file="$(mktemp "${TMPDIR:-/tmp}/ghe-restore-XXXXXX.dump")"
 trap 'rm -f "$dump_file"' EXIT
+trap 'echo "::error::restore-rehearsal-failed at line ${LINENO}"' ERR
 
 echo "[INFO] Dumping the source database."
 pg_dump "$source_url" --format=custom --no-owner --no-privileges --file="$dump_file"
