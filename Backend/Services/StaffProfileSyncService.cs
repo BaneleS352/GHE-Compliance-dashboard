@@ -26,10 +26,16 @@ namespace Backend.Services;
 public sealed class StaffProfileSyncService(
     IHttpClientFactory httpClientFactory,
     Npgsql.NpgsqlDataSource dataSource,
-    IConfiguration configuration)
+    IConfiguration configuration,
+    ILogger<StaffProfileSyncService>? logger = null)
 {
     private const string GraphMeUrl = "https://graph.microsoft.com/v1.0/me";
     private static readonly TimeSpan HttpTimeout = TimeSpan.FromSeconds(10);
+
+    /// <summary>Fixed outcome/reason vocabulary; never names, emails, codes,
+    /// tokens, or upstream messages.</summary>
+    private void LogOutcome(string outcome, string reason) =>
+        logger?.LogInformation("Staff sync {Outcome} {Reason}", outcome, reason);
 
     private bool Enabled =>
         string.Equals(configuration["STAFF_PROFILE_SYNC_ENABLED"], "true", StringComparison.OrdinalIgnoreCase);
@@ -49,6 +55,7 @@ public sealed class StaffProfileSyncService(
             validatedObjectId, graphToken, cancellationToken);
         if (graphEmployeeId is null)
         {
+            LogOutcome("skipped", "graph_profile_unavailable");
             return;
         }
 
@@ -63,6 +70,7 @@ public sealed class StaffProfileSyncService(
                 await PersistEmployeeCodeOnlyAsync(localUserId, graphEmployeeId, cancellationToken);
             }
 
+            LogOutcome("skipped", "his_not_found");
             return;
         }
 
@@ -71,6 +79,7 @@ public sealed class StaffProfileSyncService(
         if (string.IsNullOrEmpty(employeeCode) ||
             !string.Equals(employeeCode, graphEmployeeId, StringComparison.OrdinalIgnoreCase))
         {
+            LogOutcome("blocked", "his_identity_mismatch");
             throw DomainException.Forbidden(
                 "his_identity_mismatch", "HIS employee identity does not match the signed-in profile");
         }
@@ -85,6 +94,7 @@ public sealed class StaffProfileSyncService(
         {
             // Incomplete upstream data never blocks an otherwise verified login.
             await PersistEmployeeCodeOnlyAsync(localUserId, graphEmployeeId, cancellationToken);
+            LogOutcome("skipped", "his_incomplete");
             return;
         }
 
@@ -92,6 +102,7 @@ public sealed class StaffProfileSyncService(
         if (organizationId is null)
         {
             await PersistEmployeeCodeOnlyAsync(localUserId, graphEmployeeId, cancellationToken);
+            LogOutcome("skipped", "organization_unmapped");
             return;
         }
 
@@ -100,6 +111,7 @@ public sealed class StaffProfileSyncService(
         if (departmentId is null)
         {
             await PersistEmployeeCodeOnlyAsync(localUserId, graphEmployeeId, cancellationToken);
+            LogOutcome("skipped", "department_unresolved");
             return;
         }
 
@@ -152,6 +164,11 @@ public sealed class StaffProfileSyncService(
         }
         catch (TaskCanceledException)
         {
+            return null;
+        }
+        catch (JsonException)
+        {
+            // Malformed Graph payloads are optional-failure parity, not 500s.
             return null;
         }
     }
@@ -455,6 +472,7 @@ public sealed class StaffProfileSyncService(
             await using var reader = await load.ExecuteReaderAsync(cancellationToken);
             if (!await reader.ReadAsync(cancellationToken))
             {
+                LogOutcome("skipped", "local_user_missing");
                 return;
             }
 
@@ -466,6 +484,7 @@ public sealed class StaffProfileSyncService(
         if (currentTeamMemberNumber.Length > 0 &&
             !string.Equals(currentTeamMemberNumber.Trim(), employeeCode.Trim(), StringComparison.OrdinalIgnoreCase))
         {
+            LogOutcome("blocked", "local_identity_mismatch");
             throw DomainException.Forbidden(
                 "identity_mismatch", "HIS employee code does not match the linked account");
         }
@@ -478,6 +497,7 @@ public sealed class StaffProfileSyncService(
             owner.Parameters.AddWithValue(localUserId);
             if (await owner.ExecuteScalarAsync(cancellationToken) is long)
             {
+                LogOutcome("blocked", "email_owned_by_another_account");
                 throw DomainException.Forbidden(
                     "identity_mismatch", "HIS email is already linked to another account");
             }
@@ -527,12 +547,14 @@ public sealed class StaffProfileSyncService(
             catch (PostgresException exception) when (exception.SqlState == "23505")
             {
                 await transaction.RollbackAsync(CancellationToken.None);
+                LogOutcome("blocked", "identity_conflict");
                 throw DomainException.Forbidden(
                     "identity_mismatch", "HIS identity conflicts with an existing account");
             }
         }
 
         await transaction.CommitAsync(cancellationToken);
+        LogOutcome("applied", "profile_synced");
     }
 
     private static string StaffField(JsonElement record, params string[] keys)

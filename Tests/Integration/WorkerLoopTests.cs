@@ -367,8 +367,8 @@ public sealed class WorkerLoopTests
         await InsertEmailAsync("failing-row");
         var sender = new FakeEmailSender { ThrowOnSend = true };
         var registry = new WorkerStatusRegistry();
-        var worker = new EmailOutboxWorker(
-            Source(), sender, registry, NullLogger<EmailOutboxWorker>.Instance);
+        var logger = new Tests.Support.CapturingLogger<EmailOutboxWorker>();
+        var worker = new EmailOutboxWorker(Source(), sender, registry, logger);
 
         await worker.StartAsync(CancellationToken.None);
         try
@@ -382,7 +382,14 @@ public sealed class WorkerLoopTests
             await worker.StopAsync(CancellationToken.None);
         }
 
-        Assert.That(registry.Get("email-outbox").Snapshot().State, Is.EqualTo("degraded"));
+        var snapshot = registry.Get("email-outbox").Snapshot();
+        Assert.Multiple(() =>
+        {
+            Assert.That(snapshot.State, Is.EqualTo("degraded"));
+            Assert.That(logger.Messages, Has.Some.Contains("Email outbox worker cycle failed"));
+            Assert.That(logger.Messages, Has.None.Contains("provider unavailable"),
+                "exception messages must not reach logs");
+        });
     }
 
     [Test]

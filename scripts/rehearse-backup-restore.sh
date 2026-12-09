@@ -21,13 +21,38 @@ fi
 source_url="$1"
 target_url="$2"
 target_db="$(printf '%s' "$target_url" | sed -E 's#^.*/([^/?]+).*$#\1#')"
+source_db="$(printf '%s' "$source_url" | sed -E 's#^.*/([^/?]+).*$#\1#')"
 maintenance_url="$(printf '%s' "$target_url" | sed -E "s#/${target_db}([?].*)?\$#/postgres#")"
-dump_file="$(mktemp "${TMPDIR:-/tmp}/ghe-restore-XXXXXX.dump")"
-trap 'rm -f "$dump_file"' EXIT
+
+# Target protection: never drop the source database or a cluster template.
+if [ "$target_db" = "$source_db" ]; then
+  echo "::error::restore-target-equals-source target=${target_db}"
+  exit 2
+fi
+case "$target_db" in
+  postgres|template0|template1)
+    echo "::error::restore-target-not-disposable target=${target_db}"
+    exit 2
+    ;;
+esac
+
+if [ -n "${REHEARSAL_DUMP_FILE:-}" ]; then
+  # Failure-injection only (CI proves corrupt dumps are rejected).
+  dump_file="$REHEARSAL_DUMP_FILE"
+  cleanup_dump=0
+  echo "[INFO] Using the provided dump file (failure-injection mode)."
+else
+  dump_file="$(mktemp "${TMPDIR:-/tmp}/ghe-restore-XXXXXX.dump")"
+  cleanup_dump=1
+fi
+trap 'if [ "${cleanup_dump:-1}" = "1" ]; then rm -f "$dump_file"; fi' EXIT
 trap 'echo "::error::restore-rehearsal-failed at line ${LINENO}"' ERR
 
-echo "[INFO] Dumping the source database."
-pg_dump "$source_url" --format=custom --no-owner --no-privileges --file="$dump_file"
+echo "[INFO] PostgreSQL client $(pg_dump --version | awk '{print $NF}'), server $(psql "$source_url" -Atqc 'SHOW server_version;')."
+if [ "${cleanup_dump}" = "1" ]; then
+  echo "[INFO] Dumping the source database."
+  pg_dump "$source_url" --format=custom --no-owner --no-privileges --file="$dump_file"
+fi
 
 echo "[INFO] Recreating the disposable target database ${target_db}."
 psql "$maintenance_url" -v ON_ERROR_STOP=1 -q \

@@ -3,6 +3,7 @@ using System.Text;
 using Backend.Database;
 using Backend.Services;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 
@@ -10,7 +11,7 @@ namespace Tests.Integration;
 
 /// <summary>
 /// Graph/HIS sign-in synchronization contract (backend architecture audit,
-/// Phase 4): a matching record applies only HIS-owned fields, identity
+/// Phase 4/8): a matching record applies only HIS-owned fields, identity
 /// mismatches block, and missing/incomplete/unavailable upstream records are
 /// optional enrichment that preserves the local profile. Uses a disposable
 /// PostgreSQL database and a fake HTTP handler; requires TEST_DATABASE_URL.
@@ -93,7 +94,7 @@ public sealed class StaffProfileSyncTests
     {
         await using var connection = await Source().OpenConnectionAsync();
         await using var command = new NpgsqlCommand("""
-            DELETE FROM "User" WHERE id IN (97201, 97202, 97203);
+            DELETE FROM "User" WHERE id IN (97201, 97202, 97203, 97204);
             DELETE FROM "Department" WHERE id = 97101;
             DELETE FROM "Organization" WHERE id = 97001;
 
@@ -114,7 +115,7 @@ public sealed class StaffProfileSyncTests
     [Test]
     public async Task Matching_record_applies_only_his_owned_fields()
     {
-        var service = Service(StaffResponse(EmployeeCode: "HB-204478", ManagerCode: "HB-10001"));
+        var service = Service(_ => StaffResponse());
         await service.SyncAsync(LocalUserId, ObjectId, "graph-token", CancellationToken.None);
 
         var profile = await ReadProfileAsync(LocalUserId);
@@ -138,29 +139,88 @@ public sealed class StaffProfileSyncTests
     }
 
     [Test]
-    public async Task Graph_object_mismatch_blocks_without_changes()
+    public async Task Repeated_sync_is_idempotent()
     {
-        var service = Service(StaffResponse(EmployeeCode: "HB-204478"));
-        var error = Assert.ThrowsAsync<DomainException>(() =>
-            service.SyncAsync(LocalUserId, "different-object-id", "graph-token", CancellationToken.None));
-        Assert.That(error!.StatusCode, Is.EqualTo(403));
-        Assert.That((await ReadProfileAsync(LocalUserId)).Position, Is.EqualTo("Junior Analyst"));
+        var service = Service(_ => StaffResponse());
+        await service.SyncAsync(LocalUserId, ObjectId, "graph-token", CancellationToken.None);
+        var first = await ReadProfileAsync(LocalUserId);
+        await service.SyncAsync(LocalUserId, ObjectId, "graph-token", CancellationToken.None);
+        var second = await ReadProfileAsync(LocalUserId);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(second.Name, Is.EqualTo(first.Name));
+            Assert.That(second.Position, Is.EqualTo(first.Position));
+            Assert.That(second.DepartmentId, Is.EqualTo(first.DepartmentId));
+            Assert.That(second.ManagerId, Is.EqualTo(first.ManagerId));
+            Assert.That(second.SyncedAt, Is.Not.Null);
+            Assert.That(second.SyncedAt!.Value,
+                Is.GreaterThanOrEqualTo(first.SyncedAt ?? DateTime.MinValue));
+        });
     }
 
     [Test]
-    public async Task His_employee_code_mismatch_blocks_without_changes()
+    public async Task Graph_object_mismatch_blocks_without_changes()
     {
-        var service = Service(StaffResponse(EmployeeCode: "HB-999999"));
+        var service = Service(
+            _ => StaffResponse(),
+            _ => Json(new { id = "different-object-id", employeeId = "HB-204478" }));
         var error = Assert.ThrowsAsync<DomainException>(() =>
             service.SyncAsync(LocalUserId, ObjectId, "graph-token", CancellationToken.None));
         Assert.That(error!.StatusCode, Is.EqualTo(403));
         Assert.That((await ReadProfileAsync(LocalUserId)).Position, Is.EqualTo("Junior Analyst"));
     }
 
-    [Test]
-    public async Task Missing_his_record_is_optional_and_preserves_the_profile()
+    [TestCase("unauthorized")]
+    [TestCase("malformed")]
+    [TestCase("missing-employee-id")]
+    public async Task Graph_failures_are_optional(string scenario)
     {
-        var service = Service(StaffResponse(EmployeeCode: null));
+        var service = Service(_ => StaffResponse(), _ => scenario switch
+        {
+            "unauthorized" => new HttpResponseMessage(HttpStatusCode.Unauthorized),
+            "malformed" => Json("not an object"),
+            _ => Json(new { id = ObjectId }),
+        });
+
+        await service.SyncAsync(LocalUserId, ObjectId, "graph-token", CancellationToken.None);
+        Assert.That((await ReadProfileAsync(LocalUserId)).Position, Is.EqualTo("Junior Analyst"));
+    }
+
+    [Test]
+    public async Task Graph_timeout_is_optional()
+    {
+        var service = Service(_ => StaffResponse(), _ => throw new TaskCanceledException());
+        await service.SyncAsync(LocalUserId, ObjectId, "graph-token", CancellationToken.None);
+        Assert.That((await ReadProfileAsync(LocalUserId)).Position, Is.EqualTo("Junior Analyst"));
+    }
+
+    [Test]
+    public async Task His_employee_code_mismatch_blocks_without_changes()
+    {
+        var service = Service(_ => StaffResponse(EmployeeCode: "HB-999999"));
+        var error = Assert.ThrowsAsync<DomainException>(() =>
+            service.SyncAsync(LocalUserId, ObjectId, "graph-token", CancellationToken.None));
+        Assert.That(error!.StatusCode, Is.EqualTo(403));
+        Assert.That((await ReadProfileAsync(LocalUserId)).Position, Is.EqualTo("Junior Analyst"));
+    }
+
+    [TestCase("unauthorized")]
+    [TestCase("forbidden")]
+    [TestCase("rate-limited")]
+    [TestCase("server-error")]
+    [TestCase("malformed")]
+    public async Task His_failures_are_optional(string scenario)
+    {
+        var service = Service(_ => scenario switch
+        {
+            "unauthorized" => new HttpResponseMessage(HttpStatusCode.Unauthorized),
+            "forbidden" => new HttpResponseMessage(HttpStatusCode.Forbidden),
+            "rate-limited" => new HttpResponseMessage(HttpStatusCode.TooManyRequests),
+            "server-error" => new HttpResponseMessage(HttpStatusCode.InternalServerError),
+            _ => Json("not an envelope"),
+        });
+
         await service.SyncAsync(LocalUserId, ObjectId, "graph-token", CancellationToken.None);
         var profile = await ReadProfileAsync(LocalUserId);
         Assert.Multiple(() =>
@@ -171,12 +231,77 @@ public sealed class StaffProfileSyncTests
     }
 
     [Test]
-    public async Task Unavailable_his_is_optional_and_preserves_the_profile()
+    public async Task His_timeout_is_optional()
     {
-        var service = Service(new HttpResponseMessage(HttpStatusCode.InternalServerError));
+        var service = Service(_ => throw new TaskCanceledException());
+        await service.SyncAsync(LocalUserId, ObjectId, "graph-token", CancellationToken.None);
+        Assert.That((await ReadProfileAsync(LocalUserId)).Position, Is.EqualTo("Junior Analyst"));
+    }
+
+    [Test]
+    public async Task His_ambiguous_payload_blocks()
+    {
+        var service = Service(_ => Json(new
+        {
+            success = true,
+            data = new[] { StaffRecord("HB-204478"), StaffRecord("HB-204478") },
+        }));
+        var error = Assert.ThrowsAsync<DomainException>(() =>
+            service.SyncAsync(LocalUserId, ObjectId, "graph-token", CancellationToken.None));
+        Assert.That(error!.StatusCode, Is.EqualTo(403));
+    }
+
+    [Test]
+    public async Task His_incomplete_payload_is_optional()
+    {
+        var service = Service(_ => Json(new
+        {
+            success = true,
+            data = new[] { new { employeeCode = "HB-204478", fullName = "Nomvula Dlamini" } },
+        }));
+        await service.SyncAsync(LocalUserId, ObjectId, "graph-token", CancellationToken.None);
+        Assert.That((await ReadProfileAsync(LocalUserId)).Position, Is.EqualTo("Junior Analyst"));
+    }
+
+    [Test]
+    public async Task Unmapped_branch_is_optional()
+    {
+        var service = Service(_ => StaffResponse(Branch: "UNKNOWN BRANCH"));
+        await service.SyncAsync(LocalUserId, ObjectId, "graph-token", CancellationToken.None);
+        Assert.That((await ReadProfileAsync(LocalUserId)).Position, Is.EqualTo("Junior Analyst"));
+    }
+
+    [Test]
+    public async Task Missing_his_record_is_optional_and_preserves_the_profile()
+    {
+        var service = Service(_ => StaffResponse(EmployeeCode: null));
         await service.SyncAsync(LocalUserId, ObjectId, "graph-token", CancellationToken.None);
         var profile = await ReadProfileAsync(LocalUserId);
-        Assert.That(profile.Position, Is.EqualTo("Junior Analyst"));
+        Assert.Multiple(() =>
+        {
+            Assert.That(profile.Position, Is.EqualTo("Junior Analyst"));
+            Assert.That(profile.SyncedAt, Is.Null);
+        });
+    }
+
+    [Test]
+    public async Task Manager_resolution_is_safe_for_missing_ambiguous_and_cross_org_codes()
+    {
+        // Ambiguous: two local users share the manager code within the org.
+        await ExecuteAsync("""
+            INSERT INTO "User" (id, name, email, role, "teamMemberNumber", position,
+                                "organizationId", "departmentId", "updatedAt")
+            VALUES (97203, 'Duplicate Manager', 'dup.manager@verify.test', 'approver', 'HB-10001',
+                    'Line Manager', 97001, 97101, now())
+            """);
+        var ambiguous = Service(_ => StaffResponse(ManagerCode: "HB-10001"));
+        await ambiguous.SyncAsync(LocalUserId, ObjectId, "graph-token", CancellationToken.None);
+        Assert.That((await ReadProfileAsync(LocalUserId)).ManagerId, Is.Null);
+
+        // Missing: no local user carries the code.
+        var missing = Service(_ => StaffResponse(ManagerCode: "HB-404404"));
+        await missing.SyncAsync(LocalUserId, ObjectId, "graph-token", CancellationToken.None);
+        Assert.That((await ReadProfileAsync(LocalUserId)).ManagerId, Is.Null);
     }
 
     [Test]
@@ -184,17 +309,51 @@ public sealed class StaffProfileSyncTests
     {
         await ExecuteAsync("""
             INSERT INTO "User" (id, name, email, role, "teamMemberNumber", position, "updatedAt")
-            VALUES (97203, 'Other Owner', 'taken@verify.test', 'teamMember', 'OO-3', 'Analyst', now())
+            VALUES (97204, 'Other Owner', 'taken@verify.test', 'teamMember', 'OO-4', 'Analyst', now())
             """);
-        var service = Service(StaffResponse(EmployeeCode: "HB-204478", Email: "taken@verify.test"));
+        var service = Service(_ => StaffResponse(Email: "taken@verify.test"));
         var error = Assert.ThrowsAsync<DomainException>(() =>
             service.SyncAsync(LocalUserId, ObjectId, "graph-token", CancellationToken.None));
         Assert.That(error!.StatusCode, Is.EqualTo(403));
     }
 
-    private static StaffProfileSyncService Service(HttpResponseMessage hisResponse)
+    [Test]
+    public async Task Employee_code_owned_by_another_account_blocks()
     {
-        var handler = new RoutingHandler(hisResponse);
+        await ExecuteAsync("""UPDATE "User" SET "teamMemberNumber" = 'HB-OTHER' WHERE id = 97201""");
+        var service = Service(_ => StaffResponse());
+        var error = Assert.ThrowsAsync<DomainException>(() =>
+            service.SyncAsync(LocalUserId, ObjectId, "graph-token", CancellationToken.None));
+        Assert.That(error!.StatusCode, Is.EqualTo(403));
+    }
+
+    [Test]
+    public async Task Diagnostics_never_include_tokens_claims_or_profile_values()
+    {
+        var capture = new CapturingLogger<StaffProfileSyncService>();
+        var service = Service(_ => StaffResponse(), logger: capture);
+        await service.SyncAsync(LocalUserId, ObjectId, "secret-graph-token", CancellationToken.None);
+
+        Assert.That(capture.Messages, Has.Some.Contains("Staff sync"));
+        foreach (var message in capture.Messages)
+        {
+            Assert.Multiple(() =>
+            {
+                Assert.That(message, Does.Not.Contain("secret-graph-token"));
+                Assert.That(message, Does.Not.Contain("nomvula@hb.co.za"));
+                Assert.That(message, Does.Not.Contain("Nomvula Dlamini"));
+                Assert.That(message, Does.Not.Contain("HB-204478"));
+                Assert.That(message, Does.Not.Contain(ObjectId));
+            });
+        }
+    }
+
+    private static StaffProfileSyncService Service(
+        Func<HttpRequestMessage, HttpResponseMessage> his,
+        Func<HttpRequestMessage, HttpResponseMessage>? graph = null,
+        ILogger<StaffProfileSyncService>? logger = null)
+    {
+        var handler = new RoutingHandler(his, graph ?? (_ => Json(new { id = ObjectId, employeeId = "HB-204478" })));
         return new StaffProfileSyncService(
             new FakeHttpClientFactory(handler),
             Source(),
@@ -206,43 +365,43 @@ public sealed class StaffProfileSyncTests
                 ["HIS_TOKEN"] = "test-his-token",
                 ["STAFF_BRANCH_ORG_MAP"] = """{"HOLLYWOODBETS":"HB"}""",
                 ["OIDC_ISSUER"] = "https://login.test/ghe",
-            }));
+            }),
+            logger);
     }
 
     private static HttpResponseMessage StaffResponse(
-        string? EmployeeCode, string ManagerCode = "", string Email = "nomvula@hb.co.za")
+        string? EmployeeCode = "HB-204478", string ManagerCode = "HB-10001",
+        string Email = "nomvula@hb.co.za", string Branch = "HOLLYWOODBETS")
     {
         if (EmployeeCode is null)
         {
             return Json(new { success = false, data = Array.Empty<object>() });
         }
 
-        return Json(new
-        {
-            success = true,
-            data = new[]
-            {
-                new
-                {
-                    employeeCode = EmployeeCode,
-                    fullName = "Nomvula Dlamini",
-                    email = Email,
-                    departmentName = "Marketing",
-                    jobTitle = "Senior Brand Manager",
-                    branchName = "HOLLYWOODBETS",
-                    managerEmployeeCode = ManagerCode,
-                    employmentStatus = "Active",
-                    employmentType = "Permanent",
-                    terminationDate = "0001-01-01T00:00:00Z",
-                },
-            },
-        });
+        return Json(new { success = true, data = new[] { StaffRecord(EmployeeCode, ManagerCode, Email, Branch) } });
     }
+
+    private static object StaffRecord(
+        string EmployeeCode, string ManagerCode = "HB-10001",
+        string Email = "nomvula@hb.co.za", string Branch = "HOLLYWOODBETS") => new
+    {
+        employeeCode = EmployeeCode,
+        fullName = "Nomvula Dlamini",
+        email = Email,
+        departmentName = "Marketing",
+        jobTitle = "Senior Brand Manager",
+        branchName = Branch,
+        managerEmployeeCode = ManagerCode,
+        employmentStatus = "Active",
+        employmentType = "Permanent",
+        terminationDate = "0001-01-01T00:00:00Z",
+    };
 
     private static HttpResponseMessage Json(object body) => new(HttpStatusCode.OK)
     {
         Content = new StringContent(
-            System.Text.Json.JsonSerializer.Serialize(body), Encoding.UTF8, "application/json"),
+            body is string text ? text : System.Text.Json.JsonSerializer.Serialize(body),
+            Encoding.UTF8, "application/json"),
     };
 
     private sealed record Profile(
@@ -320,33 +479,25 @@ public sealed class StaffProfileSyncTests
         public HttpClient CreateClient(string name) => new(handler, disposeHandler: false);
     }
 
-    private sealed class RoutingHandler(HttpResponseMessage hisResponse) : HttpMessageHandler
+    private sealed class RoutingHandler(
+        Func<HttpRequestMessage, HttpResponseMessage> his,
+        Func<HttpRequestMessage, HttpResponseMessage> graph) : HttpMessageHandler
     {
-        private byte[]? _hisBody;
-        private string? _hisContentType;
-
-        protected override async Task<HttpResponseMessage> SendAsync(
+        protected override Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var url = request.RequestUri!.ToString();
             if (url.StartsWith("https://graph.microsoft.com/v1.0/me", StringComparison.Ordinal))
             {
-                return Json(new { id = ObjectId, employeeId = "HB-204478" });
+                return Task.FromResult(graph(request));
             }
 
             if (url.StartsWith("https://his.test/staff", StringComparison.Ordinal))
             {
-                // Each request gets a fresh response: the service may query the
-                // alternate parameter name after a no-match.
-                _hisBody ??= await hisResponse.Content.ReadAsByteArrayAsync(cancellationToken);
-                _hisContentType ??= hisResponse.Content.Headers.ContentType?.ToString() ?? "application/json";
-                return new HttpResponseMessage(hisResponse.StatusCode)
-                {
-                    Content = new ByteArrayContent(_hisBody) { Headers = { ContentType = System.Net.Http.Headers.MediaTypeHeaderValue.Parse(_hisContentType) } },
-                };
+                return Task.FromResult(his(request));
             }
 
-            return new HttpResponseMessage(HttpStatusCode.NotFound);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
         }
     }
 
@@ -364,5 +515,18 @@ public sealed class StaffProfileSyncTests
 
         public Microsoft.Extensions.Primitives.IChangeToken GetReloadToken() =>
             new Microsoft.Extensions.Primitives.CancellationChangeToken(new CancellationToken(canceled: true));
+    }
+
+    private sealed class CapturingLogger<T> : ILogger<T>
+    {
+        public List<string> Messages { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter) => Messages.Add(formatter(state, exception));
     }
 }

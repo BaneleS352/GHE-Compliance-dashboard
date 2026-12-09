@@ -129,6 +129,7 @@ public sealed class EmailOutboxWorker(
     private async Task RunCycleAsync(CancellationToken stoppingToken)
     {
         var recovered = await RecoverStaleLeasesAsync(stoppingToken);
+        await RecordQueueAsync(stoppingToken);
         var token = $"{Environment.MachineName}:{Environment.ProcessId}:{Guid.NewGuid():N}";
         var claimed = await ClaimBatchAsync(token, stoppingToken);
         if (claimed.Count == 0)
@@ -189,6 +190,23 @@ public sealed class EmailOutboxWorker(
         }
 
         return recovered;
+    }
+
+    private async Task RecordQueueAsync(CancellationToken cancellationToken)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var command = new NpgsqlCommand(
+            """
+            SELECT
+              (SELECT EXTRACT(EPOCH FROM now() - MIN("nextAttemptAt"))::double precision
+               FROM "EmailOutbox" WHERE status = 'pending'),
+              (SELECT COUNT(*)::bigint FROM "EmailOutbox" WHERE status = 'failed')
+            """, connection);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (await reader.ReadAsync(cancellationToken))
+        {
+            _status.RecordQueue(reader.IsDBNull(0) ? null : reader.GetDouble(0), reader.GetInt64(1));
+        }
     }
 
     internal async Task<List<ClaimedEmail>> ClaimBatchAsync(string claimToken, CancellationToken cancellationToken)

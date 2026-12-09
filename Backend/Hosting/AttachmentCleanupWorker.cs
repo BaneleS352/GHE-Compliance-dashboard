@@ -60,6 +60,7 @@ public sealed class AttachmentCleanupWorker(
     private async Task RunCycleAsync(CancellationToken stoppingToken)
     {
         var recovered = await RecoverStaleLeasesAsync(stoppingToken);
+        await RecordQueueAsync(stoppingToken);
         var token = $"{Environment.MachineName}:{Environment.ProcessId}:{Guid.NewGuid():N}";
         var claimed = await ClaimBatchAsync(token, stoppingToken);
         if (claimed.Count == 0)
@@ -117,6 +118,25 @@ public sealed class AttachmentCleanupWorker(
         }
 
         return recovered;
+    }
+
+    private async Task RecordQueueAsync(CancellationToken cancellationToken)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var command = new NpgsqlCommand(
+            """
+            SELECT
+              (SELECT EXTRACT(EPOCH FROM now() - MIN("nextAttemptAt"))::double precision
+               FROM "AttachmentCleanupOutbox" WHERE status IN ('pending', 'retry')),
+              (SELECT COUNT(*)::bigint FROM "AttachmentCleanupOutbox"
+               WHERE status = 'retry' AND "attemptCount" >= $1)
+            """, connection);
+        command.Parameters.AddWithValue(MaxAttempts);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (await reader.ReadAsync(cancellationToken))
+        {
+            _status.RecordQueue(reader.IsDBNull(0) ? null : reader.GetDouble(0), reader.GetInt64(1));
+        }
     }
 
     internal async Task<List<ClaimedCleanup>> ClaimBatchAsync(string claimToken, CancellationToken cancellationToken)

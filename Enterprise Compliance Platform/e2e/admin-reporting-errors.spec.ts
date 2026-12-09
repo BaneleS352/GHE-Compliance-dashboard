@@ -568,9 +568,11 @@ test.describe("Phase 2 desktop journey breadth", () => {
     await page.goto("/admin-users", { waitUntil: "domcontentloaded" });
     await expect(page.getByRole("heading", { name: "New Declaration", exact: true })).toBeVisible();
     await expect(page.getByRole("heading", { name: "User Management", exact: true })).toHaveCount(0);
-    const forbidden = await apiRequest<{ error: string }>(page, "/api/admin/users");
+    const forbidden = await apiRequest<{ error: string; code?: string }>(page, "/api/admin/users");
     expect(forbidden.status).toBe(403);
-    expect(forbidden.body).toEqual({ error: "Insufficient permissions" });
+    // The stable machine code is additive; the Node-era error text is the contract.
+    expect(forbidden.body).toMatchObject({ error: "Insufficient permissions" });
+    expect(forbidden.body.code).toBe("admin_only");
   });
 
   test("an expired session returns to sign-in and quick login recovers the session", async ({ page }) => {

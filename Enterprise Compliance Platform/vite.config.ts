@@ -2,9 +2,21 @@ import { defineConfig } from 'vite'
 import { fileURLToPath, URL } from 'node:url'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
+import { diagnoseApiProxy } from './src/config/devEndpoints'
 
 const apiProxyTarget = process.env.E2E_API_URL || 'http://localhost:3001'
 const testProviderProxyTarget = process.env.E2E_JWKS_URL || 'http://127.0.0.1:55439'
+const backendUrl = process.env.GHE_BACKEND_URL
+
+function ApiProxyDiagnostics() {
+  return {
+    name: 'ghe-api-proxy-diagnostics',
+    configureServer() {
+      const diagnostic = diagnoseApiProxy(apiProxyTarget, backendUrl)
+      ;(diagnostic.ok ? console.info : console.warn)(`[ghe] ${diagnostic.message}`)
+    },
+  }
+}
 
 function AssetResolver() {
   return {
@@ -23,6 +35,7 @@ export default defineConfig({
     AssetResolver(),
     react(),
     tailwindcss(),
+    ApiProxyDiagnostics(),
   ],
   server: {
     proxy: {

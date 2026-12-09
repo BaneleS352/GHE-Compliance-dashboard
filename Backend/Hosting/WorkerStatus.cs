@@ -15,7 +15,9 @@ public sealed record WorkerHealthSnapshot(
     int ConsecutiveFailures,
     long RowsCompleted,
     long RowsFailed,
-    long LeaseRecoveries);
+    long LeaseRecoveries,
+    double? OldestPendingSeconds,
+    long ExhaustedRows);
 
 /// <summary>
 /// Thread-safe per-worker status used by the hosted workers and the aggregate
@@ -33,6 +35,8 @@ public sealed class WorkerStatus(string name)
     private long _rowsCompleted;
     private long _rowsFailed;
     private long _leaseRecoveries;
+    private double? _oldestPendingSeconds;
+    private long _exhaustedRows;
     private bool _disabled;
 
     public string Name { get; } = name;
@@ -82,6 +86,19 @@ public sealed class WorkerStatus(string name)
         WorkerMetrics.Disabled(Name);
     }
 
+    /// <summary>Queue-derived signals: age of the oldest queued row and rows
+    /// that exhausted their retry budget (operator reconciliation).</summary>
+    public void RecordQueue(double? oldestPendingSeconds, long exhaustedRows)
+    {
+        lock (_gate)
+        {
+            _oldestPendingSeconds = oldestPendingSeconds;
+            _exhaustedRows = exhaustedRows;
+        }
+
+        WorkerMetrics.QueueObserved(Name, oldestPendingSeconds, exhaustedRows);
+    }
+
     public WorkerHealthSnapshot Snapshot()
     {
         lock (_gate)
@@ -98,7 +115,8 @@ public sealed class WorkerStatus(string name)
                         : "healthy";
             return new WorkerHealthSnapshot(
                 Name, state, _lastSuccessfulPoll, _lastBatchCompleted,
-                _consecutiveFailures, _rowsCompleted, _rowsFailed, _leaseRecoveries);
+                _consecutiveFailures, _rowsCompleted, _rowsFailed, _leaseRecoveries,
+                _oldestPendingSeconds, _exhaustedRows);
         }
     }
 }
@@ -126,6 +144,10 @@ public static class WorkerMetrics
         "ghe.workers.leases.recovered", description: "Stale worker leases returned to the queue.");
     private static readonly Counter<long> DisabledWorkers = Meter.CreateCounter<long>(
         "ghe.workers.disabled", description: "Worker starts skipped because the optional integration is disabled.");
+    private static readonly Histogram<double> QueueAge = Meter.CreateHistogram<double>(
+        "ghe.workers.queue.oldest", unit: "s", description: "Age of the oldest queued outbox row per poll.");
+    private static readonly Counter<long> Exhausted = Meter.CreateCounter<long>(
+        "ghe.workers.rows.exhausted", description: "Outbox rows that exhausted their retry budget.");
 
     public static void PollSucceeded(string worker) => PollsSucceeded.Add(1, new KeyValuePair<string, object?>("worker", worker));
 
@@ -140,6 +162,13 @@ public static class WorkerMetrics
     }
 
     public static void Disabled(string worker) => DisabledWorkers.Add(1, new KeyValuePair<string, object?>("worker", worker));
+
+    public static void QueueObserved(string worker, double? oldestPendingSeconds, long exhaustedRows)
+    {
+        var tag = new KeyValuePair<string, object?>("worker", worker);
+        if (oldestPendingSeconds is { } seconds) QueueAge.Record(seconds, tag);
+        if (exhaustedRows > 0) Exhausted.Add(exhaustedRows, tag);
+    }
 }
 
 /// <summary>Registry backing the aggregate worker health endpoint.</summary>

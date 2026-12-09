@@ -174,7 +174,7 @@ echo [6/6] Starting servers...
 :: (internal hosted workers; plan §Phase 9 decision).
 start "Backend" cmd /k "cd /d "%~dp0Backend" && set ASPNETCORE_ENVIRONMENT=Development&& set ASPNETCORE_URLS=http://localhost:3001&& dotnet run --no-build -c Debug"
 
-start "Frontend" cmd /k "cd /d "%~dp0Enterprise Compliance Platform" && npx vite"
+start "Frontend" cmd /k "cd /d "%~dp0Enterprise Compliance Platform" && set GHE_BACKEND_URL=http://localhost:3001&& npx vite"
 
 echo.
 echo ==========================================================

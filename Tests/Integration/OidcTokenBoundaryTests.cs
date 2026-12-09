@@ -26,8 +26,12 @@ public sealed class OidcTokenBoundaryTests
     private const string ClientId = "test-spa-client-id";
     private const string Scope = "access_as_user";
 
-    private static readonly RSA SigningKey = RSA.Create(2048);
-    private static readonly string Kid = Guid.NewGuid().ToString();
+    private sealed record TestKey(string Kid, RSA Key);
+
+    // Mutable published set so rotation can be exercised: the JWKS endpoint
+    // always serves the current list and tokens are minted with MintKey.
+    private static readonly List<TestKey> PublishedKeys = [];
+    private static TestKey MintKey = null!;
     private static WebApplication? Provider;
     private static string Authority = "";
 
@@ -36,6 +40,9 @@ public sealed class OidcTokenBoundaryTests
     {
         var port = FreePort();
         Authority = $"http://127.0.0.1:{port}";
+        MintKey = new TestKey(Guid.NewGuid().ToString(), RSA.Create(2048));
+        PublishedKeys.Add(MintKey);
+
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseUrls(Authority);
         builder.Logging.ClearProviders();
@@ -51,21 +58,27 @@ public sealed class OidcTokenBoundaryTests
         }));
         app.MapGet("/.well-known/jwks.json", () =>
         {
-            var parameters = SigningKey.ExportParameters(false);
+            TestKey[] keys;
+            lock (PublishedKeys)
+            {
+                keys = PublishedKeys.ToArray();
+            }
+
             return Results.Json(new
             {
-                keys = new[]
+                keys = keys.Select(key =>
                 {
-                    new
+                    var parameters = key.Key.ExportParameters(false);
+                    return new
                     {
                         kty = "RSA",
                         n = Base64Url(parameters.Modulus!),
                         e = Base64Url(parameters.Exponent!),
-                        kid = Kid,
+                        kid = key.Kid,
                         alg = "RS256",
                         use = "sig",
-                    },
-                },
+                    };
+                }),
             });
         });
         await app.StartAsync();
@@ -82,7 +95,11 @@ public sealed class OidcTokenBoundaryTests
             Provider = null;
         }
 
-        SigningKey.Dispose();
+        lock (PublishedKeys)
+        {
+            foreach (var key in PublishedKeys) key.Key.Dispose();
+            PublishedKeys.Clear();
+        }
     }
 
     [Test]
@@ -94,6 +111,37 @@ public sealed class OidcTokenBoundaryTests
         // Past authentication the request may fail on database resolution;
         // only a 401 would mean the token boundary rejected a valid token.
         Assert.That(response.StatusCode, Is.Not.EqualTo(HttpStatusCode.Unauthorized));
+    }
+
+    [Test]
+    public async Task Key_rotation_refreshes_cached_signing_keys()
+    {
+        using var factory = new GheFactory(Authority);
+        using var client = factory.CreateClient();
+
+        // Prime the JWKS cache with the current key.
+        var previous = MintKey;
+        using var before = await client.SendAsync(WithToken(MintToken()));
+        Assert.That(before.StatusCode, Is.Not.EqualTo(HttpStatusCode.Unauthorized));
+
+        // Rotate: the published set now contains only a fresh key.
+        var rotated = new TestKey(Guid.NewGuid().ToString(), RSA.Create(2048));
+        lock (PublishedKeys)
+        {
+            PublishedKeys.Clear();
+            PublishedKeys.Add(rotated);
+        }
+
+        MintKey = rotated;
+
+        // An unknown key id triggers a JWKS refresh, so the new key is accepted.
+        using var after = await client.SendAsync(WithToken(MintToken()));
+        Assert.That(after.StatusCode, Is.Not.EqualTo(HttpStatusCode.Unauthorized),
+            "the rotated signing key must be picked up");
+
+        // The retired key is no longer published and its tokens are rejected.
+        using var retired = await client.SendAsync(WithToken(MintToken("valid", previous)));
+        Assert.That(retired.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
     }
 
     [TestCase("wrong-issuer")]
@@ -131,14 +179,15 @@ public sealed class OidcTokenBoundaryTests
         return request;
     }
 
-    private static string MintToken(string scenario = "valid")
+    private static string MintToken(string scenario = "valid", TestKey? signingKey = null)
     {
+        var key = signingKey ?? MintKey;
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var header = new Dictionary<string, object>
         {
             ["alg"] = scenario == "bad-algorithm" ? "HS256" : "RS256",
             ["typ"] = "JWT",
-            ["kid"] = scenario == "unknown-key-id" ? Guid.NewGuid().ToString() : Kid,
+            ["kid"] = scenario == "unknown-key-id" ? Guid.NewGuid().ToString() : key.Kid,
         };
         var payload = new Dictionary<string, object>
         {
@@ -176,7 +225,7 @@ public sealed class OidcTokenBoundaryTests
         }
         else
         {
-            signature = SigningKey.SignData(
+            signature = key.Key.SignData(
                 Encoding.ASCII.GetBytes(signingInput), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
         }
 

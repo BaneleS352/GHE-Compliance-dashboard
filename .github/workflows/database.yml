@@ -91,3 +91,28 @@ jobs:
           tail -n 40 restore-rehearsal.log | while IFS= read -r line; do
             echo "::error::${line:0:900}"
           done
+
+      - name: Restore rehearsal refuses non-disposable targets
+        shell: bash
+        run: |
+          for target in postgres template1; do
+            if bash scripts/rehearse-backup-restore.sh \
+                "postgresql://ghe_user:ghe_password@localhost:5432/ghe_dotnet_migration_cli" \
+                "postgresql://ghe_user:ghe_password@localhost:5432/${target}" > /dev/null 2>&1; then
+              echo "::error::restore-target-accepted target=${target}"
+              exit 1
+            fi
+          done
+          echo "Non-disposable restore targets refused."
+
+      - name: Restore rehearsal rejects a corrupt dump
+        shell: bash
+        run: |
+          head -c 4096 /dev/urandom > /tmp/corrupt.dump
+          if REHEARSAL_DUMP_FILE=/tmp/corrupt.dump bash scripts/rehearse-backup-restore.sh \
+              "postgresql://ghe_user:ghe_password@localhost:5432/ghe_dotnet_migration_cli" \
+              "postgresql://ghe_user:ghe_password@localhost:5432/ghe_restore_corrupt" > /dev/null 2>&1; then
+            echo "::error::corrupt-dump-accepted"
+            exit 1
+          fi
+          echo "Corrupt dump rejected."

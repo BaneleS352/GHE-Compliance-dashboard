@@ -49,30 +49,41 @@ public sealed partial class NotificationService(IConfiguration configuration)
     {
         if (!EmailDeliveryEnabled)
         {
+            NotificationMetrics.RecordSkipped(notificationEvent, "delivery_disabled");
             return;
         }
 
         await transaction.SaveAsync("notification_enqueue", cancellationToken);
         try
         {
-            await QueueNotificationAsync(
+            var queued = await QueueNotificationAsync(
                 connection, transaction, notificationEvent, declarationId, recipientId, dedupeKey, decision, cancellationToken);
             await transaction.ReleaseAsync("notification_enqueue", cancellationToken);
+            if (queued)
+            {
+                NotificationMetrics.RecordEnqueued(notificationEvent);
+            }
+            else
+            {
+                NotificationMetrics.RecordSkipped(notificationEvent, "not_applicable");
+            }
         }
-        catch (PostgresException)
+        catch (PostgresException exception)
         {
             await transaction.RollbackAsync("notification_enqueue", cancellationToken);
             await transaction.ReleaseAsync("notification_enqueue", cancellationToken);
-            // Sanitized error code only; never template/recipient content.
+            // Sanitized error class only; never template/recipient content.
+            NotificationMetrics.RecordEnqueueFailed(notificationEvent, exception.SqlState ?? "postgres_error");
         }
-        catch (Exception)
+        catch (Exception exception)
         {
             await transaction.RollbackAsync("notification_enqueue", cancellationToken);
             await transaction.ReleaseAsync("notification_enqueue", cancellationToken);
+            NotificationMetrics.RecordEnqueueFailed(notificationEvent, exception.GetType().Name);
         }
     }
 
-    private async Task QueueNotificationAsync(
+    private async Task<bool> QueueNotificationAsync(
         NpgsqlConnection connection,
         NpgsqlTransaction transaction,
         string notificationEvent,
@@ -124,14 +135,14 @@ public sealed partial class NotificationService(IConfiguration configuration)
 
         if (employeeName is null || string.IsNullOrEmpty(recipientEmail))
         {
-            return;
+            return false;
         }
 
         var templateSubject = GetTemplateField(templatesJson, notificationEvent, "subject");
         var templateBody = GetTemplateField(templatesJson, notificationEvent, "body");
         if (templateSubject is null || templateBody is null)
         {
-            return;
+            return false;
         }
 
         var subject = Render(templateSubject, declarationId, employeeName, recipientName, decision).Trim();
@@ -146,6 +157,7 @@ public sealed partial class NotificationService(IConfiguration configuration)
         call.Parameters.AddWithValue(body);
         call.Parameters.AddWithValue(dedupeKey);
         await call.ExecuteNonQueryAsync(cancellationToken);
+        return true;
     }
 
     private static string? GetTemplateField(string? templatesJson, string notificationEvent, string field)

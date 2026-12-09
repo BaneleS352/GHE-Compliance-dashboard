@@ -25,9 +25,11 @@ public sealed class CurrentUserContext(
     /// unavailable. Node: `routes/../middleware/auth.ts` authenticate().</summary>
     public async Task<CurrentUser> RequireUserAsync(CancellationToken cancellationToken = default)
     {
-        var principal = httpContextAccessor.HttpContext?.User;
+        var context = httpContextAccessor.HttpContext;
+        var principal = context?.User;
         if (principal?.Identity?.IsAuthenticated != true)
         {
+            Log(context, Authentication.AuthDiagnostics.StageBearerHeader, "missing_or_malformed");
             throw new Database.DomainException(StatusCodes.Status401Unauthorized, "unauthenticated_identity");
         }
 
@@ -35,6 +37,7 @@ public sealed class CurrentUserContext(
             ?? principal.FindFirst(ClaimTypes.NameIdentifier)?.Value;
         if (string.IsNullOrWhiteSpace(objectId))
         {
+            Log(context, Authentication.AuthDiagnostics.StageTokenValidation, "oid_missing");
             throw new Database.DomainException(StatusCodes.Status401Unauthorized, "unauthenticated_identity");
         }
 
@@ -48,18 +51,27 @@ public sealed class CurrentUserContext(
             {
                 if (!long.TryParse(objectId, out var localId))
                 {
+                    Log(context, Authentication.AuthDiagnostics.StageTokenValidation, "oid_invalid");
                     throw new Database.DomainException(StatusCodes.Status401Unauthorized, "unauthenticated_identity");
                 }
 
-                return await userLookup.ResolveByLocalAuthIdAsync(localId, cancellationToken)
-                    ?? throw new Database.DomainException(
+                var localUser = await userLookup.ResolveByLocalAuthIdAsync(localId, cancellationToken);
+                if (localUser is null)
+                {
+                    Log(context, Authentication.AuthDiagnostics.StageLocalIdentityLookup, "local_account_unavailable");
+                    throw new Database.DomainException(
                         StatusCodes.Status403Forbidden, "local_account_unavailable",
                         "Local account is not provisioned or is disabled");
+                }
+
+                LogSuccess(context);
+                return localUser;
             }
 
             var user = await userLookup.ResolveByProviderSubjectAsync(objectId, cancellationToken);
             if (user is null)
             {
+                Log(context, Authentication.AuthDiagnostics.StageLocalIdentityLookup, "identity_not_provisioned");
                 throw new Database.DomainException(
                     StatusCodes.Status403Forbidden, "identity_not_provisioned",
                     "Authenticated user is not provisioned in the application");
@@ -67,18 +79,35 @@ public sealed class CurrentUserContext(
 
             if (!user.IsActive)
             {
+                Log(context, Authentication.AuthDiagnostics.StageLocalIdentityLookup, "account_disabled");
                 throw new Database.DomainException(
                     StatusCodes.Status403Forbidden, "account_disabled",
                     "Application account is disabled");
             }
 
+            LogSuccess(context);
             return user;
         }
         catch (Npgsql.NpgsqlException)
         {
+            Log(context, Authentication.AuthDiagnostics.StageLocalIdentityLookup, "database_unavailable");
             // Sanitized: no connection detail or credentials in the response.
             throw new Database.DomainException(
                 StatusCodes.Status503ServiceUnavailable, "auth_unavailable", "Auth service unavailable");
+        }
+    }
+
+    private static void LogSuccess(HttpContext? context) =>
+        Log(context, Authentication.AuthDiagnostics.StageAuthentication, "user_resolved", success: true);
+
+    private static void Log(HttpContext? context, string stage, string reason, bool success = false)
+    {
+        if (context is not null)
+        {
+            Authentication.AuthDiagnostics.Log(
+                context, stage,
+                success ? Authentication.AuthDiagnostics.OutcomeSuccess : Authentication.AuthDiagnostics.OutcomeFailure,
+                reason);
         }
     }
 

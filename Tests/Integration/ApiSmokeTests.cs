@@ -4,6 +4,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Logging;
+using Tests.Support;
 
 namespace Tests.Integration;
 
@@ -21,19 +22,65 @@ namespace Tests.Integration;
 [Category("Integration")]
 public sealed class ApiSmokeTests
 {
-    private sealed class GheFactory : WebApplicationFactory<Program>
+    private sealed class GheFactory(Action<ILoggingBuilder>? configureLogging = null) : WebApplicationFactory<Program>
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
             // Windows' default EventLog provider requires a registered source
             // and elevated access; neither belongs in an in-process test host.
-            builder.ConfigureLogging(logging => logging.ClearProviders());
+            builder.ConfigureLogging(logging =>
+            {
+                logging.ClearProviders();
+                configureLogging?.Invoke(logging);
+            });
             builder.UseSetting("environment", "Development");
             builder.UseSetting("OIDC_AUTHORITY", "https://login.test/ghe");
             builder.UseSetting("OIDC_AUDIENCE", "api://ghe");
             builder.UseSetting("OIDC_ALLOWED_CLIENT_IDS", "spa-client");
             builder.UseSetting("OIDC_REQUIRED_SCOPE", "access_as_user");
         }
+    }
+
+    [Test]
+    public async Task Request_completion_is_logged_with_method_status_and_request_id()
+    {
+        var capture = new CapturingLoggerProvider();
+        using var factory = new GheFactory(logging => logging.AddProvider(capture));
+        using var client = factory.CreateClient();
+        using var response = await client.GetAsync("/api/health");
+
+        var completion = capture.Entries.FirstOrDefault(entry =>
+            entry.Category.Contains("RequestContextMiddleware", StringComparison.Ordinal) &&
+            entry.Message.Contains("HTTP GET 200 completed", StringComparison.Ordinal));
+        Assert.Multiple(() =>
+        {
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(completion, Is.Not.Null, "request completion event must be emitted");
+            Assert.That(completion!.Message, Does.Contain("RequestId="));
+            Assert.That(completion.Message, Does.Not.Contain("/api/health"), "the request URL must not be logged");
+        });
+    }
+
+    [Test]
+    public async Task Authentication_failure_is_logged_with_a_reason_and_no_token()
+    {
+        var capture = new CapturingLoggerProvider();
+        using var factory = new GheFactory(logging => logging.AddProvider(capture));
+        using var client = factory.CreateClient();
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/api/declarations");
+        request.Headers.Authorization = new("Bearer", "definitely-not-a-valid-token");
+        using var response = await client.SendAsync(request);
+
+        var authEntry = capture.Entries.FirstOrDefault(entry =>
+            entry.Category == "Backend.Authentication" &&
+            entry.Message.Contains("token_validation", StringComparison.Ordinal));
+        Assert.Multiple(() =>
+        {
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+            Assert.That(authEntry, Is.Not.Null, "an authentication diagnostic must be emitted");
+            Assert.That(authEntry!.Message, Does.Contain("failure"));
+            Assert.That(authEntry.Message, Does.Not.Contain("definitely-not-a-valid-token"));
+        });
     }
 
     [Test]

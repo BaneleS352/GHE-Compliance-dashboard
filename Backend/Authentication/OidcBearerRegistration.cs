@@ -91,9 +91,13 @@ public static class OidcBearerRegistration
                     OnChallenge = async context =>
                     {
                         context.HandleResponse();
+                        AuthDiagnostics.Log(
+                            context.HttpContext, AuthDiagnostics.StageTokenValidation,
+                            AuthDiagnostics.OutcomeFailure, "local_token_invalid");
                         context.Response.StatusCode = StatusCodes.Status401Unauthorized;
                         await context.Response.WriteAsJsonAsync(
-                            new { error = InvalidToken }, context.HttpContext.RequestAborted);
+                            new { error = InvalidToken, code = "invalid_token" },
+                            context.HttpContext.RequestAborted);
                     },
                 };
             });
@@ -216,6 +220,22 @@ public static class OidcBearerRegistration
                 context.HandleResponse();
                 var failure = context.AuthenticateFailure;
                 var transient = HasTransientProviderFailure(failure);
+                var reason = transient
+                    ? "provider_unavailable"
+                    : failure?.Message switch
+                    {
+                        MissingObjectId => "oid_missing",
+                        UntrustedClient => "client_not_allowed",
+                        MissingScope => "required_scope_missing",
+                        "Token issued-at claim is missing or invalid" => "issued_at_invalid",
+                        _ when HasUnknownSigningKey(failure) => "signing_key_not_found",
+                        _ when string.IsNullOrWhiteSpace(context.Request.Headers.Authorization) => "bearer_header_missing",
+                        _ => ClassifyTokenFailure(failure),
+                    };
+                AuthDiagnostics.Log(
+                    context.HttpContext, AuthDiagnostics.StageTokenValidation,
+                    AuthDiagnostics.OutcomeFailure, reason);
+
                 var error = transient
                     ? ProviderUnavailable
                     : failure?.Message switch
@@ -232,7 +252,8 @@ public static class OidcBearerRegistration
                 context.Response.StatusCode = transient
                     ? StatusCodes.Status503ServiceUnavailable
                     : StatusCodes.Status401Unauthorized;
-                await context.Response.WriteAsJsonAsync(new { error }, context.HttpContext.RequestAborted);
+                await context.Response.WriteAsJsonAsync(
+                    new { error, code = reason }, context.HttpContext.RequestAborted);
             },
         };
     }
@@ -358,6 +379,23 @@ public static class OidcBearerRegistration
 
         return false;
     }
+
+    /// <summary>Fixed reason vocabulary for token validation failures; no
+    /// token text or claims are inspected beyond the exception type.</summary>
+    private static string ClassifyTokenFailure(Exception? exception) => exception switch
+    {
+        SecurityTokenExpiredException => "token_expired",
+        SecurityTokenNotYetValidException => "token_not_yet_valid",
+        SecurityTokenSignatureKeyNotFoundException => "signing_key_not_found",
+        SecurityTokenInvalidSignatureException => "signature_invalid",
+        SecurityTokenInvalidIssuerException => "issuer_mismatch",
+        SecurityTokenInvalidAudienceException => "audience_mismatch",
+        SecurityTokenInvalidLifetimeException => "lifetime_invalid",
+        SecurityTokenNoExpirationException => "expiration_missing",
+        SecurityTokenInvalidAlgorithmException => "algorithm_invalid",
+        SecurityTokenMalformedException => "token_malformed",
+        _ => "invalid_token",
+    };
 
     private sealed record OidcSettings(
         string Authority,

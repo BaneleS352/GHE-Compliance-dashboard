@@ -69,8 +69,24 @@ var corsOrigins = ReadCorsOrigins(builder.Configuration, builder.Environment.IsD
 builder.Services.AddControllers()
     .ConfigureApiBehaviorOptions(options =>
     {
-        options.InvalidModelStateResponseFactory = _ =>
-            new Microsoft.AspNetCore.Mvc.BadRequestObjectResult(new { error = "Invalid request" });
+        // The Node-era `error` text stays the client contract; `code` and the
+        // field-level `details` are additive guidance for correctable input
+        // (model-state messages never include submitted values).
+        options.InvalidModelStateResponseFactory = context =>
+            new Microsoft.AspNetCore.Mvc.BadRequestObjectResult(new
+            {
+                error = "Invalid request",
+                code = "invalid_request",
+                details = context.ModelState
+                    .Where(entry => entry.Value?.Errors.Count > 0)
+                    .ToDictionary(
+                        entry => entry.Key,
+                        entry => entry.Value!.Errors
+                            .Select(error => string.IsNullOrWhiteSpace(error.ErrorMessage)
+                                ? "Invalid value"
+                                : error.ErrorMessage)
+                            .ToArray()),
+            });
     });
 builder.Services.AddGheOidcBearer(builder.Configuration, builder.Environment);
 builder.Services.AddPostgresDataSource(builder.Configuration, builder.Environment);
@@ -126,7 +142,7 @@ builder.Services.AddRateLimiter(options =>
     options.OnRejected = async (context, cancellationToken) =>
     {
         await context.HttpContext.Response.WriteAsJsonAsync(
-            new { error = "Too many requests. Please try again later." },
+            new { error = "Too many requests. Please try again later.", code = "rate_limited" },
             cancellationToken);
     };
 
@@ -217,18 +233,34 @@ app.MapGet("/api/health", () => Results.Ok(new
 })).AllowAnonymous();
 
 // Aggregate worker health (no queue payloads, addresses, or storage
-// references). Liveness stays at /api/health; this endpoint lets operators
-// distinguish idle, degraded, and disabled background workers.
+// references) plus the names of firing alert rules. Liveness stays at
+// /api/health; this endpoint lets operators distinguish idle, degraded, and
+// disabled background workers.
 app.MapGet("/api/health/workers", (WorkerStatusRegistry registry) =>
-    Results.Ok(new { workers = registry.Snapshot() })).AllowAnonymous();
+{
+    var workers = registry.Snapshot();
+    return Results.Ok(new
+    {
+        workers,
+        alerts = WorkerAlertRules.EvaluateAll(workers, DateTimeOffset.UtcNow),
+    });
+}).AllowAnonymous();
 
 app.MapControllers();
 RequestDelegate notFoundHandler = async context =>
 {
     context.Response.StatusCode = StatusCodes.Status404NotFound;
-    await context.Response.WriteAsJsonAsync(new { error = "Not found" });
+    await context.Response.WriteAsJsonAsync(new { error = "Not found", code = "not_found" });
 };
 app.MapFallback(notFoundHandler).AllowAnonymous();
+
+// Structured lifecycle events (the request log already carries method,
+// status, elapsed time, and the request ID without the URL).
+app.Lifetime.ApplicationStarted.Register(() =>
+    app.Logger.LogInformation(
+        "Host started Environment={Environment}", app.Environment.EnvironmentName));
+app.Lifetime.ApplicationStopping.Register(() =>
+    app.Logger.LogInformation("Host stopping"));
 
 app.Run();
 

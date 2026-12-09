@@ -2,9 +2,12 @@ namespace Backend.Hosting;
 
 /// <summary>
 /// Centralized exception mapping: domain rejections carry a client-safe
-/// message and stable status; everything else is a sanitized 500. Logs
-/// contain only the machine-readable code/exception type and request ID —
-/// never exception detail or request content (plan §6 security baseline).
+/// message and stable status/code; everything else is a sanitized 500. The
+/// response body is <c>{ error, code }</c> (additive to the Node-era
+/// <c>{ error }</c> contract) so callers can branch on a stable machine code
+/// while the request ID stays in <c>X-Request-Id</c>. Logs contain only the
+/// machine-readable code/exception type and request ID - never exception
+/// detail or request content (plan §6 security baseline).
 /// </summary>
 public sealed class ExceptionMappingMiddleware(
     RequestDelegate next,
@@ -18,7 +21,8 @@ public sealed class ExceptionMappingMiddleware(
         }
         catch (Exception exception) when (!httpContext.Response.HasStarted)
         {
-            var statusCode = StatusCodes.Status500InternalServerError;
+            int statusCode;
+            string code;
             string error;
 
             if (exception is Database.DomainException domain)
@@ -28,6 +32,7 @@ public sealed class ExceptionMappingMiddleware(
                     domain.ErrorCode,
                     httpContext.TraceIdentifier));
                 statusCode = domain.StatusCode;
+                code = domain.ErrorCode;
                 error = domain.Message;
             }
             else
@@ -37,6 +42,7 @@ public sealed class ExceptionMappingMiddleware(
                     exception.GetType().Name,
                     httpContext.TraceIdentifier));
 
+                statusCode = StatusCodes.Status500InternalServerError;
                 if (exception is BadHttpRequestException badRequest &&
                     badRequest.StatusCode is >= 400 and <= 599)
                 {
@@ -55,20 +61,21 @@ public sealed class ExceptionMappingMiddleware(
                     statusCode = StatusCodes.Status400BadRequest;
                 }
 
-                error = statusCode switch
+                (code, error) = statusCode switch
                 {
-                    StatusCodes.Status413PayloadTooLarge => "Request too large",
+                    StatusCodes.Status413PayloadTooLarge => ("request_too_large", "Request too large"),
                     StatusCodes.Status400BadRequest when exception is Npgsql.PostgresException =>
-                        "Invalid organization relationship",
-                    >= 400 and < 500 => "Invalid request",
-                    _ => "Internal server error",
+                        ("invalid_organization_relationship", "Invalid organization relationship"),
+                    >= 400 and < 500 => ("invalid_request", "Invalid request"),
+                    _ => ("internal_error", "Internal server error"),
                 };
             }
 
             httpContext.Response.Clear();
             httpContext.Response.StatusCode = statusCode;
             httpContext.Response.Headers["X-Request-Id"] = httpContext.TraceIdentifier;
-            await httpContext.Response.WriteAsJsonAsync(new { error }, httpContext.RequestAborted);
+            await httpContext.Response.WriteAsJsonAsync(
+                new { error, code }, httpContext.RequestAborted);
         }
     }
 
