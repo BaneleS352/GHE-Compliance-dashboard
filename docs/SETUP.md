@@ -39,7 +39,7 @@ The migration job is the sole schema owner. The API and its hosted workers do no
 
 ## Local fixtures, attachments, and email
 
-`Tools/GheFixtures` provides the throwaway OIDC/JWKS provider, deterministic database seed, SMTP capture inbox, HTTPS HIS stub, and legacy attachment migration command. It is local/test tooling and must not be connected to production data or tenant credentials. `dev.bat` starts the OIDC provider only when `VITE_ENABLE_DUMMY_USERS=true` is set in the SPA environment file.
+`Tools/GheFixtures` provides the throwaway OIDC/JWKS provider, deterministic database seed, SMTP capture inbox, HTTPS HIS stub, and legacy attachment migration command. It is local/test tooling and must not be connected to production data or tenant credentials. `dev.bat` starts the OIDC provider and seeds its linked dummy accounts only when `VITE_ENABLE_DUMMY_USERS=true` is set in the SPA environment file. Dummy-user mode resets deterministic fixture records in the configured local database; use it only with the disposable local development database.
 
 Azurite is the only attachment-storage adapter currently implemented. `dev.bat` starts Azurite 3.38.0 with `npx` and stores its data under `%LOCALAPPDATA%\GHEComplianceDashboard\Azurite`; it binds to loopback port 10000. To start it manually in PowerShell, use `npx --yes azurite@3.38.0 --location "$env:LOCALAPPDATA\GHEComplianceDashboard\Azurite" --blobHost 127.0.0.1 --blobPort 10000`. Docker Compose remains available for the container stack, but it is not needed for local development. Azurite is not the production storage decision.
 
@@ -65,4 +65,4 @@ PostgreSQL integration checks require the documented disposable `TEST_DATABASE_U
 - **Migration failure:** run `--migrate` with the migration connection and inspect sanitized logs. Do not grant DDL rights to the API as a workaround.
 - **Azurite unavailable:** check the Azurite window for npm/network errors and verify port 10000.
 - **Missing OIDC configuration:** configure every required `OIDC_*` value or use the isolated local fixture provider. Do not weaken token validation.
-- **Port conflict:** check ports 3001, 5173, 10000, and 55439 before starting services.
+- **Port conflict:** check ports 3001, 5173, 10000, and the fixture ports 55139/55144 used by `dev.bat` dummy-user mode. CI/Playwright defaults remain configurable and commonly use 55439/55444; Windows Hyper-V can reserve that range on some machines.

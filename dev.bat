@@ -9,8 +9,8 @@ if not errorlevel 1 set "DUMMY_USERS_ENABLED=true"
 
 :: Use this checkout's env files instead of stale app values inherited
 :: from the shell that launched the batch file. `set "NAME="` removes a var.
-for %%V in (DATABASE_URL DATABASE_MIGRATION_URL OIDC_AUTHORITY OIDC_ISSUER OIDC_AUDIENCE OIDC_ALLOWED_CLIENT_IDS OIDC_REQUIRED_SCOPE CORS_ORIGIN LOCAL_AUTH_ENABLED EMAIL_DELIVERY_ENABLED SMTP_HOST SMTP_PORT SMTP_FROM SMTP_USERNAME SMTP_PASSWORD HIS_BASE_URL HIS_ALLOWED_HOSTS HIS_TOKEN STAFF_PROFILE_SYNC_ENABLED) do set "%%V="
-for %%V in (VITE_ENABLE_DUMMY_USERS VITE_ENTRA_AUTHORITY VITE_ENTRA_CLIENT_ID VITE_ENTRA_API_SCOPE VITE_ENTRA_REDIRECT_URI E2E_API_URL E2E_JWKS_URL NODE_TLS_REJECT_UNAUTHORIZED ENTRA_GRAPH_ACCESS_TOKEN) do set "%%V="
+for %%V in (DATABASE_URL DATABASE_MIGRATION_URL OIDC_AUTHORITY OIDC_ISSUER OIDC_AUDIENCE OIDC_ALLOWED_CLIENT_IDS OIDC_REQUIRED_SCOPE CORS_ORIGIN LOCAL_AUTH_ENABLED EMAIL_DELIVERY_ENABLED SMTP_HOST SMTP_PORT SMTP_FROM SMTP_USERNAME SMTP_PASSWORD HIS_BASE_URL HIS_ALLOWED_HOSTS HIS_TOKEN STAFF_PROFILE_SYNC_ENABLED GHE_TEST_IDENTITY_SEED NODE_ENV) do set "%%V="
+for %%V in (VITE_ENABLE_DUMMY_USERS VITE_ENTRA_AUTHORITY VITE_ENTRA_CLIENT_ID VITE_ENTRA_API_SCOPE VITE_ENTRA_REDIRECT_URI E2E_API_URL E2E_JWKS_URL E2E_EMAIL_CAPTURE_URL NODE_TLS_REJECT_UNAUTHORIZED ENTRA_GRAPH_ACCESS_TOKEN) do set "%%V="
 for %%V in (AZURITE_CONNECTION_STRING AZURITE_CONTAINER) do set "%%V="
 
 :: Use the root settings file shared with Docker Compose. This keeps local API
@@ -116,16 +116,19 @@ echo Azurite attachment storage is ready.
 if /I "%DUMMY_USERS_ENABLED%"=="true" (
     echo.
     echo Starting the local OpenID test provider for dummy users...
+    :: Windows may reserve 55412-55511 for Hyper-V; use local ports outside that range.
+    set "E2E_JWKS_URL=http://127.0.0.1:55139"
+    set "E2E_EMAIL_CAPTURE_URL=http://127.0.0.1:55144"
     start "OIDC Test Provider" cmd /k "cd /d "%~dp0" && dotnet run --project Tools/GheFixtures -- serve"
-    powershell -NoProfile -Command "$ready = $false; for ($i = 0; $i -lt 30; $i++) { if (Test-NetConnection -ComputerName 127.0.0.1 -Port 55439 -InformationLevel Quiet) { $ready = $true; break }; Start-Sleep -Seconds 1 }; if ($ready) { exit 0 } else { exit 1 }" >nul 2>nul
+    powershell -NoProfile -Command "$ready = $false; for ($i = 0; $i -lt 30; $i++) { if (Test-NetConnection -ComputerName 127.0.0.1 -Port 55139 -InformationLevel Quiet) { $ready = $true; break }; Start-Sleep -Seconds 1 }; if ($ready) { exit 0 } else { exit 1 }" >nul 2>nul
     if errorlevel 1 (
         echo.
-        echo ERROR: The dummy-user OIDC provider did not start on 127.0.0.1:55439.
+        echo ERROR: The dummy-user OIDC provider did not start on 127.0.0.1:55139.
         pause
         exit /b 1
     )
-    set "OIDC_AUTHORITY=http://127.0.0.1:55439"
-    set "OIDC_ISSUER=http://127.0.0.1:55439"
+    set "OIDC_AUTHORITY=http://127.0.0.1:55139"
+    set "OIDC_ISSUER=http://127.0.0.1:55139"
     set "OIDC_AUDIENCE=ghe-test-api-audience"
     set "OIDC_ALLOWED_CLIENT_IDS=test-spa-client-id"
     set "OIDC_REQUIRED_SCOPE=access_as_user"
@@ -146,6 +149,22 @@ if errorlevel 1 (
     exit /b 1
 )
 cd /d "%~dp0"
+
+if /I "%DUMMY_USERS_ENABLED%"=="true" (
+    echo.
+    echo Seeding local dummy-user accounts and test identity links...
+    set "GHE_TEST_IDENTITY_SEED=true"
+    set "NODE_ENV=Development"
+    dotnet run --project Tools/GheFixtures -- seed
+    if errorlevel 1 (
+        echo.
+        echo ERROR: Dummy-user data could not be seeded in the local database.
+        echo Review the sanitized error above and verify DATABASE_URL.
+        pause
+        exit /b 1
+    )
+    set "GHE_TEST_IDENTITY_SEED="
+)
 
 :: ── Frontend setup ─────────────────────────────────────────────────
 cd /d "%~dp0Enterprise Compliance Platform"
