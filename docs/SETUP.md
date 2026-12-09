@@ -63,13 +63,18 @@ Configured-provider preflight (read-only unless stated) is available through `To
 
 ```powershell
 dotnet run --project Tools/GheDiagnostics -- smtp      # add --send-test --to <address> to send
-dotnet run --project Tools/GheDiagnostics -- his --employee <code>
+dotnet run --project Tools/GheDiagnostics -- his --employee-code <digits>
 dotnet run --project Tools/GheDiagnostics -- oidc
 dotnet run --project Tools/GheDiagnostics -- email-db
 dotnet run --project Tools/GheDiagnostics -- azurite
 ```
 
 See [OPERATIONS.md](OPERATIONS.md) for stage meanings and limits.
+
+The HIS command follows the retired Node `staff:inspect` behavior: it prints the
+lookup URL, response shape, and full response body to the console. HIS records
+can contain employee personal information; do not save this output in shared
+logs or CI artifacts. Authentication header values remain hidden.
 
 ## Troubleshooting
 

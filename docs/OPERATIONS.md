@@ -46,20 +46,22 @@ mirror these rules; the collector itself is not configured in this repository.
 
 `Tools/GheDiagnostics` provides read-only operator checks (exit 0 = pass,
 1 = a stage failed, 2 = usage/configuration). Configuration comes from the
-process environment, then `.env` and the frontend `.env.local`/`.env`; values
-are never printed.
+process environment, then `.env` and the frontend `.env.local`/`.env`; secret
+values are never printed. The HIS check intentionally prints the selected
+response body and lookup URL for diagnosis, so do not capture that command in
+shared logs or CI output.
 
 ```powershell
 dotnet run --project Tools/GheDiagnostics -- smtp
 dotnet run --project Tools/GheDiagnostics -- smtp --send-test --to you@example.com   # opt-in send
-dotnet run --project Tools/GheDiagnostics -- his --employee HB-204478
+dotnet run --project Tools/GheDiagnostics -- his --employee-code 204478
 dotnet run --project Tools/GheDiagnostics -- oidc
 dotnet run --project Tools/GheDiagnostics -- email-db
 dotnet run --project Tools/GheDiagnostics -- azurite
 ```
 
-- `smtp` validates configuration, DNS, TCP, greeting, STARTTLS, certificate-validated TLS, optional AUTH, and (only with `--send-test --to`) relay acceptance. Implicit TLS is rejected.
-- `his` performs one bounded lookup for the supplied identifier and prints status, record count, and field names/types only.
+- `smtp` validates configuration, DNS, TCP, greeting, STARTTLS, certificate-validated TLS, optional AUTH, and (only with `--send-test --to`) relay acceptance. Send failures identify sender/recipient/DATA/delivery and report a closed connection as `*_no_response`, not as a fabricated SMTP code. Implicit TLS is rejected.
+- `his` performs a bounded lookup using `--employee-code`, `--employee-id`, `--email`, and/or `--name` (the existing `--employee` option aliases `--employee-id`). It prints the request URL, auth-header presence, HTTP status, content type, response field paths/types, and full response body like the retired Node `staff:inspect` script. The body can contain employee data; auth values are hidden.
 - `oidc` compares backend/SPA settings, probes discovery and JWKS, and runs a noninteractive authorization probe. It never redeems a code or prints tokens; `login_required` only proves the client/redirect/scope are recognized.
 - `email-db` inspects `EmailOutbox` columns and the `enqueue_email_notification` signature without calling it.
 - `azurite` performs authenticated service/container reads only.

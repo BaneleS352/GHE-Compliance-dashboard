@@ -138,6 +138,18 @@ public static class SmtpDiagnostic
         reader = new StreamReader(ssl, Encoding.ASCII, leaveOpen: true);
         writer = new StreamWriter(ssl, Encoding.ASCII, leaveOpen: true) { NewLine = "\r\n", AutoFlush = true };
 
+        // SMTP extensions are reset when TLS starts. Negotiate them again
+        // before AUTH or MAIL FROM, as standard SMTP clients do.
+        await writer.WriteLineAsync("EHLO ghe-diagnostics");
+        var secureEhlo = await ReadResponseAsync(reader, timeout.Token);
+        Stage("ehlo_tls", secureEhlo.Code == 250,
+            secureEhlo.Code == 250 ? "accepted" : SmtpFailureCode("ehlo_tls", secureEhlo.Code),
+            "The relay did not accept EHLO after STARTTLS.");
+        if (secureEhlo.Code != 250)
+        {
+            return new DiagnosticReport("smtp", stages);
+        }
+
         if (!string.IsNullOrEmpty(settings.Username))
         {
             await writer.WriteLineAsync("AUTH LOGIN");
@@ -173,30 +185,47 @@ public static class SmtpDiagnostic
             {
                 await writer.WriteLineAsync($"MAIL FROM:<{settings.From}>");
                 var mailFrom = await ReadResponseAsync(reader, timeout.Token);
+                if (mailFrom.Code != 250)
+                {
+                    Stage("send", false, SmtpFailureCode("sender", mailFrom.Code),
+                        mailFrom.Code == 0
+                            ? "The relay closed the connection without replying to the sender command; check relay policy and server logs."
+                            : "The relay rejected the configured sender address.");
+                    return new DiagnosticReport("smtp", stages);
+                }
+
                 await writer.WriteLineAsync($"RCPT TO:<{recipient.Trim()}>");
                 var rcpt = await ReadResponseAsync(reader, timeout.Token);
-                var data = 0;
-                if (mailFrom.Code == 250 && rcpt.Code is 250 or 251)
+                if (rcpt.Code is not (250 or 251))
                 {
-                    await writer.WriteLineAsync("DATA");
-                    data = (await ReadResponseAsync(reader, timeout.Token)).Code;
+                    Stage("send", false, SmtpFailureCode("recipient", rcpt.Code),
+                        rcpt.Code == 0
+                            ? "The relay closed the connection without replying to the recipient command; check relay policy and server logs."
+                            : "The relay rejected this recipient; check relay authorization and recipient policy.");
+                    return new DiagnosticReport("smtp", stages);
                 }
 
-                var accepted = 0;
-                if (data == 354)
+                await writer.WriteLineAsync("DATA");
+                var data = await ReadResponseAsync(reader, timeout.Token);
+                if (data.Code != 354)
                 {
-                    await writer.WriteLineAsync($"From: {settings.From}");
-                    await writer.WriteLineAsync($"To: {recipient.Trim()}");
-                    await writer.WriteLineAsync("Subject: GHE diagnostics test message");
-                    await writer.WriteLineAsync("");
-                    await writer.WriteLineAsync("This is a GHE diagnostics test message.");
-                    await writer.WriteLineAsync(".");
-                    accepted = (await ReadResponseAsync(reader, timeout.Token)).Code;
+                    Stage("send", false, SmtpFailureCode("data_command", data.Code),
+                        data.Code == 0
+                            ? "The relay closed the connection without replying to the DATA command; check relay policy and server logs."
+                            : "The relay did not accept the message data command.");
+                    return new DiagnosticReport("smtp", stages);
                 }
 
-                Stage("send", accepted == 250,
-                    accepted == 250 ? "accepted" : $"rejected_{accepted}",
-                    "The relay did not accept the test message.");
+                await writer.WriteLineAsync($"From: {settings.From}");
+                await writer.WriteLineAsync($"To: {recipient.Trim()}");
+                await writer.WriteLineAsync("Subject: GHE diagnostics test message");
+                await writer.WriteLineAsync("");
+                await writer.WriteLineAsync("This is a GHE diagnostics test message.");
+                await writer.WriteLineAsync(".");
+                var delivery = await ReadResponseAsync(reader, timeout.Token);
+                Stage("send", delivery.Code == 250,
+                    delivery.Code == 250 ? "accepted" : SmtpFailureCode("delivery", delivery.Code),
+                    "The relay did not confirm acceptance of the test message; check sender/recipient authorization and relay policy.");
             }
         }
 
@@ -207,6 +236,10 @@ public static class SmtpDiagnostic
     private static bool Validate(
         X509Certificate? certificate, SslPolicyErrors errors, X509Certificate2? customCa) =>
         CertificateTrust.Validate(certificate, errors, customCa);
+
+    private static string SmtpFailureCode(string stage, int code) =>
+        code == 0 ? $"{stage}_no_response" : $"{stage}_rejected_{code}";
+
     private sealed record SmtpResponse(int Code, IReadOnlyList<string> Lines);
 
     private static async Task<SmtpResponse> ReadResponseAsync(StreamReader reader, CancellationToken cancellationToken)

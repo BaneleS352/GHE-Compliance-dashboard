@@ -48,13 +48,15 @@ internal static class DiagnosticCli
                     recipient: options.GetValueOrDefault("to"),
                     caFile,
                     CancellationToken.None),
-                "his" => await HisDiagnostic.RunAsync(
+                "his" => await HisDiagnostic.RunWithLookupsAsync(
                     CreateHttpClient(caFile),
                     new HisProbeSettings(
                         config["HIS_BASE_URL"] ?? config["STAFF_API_ENDPOINT"] ?? "",
                         config["HIS_TOKEN"] ?? config["AUTH_TOKEN"],
-                        SplitList(config["HIS_ALLOWED_HOSTS"] ?? config["STAFF_API_ALLOWED_HOSTS"] ?? "")),
-                    options.GetValueOrDefault("employee"),
+                        SplitList(config["HIS_ALLOWED_HOSTS"] ?? config["STAFF_API_ALLOWED_HOSTS"] ?? ""),
+                        config["AUTH_TOKEN_HEADER"] ?? "Authorization",
+                        config["AUTH_TOKEN_SCHEME"] ?? "Bearer"),
+                    HisLookups(options, config),
                     CancellationToken.None),
                 "oidc" => await OidcDiagnostic.RunAsync(
                     CreateHttpClient(caFile),
@@ -112,7 +114,7 @@ internal static class DiagnosticCli
                 CertificateTrust.Validate(certificate, errors, ca);
         }
 
-        return new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(15) };
+        return new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(20) };
     }
 
     private static Dictionary<string, string?> ParseOptions(string[] args)
@@ -123,6 +125,13 @@ internal static class DiagnosticCli
             var argument = args[index];
             if (!argument.StartsWith("--", StringComparison.Ordinal))
             {
+                continue;
+            }
+
+            var equals = argument.IndexOf('=', 2);
+            if (equals >= 0)
+            {
+                options[argument[2..equals]] = argument[(equals + 1)..];
                 continue;
             }
 
@@ -146,6 +155,63 @@ internal static class DiagnosticCli
 
     private static string[] SplitList(string value) =>
         value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+    private static IReadOnlyDictionary<string, string> HisLookups(
+        IReadOnlyDictionary<string, string?> options, DiagnosticConfig config)
+    {
+        var lookups = new Dictionary<string, string>(StringComparer.Ordinal);
+        var flags = new[] { "employee-code", "employee-id", "email", "name" };
+        var hasLookupFlag = flags.Any(options.ContainsKey) || options.ContainsKey("employee");
+
+        foreach (var flag in flags)
+        {
+            if (!options.TryGetValue(flag, out var raw))
+                continue;
+            var value = raw?.Trim();
+            if (string.IsNullOrWhiteSpace(value))
+                throw new InvalidOperationException($"--{flag} requires a value.");
+
+            switch (flag)
+            {
+                case "employee-code":
+                case "employee-id":
+                    if (!System.Text.RegularExpressions.Regex.IsMatch(value, @"^\d+$"))
+                        throw new InvalidOperationException($"--{flag} must contain digits only.");
+                    lookups[flag == "employee-code" ? "employeeCode" : "employeeId"] = value;
+                    break;
+                case "email":
+                    if (!System.Text.RegularExpressions.Regex.IsMatch(value, @"^[^\s@]+@[^\s@]+\.[^\s@]+$"))
+                        throw new InvalidOperationException("--email must be a valid email address.");
+                    lookups["email"] = value;
+                    break;
+                case "name":
+                    lookups["name"] = value;
+                    break;
+            }
+        }
+
+        if (options.TryGetValue("employee", out var legacyEmployee))
+        {
+            var value = legacyEmployee?.Trim();
+            if (string.IsNullOrWhiteSpace(value) || !System.Text.RegularExpressions.Regex.IsMatch(value, @"^\d+$"))
+                throw new InvalidOperationException("--employee must contain digits only.");
+            lookups["employeeId"] = value;
+        }
+
+        if (!hasLookupFlag)
+        {
+            var fallbackEmail = config["STAFF_API_EMAIL"]?.Trim();
+            if (string.IsNullOrWhiteSpace(fallbackEmail) ||
+                !System.Text.RegularExpressions.Regex.IsMatch(fallbackEmail, @"^[^\s@]+@[^\s@]+\.[^\s@]+$"))
+            {
+                throw new InvalidOperationException(
+                    "Provide --employee-code, --employee-id, --email, and/or --name, or configure STAFF_API_EMAIL.");
+            }
+            lookups["email"] = fallbackEmail;
+        }
+
+        return lookups;
+    }
 
     /// <summary>Accepts the Node-style PostgreSQL URL used in .env files or a
     /// native Npgsql connection string.</summary>
@@ -201,7 +267,8 @@ internal static class DiagnosticCli
             checks:
               smtp       SMTP configuration, DNS, TCP, greeting, STARTTLS, TLS, AUTH
                          [--send-test --to <address>] sends one message (opt-in)
-              his        HIS endpoint contract; needs --employee <code>
+              his        HIS lookup; accepts --employee-code <digits>, --employee-id <digits>, --email <address>, and/or --name <text>
+                         --employee <digits> remains an alias for --employee-id
               oidc       OIDC discovery/JWKS and a noninteractive authorization probe
               email-db   read-only EmailOutbox schema and enqueue-procedure signature
               azurite    authenticated blob service and container access (read-only)

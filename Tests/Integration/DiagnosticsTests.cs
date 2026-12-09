@@ -165,12 +165,12 @@ public sealed class DiagnosticsTests
             Is.EqualTo("implicit_tls_unsupported"));
     }
 
-    [TestCase("ok", "records=1")]
+    [TestCase("ok", "json_body")]
     [TestCase("unauthorized", "auth_rejected")]
     [TestCase("redirect", "redirect_rejected")]
-    [TestCase("malformed", "malformed_json")]
+    [TestCase("malformed", "non_json_body")]
     [TestCase("timeout", "timeout")]
-    [TestCase("empty", "no_records")]
+    [TestCase("empty", "json_body")]
     public async Task His_preflight_classifies_outcomes(string scenario, string expectedCode)
     {
         using var client = new HttpClient(new ScenarioHandler(scenario));
@@ -185,7 +185,7 @@ public sealed class DiagnosticsTests
     }
 
     [Test]
-    public async Task His_preflight_prints_field_names_but_no_values()
+    public async Task His_preflight_prints_response_shape_and_full_json_but_hides_token()
     {
         using var client = new HttpClient(new ScenarioHandler("ok"));
         var report = await HisDiagnostic.RunAsync(
@@ -198,10 +198,11 @@ public sealed class DiagnosticsTests
         var text = writer.ToString();
         Assert.Multiple(() =>
         {
-            Assert.That(text, Does.Contain("employeeCode:string"));
-            Assert.That(text, Does.Not.Contain("Nomvula"));
-            Assert.That(text, Does.Not.Contain("nomvula@hb.co.za"));
-            Assert.That(text, Does.Not.Contain("HB-204478"));
+            Assert.That(text, Does.Contain("$.data[].employeeCode: string"));
+            Assert.That(text, Does.Contain("Response JSON:"));
+            Assert.That(text, Does.Contain("Nomvula Dlamini"));
+            Assert.That(text, Does.Contain("nomvula@hb.co.za"));
+            Assert.That(text, Does.Contain("HB-204478"));
             Assert.That(text, Does.Not.Contain("test-token"));
         });
     }
@@ -220,7 +221,7 @@ public sealed class DiagnosticsTests
         {
             Assert.That(insecure.Stages[0].Code, Is.EqualTo("invalid_endpoint"));
             Assert.That(notAllowed.Stages[0].Code, Is.EqualTo("host_not_allowed"));
-            Assert.That(noEmployee.Stages[0].Code, Is.EqualTo("employee_identifier_required"));
+            Assert.That(noEmployee.Stages[0].Code, Is.EqualTo("lookup_required"));
         });
     }
 

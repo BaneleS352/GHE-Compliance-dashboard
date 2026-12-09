@@ -1,10 +1,8 @@
 namespace GheDiagnostics;
 
-/// <summary>
-/// One probe stage. <see cref="Code"/> is a fixed vocabulary value (never raw
-/// provider text); <see cref="Hint"/> is static guidance, never response data.
-/// </summary>
-public sealed record DiagnosticStage(string Name, bool Passed, string Code, string? Hint = null);
+/// <summary>One probe stage, optionally with operator-requested response detail.</summary>
+public sealed record DiagnosticStage(
+    string Name, bool Passed, string Code, string? Hint = null, string? Detail = null);
 
 /// <summary>Ordered stage results for one check; the process exit code is
 /// nonzero when any stage fails.</summary>
@@ -21,6 +19,14 @@ public sealed record DiagnosticReport(string Check, IReadOnlyList<DiagnosticStag
             if (!stage.Passed && stage.Hint is not null)
             {
                 output.WriteLine($"       hint: {stage.Hint}");
+            }
+            if (stage.Detail is not null)
+            {
+                using var reader = new StringReader(stage.Detail);
+                while (reader.ReadLine() is { } line)
+                {
+                    output.WriteLine($"       {line}");
+                }
             }
         }
     }
