@@ -59,6 +59,18 @@ npx playwright test --retries=0
 
 PostgreSQL integration checks require the documented disposable `TEST_DATABASE_URL`; inspect output to distinguish passed checks from skipped checks. Playwright needs PostgreSQL, Azurite, and the fixture host's SMTP test certificate/configuration. CI is the authoritative runtime gate when local Docker or executable policy blocks newly built binaries.
 
+Configured-provider preflight (read-only unless stated) is available through `Tools/GheDiagnostics`:
+
+```powershell
+dotnet run --project Tools/GheDiagnostics -- smtp      # add --send-test --to <address> to send
+dotnet run --project Tools/GheDiagnostics -- his --employee <code>
+dotnet run --project Tools/GheDiagnostics -- oidc
+dotnet run --project Tools/GheDiagnostics -- email-db
+dotnet run --project Tools/GheDiagnostics -- azurite
+```
+
+See [OPERATIONS.md](OPERATIONS.md) for stage meanings and limits.
+
 ## Troubleshooting
 
 - **PostgreSQL TLS failure:** local PostgreSQL may be non-TLS; use Development locally. Production requires verified TLS.

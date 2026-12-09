@@ -16,6 +16,7 @@
   <ItemGroup>
     <ProjectReference Include="..\Backend\Backend.csproj" />
     <ProjectReference Include="..\Tools\GheFixtures\GheFixtures.csproj" />
+    <ProjectReference Include="..\Tools\GheDiagnostics\GheDiagnostics.csproj" />
   </ItemGroup>
 
   <ItemGroup>

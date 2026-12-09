@@ -42,6 +42,31 @@ Disabled optional integrations never fire alerts. If a Prometheus-style
 collector is added, the equivalent expressions over the metrics above can
 mirror these rules; the collector itself is not configured in this repository.
 
+## Preflight diagnostics
+
+`Tools/GheDiagnostics` provides read-only operator checks (exit 0 = pass,
+1 = a stage failed, 2 = usage/configuration). Configuration comes from the
+process environment, then `.env` and the frontend `.env.local`/`.env`; values
+are never printed.
+
+```powershell
+dotnet run --project Tools/GheDiagnostics -- smtp
+dotnet run --project Tools/GheDiagnostics -- smtp --send-test --to you@example.com   # opt-in send
+dotnet run --project Tools/GheDiagnostics -- his --employee HB-204478
+dotnet run --project Tools/GheDiagnostics -- oidc
+dotnet run --project Tools/GheDiagnostics -- email-db
+dotnet run --project Tools/GheDiagnostics -- azurite
+```
+
+- `smtp` validates configuration, DNS, TCP, greeting, STARTTLS, certificate-validated TLS, optional AUTH, and (only with `--send-test --to`) relay acceptance. Implicit TLS is rejected.
+- `his` performs one bounded lookup for the supplied identifier and prints status, record count, and field names/types only.
+- `oidc` compares backend/SPA settings, probes discovery and JWKS, and runs a noninteractive authorization probe. It never redeems a code or prints tokens; `login_required` only proves the client/redirect/scope are recognized.
+- `email-db` inspects `EmailOutbox` columns and the `enqueue_email_notification` signature without calling it.
+- `azurite` performs authenticated service/container reads only.
+- `--ca <pem>` trusts one additional private CA for TLS; hostname verification stays enabled.
+
+None of these prove staging or production configuration. Record live results separately.
+
 ## Operator recovery
 
 - Exhausted email rows stay in `EmailOutbox` with `status = 'failed'` for reconciliation. After fixing the cause, reset `status = 'pending'`, `attemptCount = 0`, and `nextAttemptAt = now()`.
