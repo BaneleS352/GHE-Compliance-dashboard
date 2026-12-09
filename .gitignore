@@ -7,47 +7,53 @@ yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
 
-# Node.js dependencies and build output
+# Node.js dependencies, caches, and build output
 node_modules/
+**/node_modules/
+.npm-cache/
+**/.npm-cache/
 dist/
 dist-ssr/
 
-# .NET build and test output
+# .NET build, test, and IDE output
 **/bin/
 **/obj/
 **/TestResults/
 TestResults/
 .vs/
+**/.vs/
+*.suo
+*.user
+*.csproj.user
 
 # Test and coverage output
 coverage/
 **/coverage/
-Enterprise Compliance Platform/playwright-report/
-Enterprise Compliance Platform/test-results/
+playwright-report/
+test-results/
 
 # Local environment files and secrets
+.env
+.env.*
 **/.env
 **/.env.*
 !.env.example
 !**/.env.example
 !Enterprise Compliance Platform/.env.local-auth.example
 
-# Editor files
+# Local databases, uploads, and generated runtime data
+*.db
+*.sqlite
+*.sqlite3
+uploads/
+data/
+
+# Editor and operating-system files
 .vscode/*
 !.vscode/extensions.json
 .idea/
 .DS_Store
-*.suo
-*.user
-*.ntvs*
-*.sw?
-
-
-
-# .NET build outputs and tool caches (Backend + BackendTest)
-Backend/.vs/
-Backend/Backend.csproj.user
-Backend/bin/
-Backend/obj/
-Test/bin/
-Test/obj/
+Thumbs.db
+*.swp
+*.swo
+*.tmp

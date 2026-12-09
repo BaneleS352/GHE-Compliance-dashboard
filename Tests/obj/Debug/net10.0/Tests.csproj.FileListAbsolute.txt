@@ -1002,3 +1002,9 @@ C:\Users\Ndae\Documents\GitHub\GHE-Compliance-dashboard\Tests\bin\Debug\net10.0\
 C:\Users\Ndae\Documents\GitHub\GHE-Compliance-dashboard\Tests\bin\Debug\net10.0\GheFixtures.exe
 C:\Users\Ndae\Documents\GitHub\GHE-Compliance-dashboard\Tests\bin\Debug\net10.0\GheFixtures.dll
 C:\Users\Ndae\Documents\GitHub\GHE-Compliance-dashboard\Tests\bin\Debug\net10.0\GheFixtures.pdb
+C:\Users\NMukhuba\Downloads\Projects\GHE-Compliance-dashboard\Tests\bin\Debug\net10.0\GheFixtures.deps.json
+C:\Users\NMukhuba\Downloads\Projects\GHE-Compliance-dashboard\Tests\bin\Debug\net10.0\GheFixtures.runtimeconfig.json
+C:\Users\NMukhuba\Downloads\Projects\GHE-Compliance-dashboard\Tests\bin\Debug\net10.0\GheFixtures.staticwebassets.endpoints.json
+C:\Users\NMukhuba\Downloads\Projects\GHE-Compliance-dashboard\Tests\bin\Debug\net10.0\GheFixtures.exe
+C:\Users\NMukhuba\Downloads\Projects\GHE-Compliance-dashboard\Tests\bin\Debug\net10.0\GheFixtures.dll
+C:\Users\NMukhuba\Downloads\Projects\GHE-Compliance-dashboard\Tests\bin\Debug\net10.0\GheFixtures.pdb
