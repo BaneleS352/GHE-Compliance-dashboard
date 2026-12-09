@@ -96,7 +96,7 @@ public sealed class StaffProfileSyncTests
         await using var command = new NpgsqlCommand("""
             DELETE FROM "User" WHERE id IN (97201, 97202, 97203, 97204);
             DELETE FROM "Department" WHERE id = 97101;
-            DELETE FROM "Organization" WHERE id = 97001;
+            DELETE FROM "Organization" WHERE id IN (97001, 97002);
 
             INSERT INTO "Organization" (id, name, "shortCode", "updatedAt")
             VALUES (97001, 'Sync Org', 'HB', now());
@@ -285,20 +285,25 @@ public sealed class StaffProfileSyncTests
     }
 
     [Test]
-    public async Task Manager_resolution_is_safe_for_missing_ambiguous_and_cross_org_codes()
+    public async Task Manager_resolution_is_safe_for_missing_and_cross_org_codes()
     {
-        // Ambiguous: two local users share the manager code within the org.
+        // Cross-org: the same code exists in another organization, but the
+        // scoped resolution must only consider the declarer's organization.
+        // (Ambiguity inside one organization is impossible: the scoped
+        // team-member-number unique constraint forbids duplicates.)
         await ExecuteAsync("""
+            INSERT INTO "Organization" (id, name, "shortCode", "updatedAt")
+            VALUES (97002, 'Other Sync Org', 'OS', now());
             INSERT INTO "User" (id, name, email, role, "teamMemberNumber", position,
-                                "organizationId", "departmentId", "updatedAt")
-            VALUES (97203, 'Duplicate Manager', 'dup.manager@verify.test', 'approver', 'HB-10001',
-                    'Line Manager', 97001, 97101, now())
+                                "organizationId", "updatedAt")
+            VALUES (97203, 'Other Org Manager', 'other.manager@verify.test', 'approver', 'HB-10001',
+                    'Line Manager', 97002, now())
             """);
-        var ambiguous = Service(_ => StaffResponse(ManagerCode: "HB-10001"));
-        await ambiguous.SyncAsync(LocalUserId, ObjectId, "graph-token", CancellationToken.None);
-        Assert.That((await ReadProfileAsync(LocalUserId)).ManagerId, Is.Null);
+        var crossOrg = Service(_ => StaffResponse(ManagerCode: "HB-10001"));
+        await crossOrg.SyncAsync(LocalUserId, ObjectId, "graph-token", CancellationToken.None);
+        Assert.That((await ReadProfileAsync(LocalUserId)).ManagerId, Is.EqualTo(ManagerUserId));
 
-        // Missing: no local user carries the code.
+        // Missing: no local user carries the code in any organization.
         var missing = Service(_ => StaffResponse(ManagerCode: "HB-404404"));
         await missing.SyncAsync(LocalUserId, ObjectId, "graph-token", CancellationToken.None);
         Assert.That((await ReadProfileAsync(LocalUserId)).ManagerId, Is.Null);

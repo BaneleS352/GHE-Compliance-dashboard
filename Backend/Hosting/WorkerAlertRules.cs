@@ -44,9 +44,13 @@ public static class WorkerAlertRules
     public static IReadOnlyList<WorkerAlertRule> Rules { get; } =
         [NoSuccessfulPoll, SustainedFailure, StaleQueue, ExhaustedRows];
 
-    /// <summary>Names of firing rules for a worker snapshot.</summary>
+    /// <summary>Names of firing rules for a worker snapshot. An intentionally
+    /// disabled optional integration never alerts (its queue is not being
+    /// processed by design).</summary>
     public static IReadOnlyList<string> Evaluate(WorkerHealthSnapshot worker, DateTimeOffset now) =>
-        Rules.Where(rule => rule.IsFiring(worker, now)).Select(rule => rule.Name).ToList();
+        worker.State == "disabled"
+            ? []
+            : Rules.Where(rule => rule.IsFiring(worker, now)).Select(rule => rule.Name).ToList();
 
     /// <summary>Names of firing rules across all registered workers.</summary>
     public static IReadOnlyDictionary<string, IReadOnlyList<string>> EvaluateAll(

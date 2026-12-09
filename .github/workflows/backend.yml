@@ -117,6 +117,8 @@ jobs:
         if: failure()
         shell: bash
         run: |
+          # An earlier gate may have failed before the database suite ran.
+          [ -f database-tests.log ] || exit 0
           grep -E "Failed |Error Message|Failed!|Expected|But was|Exception|at Tests\." database-tests.log \
             | head -n 60 | while IFS= read -r line; do
               echo "::error::${line:0:900}"
