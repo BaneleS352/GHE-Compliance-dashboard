@@ -101,6 +101,11 @@ public static class HisDiagnostic
                 await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token);
                 document = await JsonDocument.ParseAsync(stream, cancellationToken: timeout.Token);
             }
+            catch (OperationCanceledException)
+            {
+                Stage("response", false, "timeout", "HIS did not finish returning a valid response within the bounded timeout.");
+                return new DiagnosticReport("his", stages);
+            }
             catch (JsonException)
             {
                 Stage("response", false, "malformed_json", "HIS returned a body that is not JSON.");
@@ -133,11 +138,37 @@ public static class HisDiagnostic
                     .Distinct(StringComparer.Ordinal)
                     .OrderBy(field => field, StringComparer.Ordinal)
                     .ToList();
-                Stage("response", records.Count > 0,
-                    records.Count == 0
-                        ? "no_records"
-                        : $"records={records.Count}; fields={(fields.Count == 0 ? "none" : string.Join(",", fields.Take(40)))}",
-                    "HIS returned no records for this identifier.");
+
+                if (records.Count == 0)
+                {
+                    Stage("response", false, "no_records", "HIS returned no records for this identifier.");
+                    return new DiagnosticReport("his", stages);
+                }
+
+                if (records.Count > 1)
+                {
+                    Stage("response", false, $"ambiguous_records={records.Count}", "HIS returned multiple records for this identifier.");
+                    return new DiagnosticReport("his", stages);
+                }
+
+                if (records[0].ValueKind != JsonValueKind.Object)
+                {
+                    Stage("response", false, "invalid_record_shape", "HIS data must contain an object record.");
+                    return new DiagnosticReport("his", stages);
+                }
+
+                var record = records[0];
+                var returnedCode = ReadText(record, "employeeCode");
+                if (string.IsNullOrWhiteSpace(returnedCode) ||
+                    !string.Equals(returnedCode.Trim(), employeeCode.Trim(), StringComparison.OrdinalIgnoreCase))
+                {
+                    Stage("response", false, "employee_identity_mismatch",
+                        "HIS employeeCode must match the requested identifier; Node blocks profile sync on identity mismatch.");
+                    return new DiagnosticReport("his", stages);
+                }
+
+                Stage("response", true,
+                    $"records=1; fields={(fields.Count == 0 ? "none" : string.Join(",", fields.Take(40)))}");
             }
         }
 
@@ -154,4 +185,20 @@ public static class HisDiagnostic
         JsonValueKind.Null => "null",
         _ => "unknown",
     };
+
+    private static string? ReadText(JsonElement record, params string[] names)
+    {
+        foreach (var name in names)
+        {
+            if (!record.TryGetProperty(name, out var value))
+                continue;
+
+            if (value.ValueKind == JsonValueKind.String)
+                return value.GetString()?.Trim();
+            if (value.ValueKind == JsonValueKind.Number)
+                return value.GetRawText();
+        }
+
+        return null;
+    }
 }
