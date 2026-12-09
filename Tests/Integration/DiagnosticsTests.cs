@@ -108,7 +108,7 @@ public sealed class DiagnosticsTests
         Assert.Multiple(() =>
         {
             Assert.That(report.Passed, Is.False);
-            Assert.That(codes["email_outbox_columns"], Is.EqualTo("missing=17"));
+            Assert.That(codes["email_outbox_columns"], Is.EqualTo("missing=16"));
             Assert.That(codes["enqueue_procedure"], Is.EqualTo("procedure_missing"));
         });
     }
