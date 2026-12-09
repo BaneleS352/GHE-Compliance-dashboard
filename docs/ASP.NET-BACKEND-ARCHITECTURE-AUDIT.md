@@ -1,6 +1,6 @@
 # ASP.NET Backend Architecture Audit
 
-**Status:** Phases 0-10 are recorded as implemented and CI-verified (latest recorded CI run 48252954006 passed all four jobs at commit `b01de0ff`). Compatibility review identified a P1 Entra first-login provisioning gap and additional local-auth, HIS-manager, outbox-retry, SMTP-transport, and Compose configuration gaps; Phases 11-14 specify remediation and verification. Real provider/deployment acceptance remains external.
+**Status:** Phases 0-14 are recorded as implemented and CI-verified (latest recorded CI run 48271894239 passed all four jobs at commit `841980f8`). Real provider/deployment acceptance remains external.
 **Reviewed:** 2026-12-09
 **Scope:** ASP.NET host composition, API request paths, authentication and authorization, PostgreSQL schema and ownership, transaction boundaries, background workers, integrations, and the verification surface. The review applies the application-audit, database-normalization, OpenID integration, and documentation workflows.
 
