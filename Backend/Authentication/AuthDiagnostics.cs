@@ -23,7 +23,9 @@ internal static class AuthDiagnostics
 
     public static void Log(HttpContext context, string stage, string outcome, string reason)
     {
-        var logger = context.RequestServices.GetService<ILoggerFactory>()
+        // Unit-test hosts construct a bare DefaultHttpContext without
+        // request services; diagnostics must never affect the outcome.
+        var logger = context.RequestServices?.GetService<ILoggerFactory>()
             ?.CreateLogger("Backend.Authentication");
         logger?.LogInformation(
             "Auth {Stage} {Outcome} {Reason} RequestId={RequestId}",
