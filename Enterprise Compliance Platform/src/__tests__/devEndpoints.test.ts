@@ -5,7 +5,8 @@ describe("development API proxy diagnostics", () => {
   it("accepts a matching proxy target and backend URL", () => {
     const result = diagnoseApiProxy("http://localhost:3001", "http://localhost:3001/");
     expect(result.ok).toBe(true);
-    expect(result.message).toContain("matches the backend URL");
+    expect(result.message).toContain("matches GHE_BACKEND_URL configuration");
+    expect(result.message).toContain("does not verify that the backend is listening");
   });
 
   it("names a port mismatch as reachability, not a missing log", () => {

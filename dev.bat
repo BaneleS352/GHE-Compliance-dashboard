@@ -172,7 +172,9 @@ echo [6/6] Starting servers...
 
 :: Email delivery and attachment cleanup run inside the ASP.NET process
 :: (internal hosted workers; plan §Phase 9 decision).
-start "Backend" cmd /k "cd /d "%~dp0Backend" && set ASPNETCORE_ENVIRONMENT=Development&& set ASPNETCORE_URLS=http://localhost:3001&& dotnet run --no-build -c Debug"
+:: Ignore launchSettings.json here: its http profile binds to 5175 and would
+:: override the local 3001 URL advertised to Vite above.
+start "Backend" cmd /k "cd /d "%~dp0Backend" && set ASPNETCORE_ENVIRONMENT=Development&& set ASPNETCORE_URLS=http://localhost:3001&& dotnet run --no-build -c Debug --no-launch-profile"
 
 start "Frontend" cmd /k "cd /d "%~dp0Enterprise Compliance Platform" && set GHE_BACKEND_URL=http://localhost:3001&& npx vite"
 

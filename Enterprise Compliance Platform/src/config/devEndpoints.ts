@@ -37,7 +37,10 @@ export function diagnoseApiProxy(proxyTarget: string, backendUrl?: string): DevE
   }
 
   if (target === backend) {
-    return { ok: true, message: `Vite /api proxy -> ${target} matches the backend URL.` };
+    return {
+      ok: true,
+      message: `Vite /api proxy -> ${target} matches GHE_BACKEND_URL configuration; this does not verify that the backend is listening.`,
+    };
   }
 
   const targetPort = new URL(target).port || "80";
