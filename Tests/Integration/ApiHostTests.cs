@@ -221,22 +221,30 @@ public sealed class ApiHostTests
         // A successful verification resets both buckets.
         const string challengeId = "host-reset-challenge";
         await using (var connection = await ConnectionAsync())
-        await using (var insert = new NpgsqlCommand("""
-            INSERT INTO "User" (id, name, email, role, "teamMemberNumber", position,
-                                "localAuthEnabled", "passwordHash", "passwordEnrollmentRequired",
-                                "isActive", "updatedAt")
-            VALUES (94204, 'Local Reset User', 'local.reset@verify.test', 'teamMember', 'LR-1',
-                    'Analyst', true, 'unused', false, true, now())
-            ON CONFLICT (id) DO UPDATE SET "localAuthEnabled" = true, "isActive" = true,
-                "passwordEnrollmentRequired" = false, "passwordHash" = 'unused';
-            INSERT INTO "LocalAuthChallenge" (id, "userId", "otpHash", "expiresAt")
-            VALUES ($1, 94204, $2, now() + interval '5 minutes')
-            ON CONFLICT (id) DO UPDATE SET "attempts" = 0, "consumedAt" = NULL, "expiresAt" = now() + interval '5 minutes';
-            """, connection))
         {
-            insert.Parameters.AddWithValue(challengeId);
-            insert.Parameters.AddWithValue(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("123456"))).ToLowerInvariant());
-            await insert.ExecuteNonQueryAsync();
+            await using (var user = new NpgsqlCommand("""
+                INSERT INTO "User" (id, name, email, role, "teamMemberNumber", position,
+                                    "localAuthEnabled", "passwordHash", "passwordEnrollmentRequired",
+                                    "isActive", "updatedAt")
+                VALUES (94204, 'Local Reset User', 'local.reset@verify.test', 'teamMember', 'LR-1',
+                        'Analyst', true, 'unused', false, true, now())
+                ON CONFLICT (id) DO UPDATE SET "localAuthEnabled" = true, "isActive" = true,
+                    "passwordEnrollmentRequired" = false, "passwordHash" = 'unused'
+                """, connection))
+            {
+                await user.ExecuteNonQueryAsync();
+            }
+
+            await using var challenge = new NpgsqlCommand("""
+                INSERT INTO "LocalAuthChallenge" (id, "userId", "otpHash", "expiresAt")
+                VALUES ($1, 94204, $2, now() + interval '5 minutes')
+                ON CONFLICT (id) DO UPDATE SET "attempts" = 0, "consumedAt" = NULL,
+                    "expiresAt" = now() + interval '5 minutes'
+                """, connection);
+            challenge.Parameters.AddWithValue(challengeId);
+            challenge.Parameters.AddWithValue(
+                Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("123456"))).ToLowerInvariant());
+            await challenge.ExecuteNonQueryAsync();
         }
 
         Assert.That(await PostAsync("/api/auth/local/verify", new { challengeId, code = "123456" }),
@@ -249,7 +257,10 @@ public sealed class ApiHostTests
     public async Task Database_constraint_violation_maps_to_a_stable_400_contract()
     {
         using var client = Factory().CreateClient();
-        using var response = await client.GetAsync("/__test/organization-constraint");
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/__test/organization-constraint");
+        // The fallback authorization policy still applies to the fixture route.
+        request.Headers.Add("X-Test-Oid", "oid-constraint-fixture");
+        using var response = await client.SendAsync(request);
         var body = await response.Content.ReadAsStringAsync();
         using var document = JsonDocument.Parse(body);
         Assert.Multiple(() =>

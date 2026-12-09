@@ -140,7 +140,8 @@ public sealed class LocalAuthDatabaseTests
         Assert.That(await ReadConsumedAsync(challengeId), Is.False);
     }
 
-    private static LocalAuthService NewService() => new(_dataSource!, new LocalTokenIssuer());
+    private static LocalAuthService NewService() =>
+        new(_dataSource!, new LocalTokenIssuer(), new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build());
 
     private static void SkipIfUnavailable()
     {

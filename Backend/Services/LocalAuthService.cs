@@ -18,7 +18,7 @@ namespace Backend.Services;
 /// step now rejects challenges created for password reset (cross-purpose
 /// challenge consumption) — recorded as a contract change in the plan log.
 /// </summary>
-public sealed class LocalAuthService(NpgsqlDataSource dataSource, LocalTokenIssuer tokenIssuer)
+public sealed class LocalAuthService(NpgsqlDataSource dataSource, LocalTokenIssuer tokenIssuer, IConfiguration configuration)
 {
     private const int OtpTtlMinutes = 5;
     private const int LoginMaxAttempts = 5;
@@ -27,10 +27,7 @@ public sealed class LocalAuthService(NpgsqlDataSource dataSource, LocalTokenIssu
     private const string PurposePasswordReset = "password_reset";
 
     public bool Enabled =>
-        string.Equals(
-            "true",
-            Environment.GetEnvironmentVariable("LOCAL_AUTH_ENABLED"),
-            StringComparison.OrdinalIgnoreCase);
+        string.Equals(configuration["LOCAL_AUTH_ENABLED"], "true", StringComparison.OrdinalIgnoreCase);
 
     // ---------- POST /api/auth/local/start ----------
 
