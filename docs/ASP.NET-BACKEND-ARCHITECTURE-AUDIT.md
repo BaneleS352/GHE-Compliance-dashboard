@@ -1,12 +1,12 @@
 # ASP.NET Backend Architecture Audit
 
-**Status:** Source review complete; remediation implemented and CI-verified (see the implementation record at the end; CI run 48135999029 passed the ASP.NET backend, migration-ownership, frontend, and Playwright jobs at commit `91b633f0`, including the backup/restore rehearsal).  
+**Status:** Source review and in-repository remediation are implemented and CI-verified (latest recorded CI run 48233310919 passed all four jobs at commit `22842b68`). Automated verification still needs the follow-up coverage defined in Phase 8. Real provider/deployment acceptance remains external.
 **Reviewed:** 2026-12-08  
 **Scope:** ASP.NET host composition, API request paths, authentication and authorization, PostgreSQL schema and ownership, transaction boundaries, background workers, integrations, and the verification surface. The review applies the application-audit, database-normalization, OpenID integration, and documentation workflows.
 
 ## Purpose and authority
 
-This report is the single active ASP.NET backend audit and remediation plan. It records current implementation, confirmed risks, required owner decisions, and verification still outstanding. It does not authorize implementation of the listed remediation work.
+This report is the active ASP.NET backend audit and verification plan. It records current implementation, historical compatibility decisions, and external acceptance still outstanding. The remediation work in the implementation record is complete; Phase 8 defines additional automated verification requested after that work.
 
 `Backend/` and its migrations are authoritative for API and database behavior. `docs/ARCHITECTURE.md` describes the intended boundaries. `docs/CODEBASE-AUDIT-CLEANUP.md` tracks broader repository cleanup; this report owns the backend architecture findings below. The migration plan is historical evidence for the Node-to-ASP.NET transition, not a current architecture specification.
 
@@ -37,39 +37,39 @@ The checked-in SQL stream defines a normalized relational model with separate or
 
 A read-only catalog check against the disposable local PostgreSQL database found 30 successful migration rows, 31 public tables/views, 28 foreign keys, and 25 check constraints. This confirms the current local schema was created; it does not validate populated-data reconciliation, production catalog state, or every invalid-write case.
 
-### P2 — Organization consistency is not uniformly enforced by the database
+### P2 — Organization consistency was not uniformly enforced by the database (remediated)
 
 **Evidence:** The live catalog and `0006_numeric_keys.sql` show individual foreign keys from `User.departmentId` to `Department.id`, `User.teamId` to `Team.id`, and `User.organizationId` to `Organization.id`. They do not enforce that the user's department belongs to the same organization, or that the team belongs to that department. Likewise, `Declaration.organizationId` and `Declaration.declarerUserId` are independent foreign keys. `AdminUserService` validates manager and department organization relationships on its API write path, but those service checks do not constrain direct SQL, fixtures, or future writers.
 
 **Impact:** Valid individual references can still form contradictory cross-organization relationships. Those rows can distort authorization joins, reporting, and manager/declarer scope if written outside the currently checked service path.
 
-**Recommended change:** Inventory each organization-bearing relationship and classify it as same-organization, cross-organization by design, global/null-compatible, or historical snapshot. Reconcile existing rows, then enforce same-organization invariants with composite foreign keys/checks where the model supports them, or document one authoritative service invariant and prove all writers are constrained. Add PostgreSQL negative tests for invalid combinations before considering destructive schema changes.
+**Remediation:** Migration `0027_organization_integrity.sql` adds the approved department and manager invariants while retaining the recorded null/global rules. `PostgresSchemaTests.Organization_integrity_constraints_reject_invalid_direct_writes` covers positive and negative direct writes. The implementation record includes the disposable seeded-database preflight result.
 
 **Compatibility constraint:** Do not impose a universal organization equality rule without reviewing global users/counterparties, admin-created declarations, manager assignments, and existing null organization semantics. The current authorization policy intentionally treats some null/global cases as in-scope and has unit tests for that contract.
 
 ## Findings
 
-### P1 — Outbox workers keep transactions open during external I/O
+### P1 — Outbox workers kept transactions open during external I/O (remediated)
 
 **Evidence:** `EmailOutboxWorker.ProcessBatchAsync` begins a transaction before selecting rows and sends each email before committing the batch ([EmailOutboxWorker.cs](../Backend/Hosting/EmailOutboxWorker.cs)). `AttachmentCleanupWorker.ProcessBatchAsync` similarly performs blob deletion before committing its transaction ([AttachmentCleanupWorker.cs](../Backend/Hosting/AttachmentCleanupWorker.cs)).
 
 **Impact:** SMTP and blob calls can take seconds or fail slowly. During that time, database connections and row locks remain held. Email batches are processed sequentially, so a batch can keep the transaction open across multiple network timeouts. This raises lock duration and connection-pool pressure as work volume or API instance count grows.
 
-**Recommended change:** Claim due rows and persist a lease in a short transaction, commit, then perform network I/O outside the transaction. Record success or retry state in a second short transaction. Retain idempotent deletion, bounded retries, stale-lease recovery, and the documented at-least-once email behavior.
+**Remediation:** Both workers now claim due rows and persist a lease in a short transaction, commit before provider I/O, then record success/retry with compare-and-set completion. Existing integration coverage is listed in the implementation record; Phase 8 expands failure-path and contract coverage.
 
 **Acceptance evidence:** Add integration coverage proving that another worker can claim unrelated rows during slow I/O, that a crashed worker's lease is recovered, and that successful external work is recorded safely after the claim transaction has ended.
 
-### P1 — General worker failures are silently swallowed
+### P1 — General worker failures were silently swallowed (remediated)
 
 **Evidence:** Both hosted-service loops catch `Exception` without logging or emitting a health signal ([EmailOutboxWorker.cs](../Backend/Hosting/EmailOutboxWorker.cs), [AttachmentCleanupWorker.cs](../Backend/Hosting/AttachmentCleanupWorker.cs)). The outbox records row-level retry state, but that does not expose failures that occur before or outside row processing, such as database connection failures.
 
 **Impact:** A worker can repeatedly fail while the API remains healthy, with no operational signal to distinguish idle work from broken work. Troubleshooting depends on inspecting database state and may miss failures that never reach a row update.
 
-**Recommended change:** Log sanitized worker name, exception type, and retry-cycle context. Add worker health/metrics for last successful poll, batch outcome, and rows exhausted. Do not log email content, tokens, credentials, or storage references.
+**Remediation:** Sanitized structured logs, aggregate `WorkerStatus`, `/api/health/workers`, and OpenTelemetry instruments are implemented. Phase 8 adds a test collector and executable alert-rule checks; production routing and threshold acceptance remain external.
 
 **Acceptance evidence:** Simulate database and provider failures; verify sanitized logs and observable unhealthy/degraded worker state while the API continues to serve requests.
 
-### P2 — The sign-in Graph/HIS sync does not apply profile fields
+### P2 — The sign-in Graph/HIS sync did not apply profile fields (remediated)
 
 **Evidence:** `StaffProfileSyncService` reads Graph and HIS data, queries a local employee record, and then updates only `staffProfileSyncedAt`; it does not apply the selected HIS profile fields ([StaffProfileSyncService.cs](../Backend/Services/StaffProfileSyncService.cs)). `docs/HIS-PROFILE-SYNC.md` and the cleanup tracker already describe this limitation.
 
@@ -85,7 +85,7 @@ A read-only catalog check against the disposable local PostgreSQL database found
 
 **Impact:** Source and fixture evidence cannot establish real tenant metadata, registered reply/logout URIs, Graph delegated consent, `azp`/`scp` claim shape for the configured app registrations, production JWKS rotation, or real HIS allow-list behavior.
 
-**Recommended change:** Keep the current fail-closed token boundary. Before production acceptance, verify the actual Entra app registrations and redirect URIs, sign-in and logout, access-token audience/scope/client claims, disabled and unlinked accounts, silent token renewal/interaction-required recovery, Graph consent, HIS success/failure cases, and key rotation in staging. Never use the local fixture as evidence of provider configuration.
+**Recommended change:** Keep the current fail-closed token boundary. Phase 8 requires comprehensive deterministic contract tests for provider responses, failure handling, configuration validation, and SPA login recovery. Before production acceptance, verify actual Entra registrations, redirect/logout URLs, consent, conditional access, key rotation, and live HIS behavior in staging. Never use a fixture as evidence of provider configuration.
 
 **Acceptance evidence:** Record tenant/app registration identity (without secrets), tested redirect URLs and scopes, token claim checks, user cases, request IDs, and staging outcome in the release acceptance record.
 
@@ -121,8 +121,9 @@ A read-only catalog check against the disposable local PostgreSQL database found
 | Application user-journey review | Partial by design | Backend and auth route contracts reviewed; no browser-visible workflow is claimed as verified by this backend architecture audit. |
 | Disposable local PostgreSQL catalog inspection | Passed (read-only) | 30 completed migrations, 31 public tables/views, 28 foreign keys, and 25 checks. Does not prove populated production data compatibility. |
 | Local Development Swagger/OpenAPI smoke check | Passed after route correction | `/swagger`, `/swagger/`, and `/openapi/v1.json` returned HTTP 200 on port 5175. This is a narrow local check, not a full API journey. |
-| Unit, integration, and browser suites | Not run for this audit | Existing project evidence is tracked separately in `TEST-COVERAGE-GOAL.md`; this audit does not re-certify it. |
-| Production Entra/Graph/HIS, SMTP, storage, and multi-instance behavior | Not verified | Requires staging providers, production-like configuration, concurrent worker tests, and deployment evidence. |
+| Backend, frontend, browser, migration-ownership, and disposable restore CI | Passed | Latest recorded CI run 48233310919 at `22842b68`; see implementation record. Does not establish live provider or production operations acceptance. |
+| Follow-up automated contracts requested in Phase 8 | Planned | Add deterministic Graph/HIS and SMTP contract cases, executable telemetry alert-rule tests, and backup/restore failure-path checks. |
+| Production Entra/Graph/HIS, SMTP, storage, and operational acceptance | Not verified | Requires approved staging providers and production-like configuration, live collector routing, and production backup/restore evidence. |
 
 ## Remediation order
 
@@ -242,6 +243,19 @@ No weakening of the current provider validation is recommended. Extend evidence 
 
 **Definition of done:** all P1 findings are fixed and covered by regression tests; P2 database/sync/provider questions are resolved or explicitly accepted by their owners; shared-data migrations are reconciled and rollback boundaries documented; full CI and required staging checks are recorded; current architecture docs match the runtime.
 
+### Phase 8 — Complete all test-verifiable acceptance work
+
+This phase is in scope and should be completed without production credentials. Use deterministic local fakes, fixtures, and disposable PostgreSQL. Tests prove application behavior and tooling behavior; they do not claim that real provider registrations or production operations are accepted.
+
+1. **Graph/HIS contracts:** Expand `StaffProfileSyncTests` to cover successful field-by-field mapping; unchanged-profile idempotence; Graph timeout, 401, malformed response, missing `employeeId`, and `oid` mismatch; HIS no-match, 401/403, 429, 5xx, timeout, TLS/redirect rejection, malformed/ambiguous/incomplete payloads; invalid branch/department mapping; email and employee-code ownership conflict; manager missing/ambiguous/cross-org cases; optional-upstream versus blocking-identity outcomes; and token/PII-safe logs. Assert both HTTP outcome and persisted database state, including fields that must remain unchanged. Use a fake `HttpMessageHandler` or fixture endpoint and never send traffic to a live HIS from CI.
+2. **Entra/OIDC and SPA recovery:** Extend `OidcTokenBoundaryTests` and browser tests around metadata/JWKS timeout, malformed metadata/key sets, rotation from old to new key, unknown key, cache refresh, clock skew/expiry, and exact `iss`/`aud`/`azp`/`scp` checks. Add SPA tests for reload, expired token, multiple cached accounts, interaction-required recovery, cancelled interaction, sign-out cleanup, and Graph consent/token acquisition failure. Assert no access token enters API response bodies, logs, or non-MSAL browser storage. Use the in-process OIDC provider only; label its evidence as fixture-level.
+3. **SMTP and attachment provider contracts:** Add a local test SMTP server (or deterministic `IEmailSender` fake for unit tests plus a protocol-level test server integration) to verify successful delivery, TLS/auth configuration, connection/greeting/socket timeout, transient and permanent SMTP failure classification, retry schedule, max-attempt exhaustion, sanitized logs, shutdown cancellation, and operator recovery. Add attachment-storage contract tests for success, already-missing blob idempotence, transient/permanent failure, retry exhaustion/recovery, and cancellation. No test sends real email or accesses production storage.
+4. **Telemetry and alert rules:** Add an in-process OpenTelemetry `MeterListener` or test exporter to assert worker instruments and labels for poll success/failure, queue completion, retries, exhaustion, lease recovery, and disabled configuration, without sensitive labels. Check in executable alert-rule definitions for no successful poll within a configured interval, sustained worker failure/degraded state, oldest queue age/depth, and exhausted rows. Run rule tests against synthetic metric samples for firing, recovery, and disabled optional integrations. Keep thresholds clearly marked as test defaults pending operational SLO approval; do not call the production collector verified.
+5. **Backup/restore automation:** Extend `scripts/rehearse-backup-restore.sh` and its CI job to cover backup command failure, truncated/corrupt dump, restore failure, wrong database target protection, restored schema/data assertions, and migration-runner adoption of the restored database. Ensure failures stop the script, preserve the original exit code, clean only its disposable resources, and redact credentials from output. Run only against CI-created disposable databases; record the tested PostgreSQL major version. This remains a scripted rehearsal, not production restore acceptance.
+6. **CI gate and evidence:** Make each case above a required CI job or required step in the existing backend/database/browser jobs. Publish concise test summaries and retain sanitized logs/artifacts. Do not add flaky live-network dependencies. Run the full .NET, frontend, Playwright, database lifecycle/migration, alert-rule, and backup/restore gates; record commit and CI run here.
+
+**Exit criteria:** every listed contract and failure case has a deterministic automated test; alert rules pass firing/recovery fixtures; backup/restore failure modes fail safely and success restores the expected schema/data; the full required CI run is green. Real provider registration, live delivery, production alert routing/thresholds, and production backup/restore remain separate external acceptance items.
+
 ## Legacy decisions and remaining owner inputs
 
 The retired Node.js backend and its docs answer several behavior questions. Treat these as the ASP.NET compatibility contract unless an owner approves a deliberate change:
@@ -252,11 +266,11 @@ The retired Node.js backend and its docs answer several behavior questions. Trea
 - Identity config was tenant/app-registration driven: API audience was the API app ID; the allowed client was the SPA app ID; exposed API scope was `access_as_user`; Graph delegated `User.Read` served profile sync. Redirect defaulted to page origin and required an exact registered URI. The old UAT HIS hostname and `BET` branch mapping were examples, not production approvals.
 - The old deployment guide used additive forward-only migrations and application/config rollback; application rollback did not require schema rollback. It recommended database backups but did not specify migration-specific table sizes, lock budget, maintenance window, RPO/RTO, or a tested restore point.
 
-The following remain deployment/owner inputs because the historical repository does not establish them:
+The following remain deployment/owner inputs because source and automated tests cannot establish them:
 
-- Operations owner: production health/metrics and paging thresholds for queue age/depth, last successful poll, exhausted rows, and provider/database failures, based on service objectives and observed volumes.
+- Operations owner: production health/metrics and paging thresholds for queue age/depth, last successful poll, exhausted rows, and provider/database failures, based on service objectives and observed volumes. Phase 8 will test example rule behavior but cannot select accepted production SLOs or prove routing.
 - Identity/deployment owner: accepted staging/production tenant and app IDs, exact redirect/post-logout URLs, Graph consent, HIS hosts/credentials, and branch-to-organization mappings.
-- Database/deployment owner: production table sizes and anomaly counts; acceptable lock duration; migration window; backup snapshot and restore point; and rehearsed recovery plan. Use an additive forward migration, preflight/reconcile existing rows, preserve a restorable snapshot, and verify constraints afterward. Set concrete limits from the target environment rather than inferring them from Node source.
+- Database/deployment owner: production table sizes and anomaly counts; acceptable lock duration; migration window; backup snapshot and restore point; and production restore acceptance. Phase 8 tests the rehearsal script against disposable databases; set limits and verify the real restore path in the target environment.
 
 ## Implementation record (2026-12-08)
 
@@ -271,6 +285,7 @@ Owner decisions applied: the retired backend's behavior is the compatibility bas
 | 4 - Graph/HIS sync contract | Implemented | `StaffProfileSyncService` now applies HIS-owned fields (name, employee code, department, position, organization, branch, employment status/type, termination date, resolved manager) in one short transaction after all upstream I/O, keeps role/`isActive`/identity links untouched, validates Graph `oid`, employee-code and email ownership, and treats HIS no-match/incomplete/upstream failures as optional enrichment. Deliberate simplification: the manager link uses a unique active local match in the same organization instead of fetching/creating the manager through HIS. |
 | 5 - Development logging | Implemented | Explicit provider selection (console/debug in Development; console plus Windows Event Log elsewhere) and logging-provider isolation in `ExceptionMappingMiddleware`; `ExceptionMappingMiddlewareTests` proves a throwing provider cannot replace the sanitized 500 contract. |
 | 6 - OIDC/Entra boundary | Implemented (fixtures) | `OidcTokenBoundaryTests` covers wrong issuer/audience/signature/lifetime/key, missing `oid`/`iat`, untrusted client, missing scope, bad algorithm, and provider-unreachable 503 against an in-process throwaway provider. Real tenant registration, consent, and key rotation remain staging-only work. |
-| 7 - Closeout | Partial | Backend/frontend/browser suites run in CI. Added since the audit: serialized response-contract fixtures (`ResponseContractTests`), seed-fixture invariants (`SeedFixtureTests`), a recorded ASP.NET latency baseline on 200 declarations (`LatencyBaselineTests`), and a scripted backup/restore rehearsal (`scripts/rehearse-backup-restore.sh`, run in CI against disposable databases). Staging Entra/Graph/HIS, live SMTP/TLS, multi-instance deployment, and production backup/restore remain outstanding because they need external environments. |
+| 7 - Closeout | Implemented in CI; external acceptance open | Backend/frontend/browser suites run in CI. Serialized response contracts (`ResponseContractTests`), seed invariants (`SeedFixtureTests`), 200-declaration latency baseline (`LatencyBaselineTests`), backup/restore rehearsal, and worker-loop coverage run in CI. Latest recorded run is 48233310919 at `22842b68`. |
+| 8 - Test-verifiable acceptance | Planned | Add the deterministic Graph/HIS failure matrix, SPA OIDC recovery cases, local SMTP/storage provider contracts, executable alert-rule tests with synthetic telemetry, and backup/restore script failure-path coverage described above; require them in CI. |
 
-Remaining owner inputs are unchanged: production alert thresholds, staging/production identity and HIS settings, and database migration window/snapshot/restore limits.
+Remaining external owner inputs: production alert thresholds and collector routing; accepted staging/production identity and HIS configuration; live SMTP/provider acceptance; production database lock/window limits and restore acceptance. Phase 8 automated coverage does not substitute for those environment-specific checks.
