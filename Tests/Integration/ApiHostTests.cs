@@ -6,15 +6,12 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Testing;
-using Microsoft.AspNetCore.Routing;
-using Microsoft.AspNetCore.Routing.Patterns;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
-using Microsoft.Extensions.Primitives;
 using Npgsql;
 
 namespace Tests.Integration;
@@ -344,7 +341,11 @@ public sealed class ApiHostTests
                 services.AddAuthentication("Test")
                     .AddScheme<AuthenticationSchemeOptions, TestAuthHandler>("Test", _ => { });
                 services.AddSingleton<IHttpClientFactory>(new FakeHttpClientFactory());
-                services.AddSingleton<EndpointDataSource>(new OrganizationConstraintEndpoint());
+                // The fixture controller lives in this test assembly: adding
+                // the assembly as an MVC application part gives the host a
+                // throwaway endpoint inside the real pipeline.
+                services.AddControllers()
+                    .AddApplicationPart(typeof(ApiHostTests).Assembly);
             });
         }
     }
@@ -376,29 +377,6 @@ public sealed class ApiHostTests
             return Task.FromResult(AuthenticateResult.Success(
                 new AuthenticationTicket(new ClaimsPrincipal(identity), "Test")));
         }
-    }
-
-    /// <summary>Serves a throwaway path that raises the organization constraint
-    /// inside the real endpoint pipeline, so the middleware mapping is proven
-    /// end to end without adding a production route.</summary>
-    private sealed class OrganizationConstraintEndpoint : EndpointDataSource
-    {
-        private readonly IReadOnlyList<Endpoint> _endpoints =
-        [
-            new RouteEndpoint(
-                _ => throw new PostgresException(
-                    "test constraint", "ERROR", "ERROR", "23503",
-                    constraintName: "User_departmentId_organizationId_fkey"),
-                RoutePatternFactory.Parse("/__test/organization-constraint"),
-                -1000,
-                null,
-                "organization constraint fixture"),
-        ];
-
-        public override IReadOnlyList<Endpoint> Endpoints => _endpoints;
-
-        public override IChangeToken GetChangeToken() =>
-            new CancellationChangeToken(CancellationToken.None);
     }
 
     private sealed class FakeHttpClientFactory : IHttpClientFactory
@@ -453,4 +431,17 @@ public sealed class ApiHostTests
                 JsonSerializer.Serialize(body), Encoding.UTF8, "application/json"),
         };
     }
+}
+
+[ApiController]
+[Route("__test")]
+public sealed class OrganizationConstraintFixtureController : ControllerBase
+{
+    /// <summary>Raises the organization constraint inside the real request
+    /// pipeline so the middleware mapping is proven end to end.</summary>
+    [HttpGet("organization-constraint")]
+    public IActionResult ThrowOrganizationConstraint() =>
+        throw new PostgresException(
+            "test constraint", "ERROR", "ERROR", "23503",
+            constraintName: "User_departmentId_organizationId_fkey");
 }
