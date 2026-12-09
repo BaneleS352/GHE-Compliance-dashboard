@@ -115,6 +115,13 @@ builder.Services.AddGheOidcBearer(builder.Configuration, builder.Environment);
 builder.Services.AddPostgresDataSource(builder.Configuration, builder.Environment);
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddHttpClient();
+// Graph and HIS calls must never follow redirects: the sync service treats a
+// redirect as an error (anti-SSRF boundary), which is only observable when the
+// handler does not follow it first.
+builder.Services.AddHttpClient("Graph").ConfigurePrimaryHttpMessageHandler(
+    () => new HttpClientHandler { AllowAutoRedirect = false });
+builder.Services.AddHttpClient("HIS").ConfigurePrimaryHttpMessageHandler(
+    () => new HttpClientHandler { AllowAutoRedirect = false });
 
 builder.Services.AddSingleton<SmtpEmailSender>();
 builder.Services.AddSingleton<IEmailSender>(sp => sp.GetRequiredService<SmtpEmailSender>());

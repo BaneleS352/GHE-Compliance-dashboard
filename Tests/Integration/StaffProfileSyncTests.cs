@@ -102,7 +102,7 @@ public sealed class StaffProfileSyncTests
             DELETE FROM "Organization" WHERE id IN (97001, 97002);
 
             INSERT INTO "Organization" (id, name, "shortCode", "updatedAt")
-            VALUES (97001, 'Sync Org', 'HB', now());
+            VALUES (97001, 'Sync Org', 'HB', now()), (97002, 'Other Sync Org', 'OS', now());
             INSERT INTO "Department" (id, "organizationId", name, "updatedAt")
             VALUES (97101, 97001, 'Marketing', now());
             INSERT INTO "User" (id, name, email, role, "teamMemberNumber", position,
@@ -295,8 +295,6 @@ public sealed class StaffProfileSyncTests
         // (Ambiguity inside one organization is impossible: the scoped
         // team-member-number unique constraint forbids duplicates.)
         await ExecuteAsync("""
-            INSERT INTO "Organization" (id, name, "shortCode", "updatedAt")
-            VALUES (97002, 'Other Sync Org', 'OS', now());
             INSERT INTO "User" (id, name, email, role, "teamMemberNumber", position,
                                 "organizationId", "updatedAt")
             VALUES (97203, 'Other Org Manager', 'other.manager@verify.test', 'approver', 'HB-10001',
@@ -448,6 +446,75 @@ public sealed class StaffProfileSyncTests
     }
 
     [Test]
+    public async Task His_redirect_is_rejected_instead_of_followed()
+    {
+        var service = Service(_ => new HttpResponseMessage(HttpStatusCode.Redirect));
+        await service.SyncAsync(LocalUserId, ObjectId, "graph-token", CancellationToken.None);
+        Assert.That((await ReadProfileAsync(LocalUserId)).Position, Is.EqualTo("Junior Analyst"));
+    }
+
+    [Test]
+    public async Task Manager_with_conflicting_email_is_not_linked()
+    {
+        var service = Service(request =>
+        {
+            var code = RequestedEmployeeCode(request);
+            return code == "HB-204478"
+                ? StaffResponse(ManagerCode: "HB-88888")
+                : StaffResponse(EmployeeCode: code, Email: "sync.manager@verify.test");
+        });
+        await service.SyncAsync(LocalUserId, ObjectId, "graph-token", CancellationToken.None);
+        Assert.That((await ReadProfileAsync(LocalUserId)).ManagerId, Is.Null);
+    }
+
+    [Test]
+    public async Task Manager_from_another_organization_branch_is_not_linked()
+    {
+        var service = Service(request =>
+        {
+            var code = RequestedEmployeeCode(request);
+            return code == "HB-204478"
+                ? StaffResponse(ManagerCode: "HB-88888")
+                : StaffResponse(EmployeeCode: code, Branch: "OTHERBRANCH", Email: $"staff-{code}@hb.co.za");
+        });
+        await service.SyncAsync(LocalUserId, ObjectId, "graph-token", CancellationToken.None);
+        Assert.That((await ReadProfileAsync(LocalUserId)).ManagerId, Is.Null);
+    }
+
+    [Test]
+    public async Task Concurrent_manager_provisioning_links_one_account()
+    {
+        var service = Service(request =>
+        {
+            var code = RequestedEmployeeCode(request);
+            return StaffResponse(
+                EmployeeCode: code,
+                ManagerCode: code == "HB-204478" ? "HB-77777" : "",
+                Email: $"staff-{code}@hb.co.za");
+        });
+        await Task.WhenAll(
+            service.SyncAsync(LocalUserId, ObjectId, "graph-token", CancellationToken.None),
+            service.SyncAsync(LocalUserId, ObjectId, "graph-token", CancellationToken.None));
+
+        var managerRows = await CountByTeamMemberNumberAsync("HB-77777");
+        var declarer = await ReadProfileAsync(LocalUserId);
+        Assert.Multiple(() =>
+        {
+            Assert.That(managerRows, Is.EqualTo(1));
+            Assert.That(declarer.ManagerId, Is.Not.Null);
+        });
+    }
+
+    private static async Task<long> CountByTeamMemberNumberAsync(string code)
+    {
+        await using var connection = await Source().OpenConnectionAsync();
+        await using var command = new NpgsqlCommand(
+            """SELECT count(*) FROM "User" WHERE lower(trim("teamMemberNumber")) = lower($1)""", connection);
+        command.Parameters.AddWithValue(code);
+        return (long)(await command.ExecuteScalarAsync())!;
+    }
+
+    [Test]
     public async Task Email_owned_by_another_account_blocks()
     {
         await ExecuteAsync("""
@@ -506,7 +573,7 @@ public sealed class StaffProfileSyncTests
                 ["HIS_BASE_URL"] = "https://his.test/staff",
                 ["HIS_ALLOWED_HOSTS"] = "his.test",
                 ["HIS_TOKEN"] = "test-his-token",
-                ["STAFF_BRANCH_ORG_MAP"] = """{"HOLLYWOODBETS":"HB"}""",
+                ["STAFF_BRANCH_ORG_MAP"] = """{"HOLLYWOODBETS":"HB","OTHERBRANCH":"OS"}""",
                 ["OIDC_ISSUER"] = "https://login.test/ghe",
             }),
             logger);
