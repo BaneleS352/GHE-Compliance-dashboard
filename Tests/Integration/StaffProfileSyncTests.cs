@@ -94,7 +94,10 @@ public sealed class StaffProfileSyncTests
     {
         await using var connection = await Source().OpenConnectionAsync();
         await using var command = new NpgsqlCommand("""
-            DELETE FROM "User" WHERE id IN (97201, 97202, 97203, 97204);
+            -- Provisioning creates auto-id users; clear every user of the
+            -- fixture organizations before recreating the fixture rows.
+            DELETE FROM "User" WHERE "organizationId" IN (97001, 97002)
+               OR id IN (97201, 97202, 97203, 97204);
             DELETE FROM "Department" WHERE id = 97101;
             DELETE FROM "Organization" WHERE id IN (97001, 97002);
 
