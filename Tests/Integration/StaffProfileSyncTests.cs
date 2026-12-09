@@ -310,6 +310,141 @@ public sealed class StaffProfileSyncTests
     }
 
     [Test]
+    public async Task First_login_creates_a_least_privilege_account()
+    {
+        var service = Service(
+            _ => StaffResponse(EmployeeCode: "HB-99999", ManagerCode: ""),
+            GraphResponder("HB-99999"));
+        var id = await service.ProvisionAsync(ObjectId, "graph-token", CancellationToken.None);
+        Assert.That(id, Is.Not.Null);
+
+        var profile = await ReadProfileAsync(id!.Value);
+        Assert.Multiple(() =>
+        {
+            Assert.That(profile.Role, Is.EqualTo("teamMember"));
+            Assert.That(profile.IsActive, Is.True);
+            Assert.That(profile.ProviderSubject, Is.EqualTo(ObjectId));
+            Assert.That(profile.Position, Is.EqualTo("Senior Brand Manager"));
+            Assert.That(profile.DepartmentId, Is.EqualTo(DepartmentId));
+            Assert.That(profile.OrganizationId, Is.EqualTo(OrgId));
+        });
+    }
+
+    [Test]
+    public async Task First_login_links_a_unique_unlinked_employee()
+    {
+        var service = Service(_ => StaffResponse());
+        var id = await service.ProvisionAsync(ObjectId, "graph-token", CancellationToken.None);
+        Assert.That(id, Is.EqualTo(LocalUserId));
+
+        var profile = await ReadProfileAsync(LocalUserId);
+        Assert.Multiple(() =>
+        {
+            Assert.That(profile.ProviderSubject, Is.EqualTo(ObjectId));
+            Assert.That(profile.Role, Is.EqualTo("teamMember"), "linking preserves the local role");
+            Assert.That(profile.ManagerId, Is.EqualTo(ManagerUserId));
+        });
+    }
+
+    [Test]
+    public async Task First_login_is_idempotent_for_a_linked_subject()
+    {
+        var service = Service(_ => StaffResponse());
+        var first = await service.ProvisionAsync(ObjectId, "graph-token", CancellationToken.None);
+        var second = await service.ProvisionAsync(ObjectId, "graph-token", CancellationToken.None);
+        Assert.That(second, Is.EqualTo(first));
+        Assert.That(await CountUsersAsync(), Is.EqualTo(2));
+    }
+
+    [Test]
+    public async Task First_login_blocks_an_inactive_employee()
+    {
+        await ExecuteAsync("""UPDATE "User" SET "isActive" = false WHERE id = 97201""");
+        var service = Service(_ => StaffResponse());
+        var error = Assert.ThrowsAsync<DomainException>(() =>
+            service.ProvisionAsync(ObjectId, "graph-token", CancellationToken.None));
+        Assert.That(error!.StatusCode, Is.EqualTo(403));
+    }
+
+    [Test]
+    public async Task First_login_blocks_an_email_owned_by_another_account()
+    {
+        await ExecuteAsync("""
+            INSERT INTO "User" (id, name, email, role, "teamMemberNumber", position, "updatedAt")
+            VALUES (97204, 'Other Owner', 'nomvula@hb.co.za', 'teamMember', 'OO-4', 'Analyst', now())
+            """);
+        var service = Service(_ => StaffResponse());
+        var error = Assert.ThrowsAsync<DomainException>(() =>
+            service.ProvisionAsync(ObjectId, "graph-token", CancellationToken.None));
+        Assert.That(error!.StatusCode, Is.EqualTo(403));
+    }
+
+    [Test]
+    public async Task First_login_returns_null_without_a_his_record()
+    {
+        var service = Service(_ => StaffResponse(EmployeeCode: null));
+        Assert.That(await service.ProvisionAsync(ObjectId, "graph-token", CancellationToken.None), Is.Null);
+    }
+
+    [Test]
+    public async Task First_login_blocks_a_graph_object_mismatch()
+    {
+        var service = Service(
+            _ => StaffResponse(),
+            _ => Json(new { id = "different-object-id", employeeId = "HB-204478" }));
+        var error = Assert.ThrowsAsync<DomainException>(() =>
+            service.ProvisionAsync(ObjectId, "graph-token", CancellationToken.None));
+        Assert.That(error!.StatusCode, Is.EqualTo(403));
+    }
+
+    [Test]
+    public async Task Concurrent_first_login_creates_one_account()
+    {
+        var service = Service(_ => StaffResponse(EmployeeCode: "HB-99999"), GraphResponder("HB-99999"));
+        var results = await Task.WhenAll(
+            service.ProvisionAsync(ObjectId, "graph-token", CancellationToken.None),
+            service.ProvisionAsync(ObjectId, "graph-token", CancellationToken.None));
+        Assert.Multiple(() =>
+        {
+            Assert.That(results[0], Is.Not.Null);
+            Assert.That(results[1], Is.EqualTo(results[0]));
+        });
+    }
+
+    [Test]
+    public async Task Missing_manager_is_provisioned_as_an_approver()
+    {
+        var service = Service(request =>
+        {
+            var code = RequestedEmployeeCode(request);
+            return StaffResponse(
+                EmployeeCode: code,
+                ManagerCode: code == "HB-204478" ? "HB-77777" : "",
+                Email: $"staff-{code}@hb.co.za");
+        });
+        await service.SyncAsync(LocalUserId, ObjectId, "graph-token", CancellationToken.None);
+
+        var profile = await ReadProfileAsync(LocalUserId);
+        Assert.That(profile.ManagerId, Is.Not.Null);
+        var manager = await ReadProfileAsync(profile.ManagerId!.Value);
+        Assert.Multiple(() =>
+        {
+            Assert.That(manager.Role, Is.EqualTo("approver"));
+            Assert.That(manager.IsActive, Is.True);
+            Assert.That(manager.OrganizationId, Is.EqualTo(OrgId));
+        });
+    }
+
+    [Test]
+    public async Task Inactive_manager_is_not_linked()
+    {
+        await ExecuteAsync("""UPDATE "User" SET "isActive" = false WHERE id = 97202""");
+        var service = Service(_ => StaffResponse());
+        await service.SyncAsync(LocalUserId, ObjectId, "graph-token", CancellationToken.None);
+        Assert.That((await ReadProfileAsync(LocalUserId)).ManagerId, Is.Null);
+    }
+
+    [Test]
     public async Task Email_owned_by_another_account_blocks()
     {
         await ExecuteAsync("""
@@ -408,6 +543,30 @@ public sealed class StaffProfileSyncTests
             body is string text ? text : System.Text.Json.JsonSerializer.Serialize(body),
             Encoding.UTF8, "application/json"),
     };
+
+    private static Func<HttpRequestMessage, HttpResponseMessage> GraphResponder(string employeeId) =>
+        _ => Json(new { id = ObjectId, employeeId });
+
+    private static string RequestedEmployeeCode(HttpRequestMessage request)
+    {
+        foreach (var part in request.RequestUri!.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var pieces = part.Split('=', 2);
+            if (pieces.Length == 2 && pieces[0] is "employeeId" or "employeeCode")
+            {
+                return Uri.UnescapeDataString(pieces[1]);
+            }
+        }
+
+        return "";
+    }
+
+    private static async Task<long> CountUsersAsync()
+    {
+        await using var connection = await Source().OpenConnectionAsync();
+        await using var command = new NpgsqlCommand("""SELECT count(*) FROM "User" """, connection);
+        return (long)(await command.ExecuteScalarAsync())!;
+    }
 
     private sealed record Profile(
         string Name, string TeamMemberNumber, long? DepartmentId, string Position,

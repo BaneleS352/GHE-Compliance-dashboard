@@ -101,7 +101,7 @@ public sealed class AttachmentCleanupWorker(
         _status.RecordBatchCompleted(DateTimeOffset.UtcNow, completed, failed, recovered);
     }
 
-    private async Task<long> RecoverStaleLeasesAsync(CancellationToken cancellationToken)
+    internal async Task<long> RecoverStaleLeasesAsync(CancellationToken cancellationToken)
     {
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var recover = new NpgsqlCommand(
@@ -155,7 +155,8 @@ public sealed class AttachmentCleanupWorker(
                 FOR UPDATE SKIP LOCKED
             )
             UPDATE "AttachmentCleanupOutbox" o
-            SET status = 'processing', "lockedAt" = now(), "lockedBy" = $1, "updatedAt" = now()
+            SET status = 'processing', "attemptCount" = o."attemptCount" + 1,
+                "lockedAt" = now(), "lockedBy" = $1, "updatedAt" = now()
             FROM due
             WHERE o.id = due.id
             RETURNING o.id, o."storageReference"
@@ -197,19 +198,18 @@ public sealed class AttachmentCleanupWorker(
         }
         else
         {
-            // Bounded exponential backoff from 5 seconds, capped at 6 hours,
-            // computed from the pre-increment attempt count. Exhausted rows
-            // stay in 'retry' with attemptCount = MaxAttempts (the schema's
-            // allowed value set), so the claim predicate excludes them and
-            // they remain for reconciliation, exactly like the retired worker.
+            // The claim already counted this attempt. Bounded exponential
+            // backoff from 5 seconds, capped at 6 hours. Exhausted rows stay in
+            // 'retry' with attemptCount = MaxAttempts (the schema's allowed
+            // value set), so the claim predicate excludes them and they remain
+            // for reconciliation, exactly like the retired worker.
             await using var retry = new NpgsqlCommand(
                 """
                 UPDATE "AttachmentCleanupOutbox"
-                SET "attemptCount" = "attemptCount" + 1,
-                    status = 'retry',
-                    "nextAttemptAt" = CASE WHEN "attemptCount" + 1 >= $3
+                SET status = 'retry',
+                    "nextAttemptAt" = CASE WHEN "attemptCount" >= $3
                         THEN "nextAttemptAt"
-                        ELSE now() + make_interval(secs => LEAST(21600, 5 * power(2, LEAST("attemptCount", 12)))::int)
+                        ELSE now() + make_interval(secs => LEAST(21600, 5 * power(2, LEAST("attemptCount" - 1, 12)))::int)
                     END,
                     "lastErrorCode" = 'blob_delete_failed',
                     "lockedAt" = NULL, "lockedBy" = NULL, "updatedAt" = now()

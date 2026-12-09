@@ -263,8 +263,18 @@ public sealed class HisStaffProvisioningService(
     private async Task<long> ResolveOrganizationAsync(
         NpgsqlConnection connection, string branchName, CancellationToken cancellationToken)
     {
-        var map = ParseBranchMap(configuration["STAFF_BRANCH_ORG_MAP"]);
-        if (!map.TryGetValue(branchName.Trim().ToUpperInvariant(), out var shortCode))
+        IReadOnlyDictionary<string, string> map;
+        try
+        {
+            map = StaffOrganizationMap.Parse(configuration[StaffOrganizationMap.SettingName]);
+        }
+        catch (InvalidOperationException)
+        {
+            throw new StaffProvisioningException(ReasonConfiguration);
+        }
+
+        var shortCode = StaffOrganizationMap.ShortCodeFor(map, branchName);
+        if (shortCode is null)
         {
             throw new StaffProvisioningException(ReasonBranchUnmapped);
         }
@@ -278,33 +288,6 @@ public sealed class HisStaffProvisioningService(
         }
 
         return organizationId;
-    }
-
-    private static IReadOnlyDictionary<string, string> ParseBranchMap(string? configured)
-    {
-        if (string.IsNullOrWhiteSpace(configured))
-        {
-            return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        }
-
-        try
-        {
-            using var document = JsonDocument.Parse(configured);
-            var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var property in document.RootElement.EnumerateObject())
-            {
-                if (property.Value.ValueKind == JsonValueKind.String)
-                {
-                    result[property.Name.Trim().ToUpperInvariant()] = property.Value.GetString() ?? "";
-                }
-            }
-
-            return result;
-        }
-        catch (JsonException)
-        {
-            throw new StaffProvisioningException(ReasonConfiguration);
-        }
     }
 
     private static async Task<long?> ResolveDepartmentIdAsync(

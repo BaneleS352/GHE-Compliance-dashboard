@@ -60,6 +60,29 @@ if (migrationJobRequested)
     return;
 }
 
+// Staff/HIS and SMTP configuration are validated before the host starts.
+// Malformed branch mappings are always rejected; an enabled HIS integration
+// requires at least one mapping. Implicit SMTP TLS is retired (STARTTLS only).
+var staffBranchMap = StaffOrganizationMap.Parse(builder.Configuration[StaffOrganizationMap.SettingName]);
+if (string.Equals(builder.Configuration["STAFF_PROFILE_SYNC_ENABLED"], "true", StringComparison.OrdinalIgnoreCase) &&
+    staffBranchMap.Count == 0)
+{
+    throw new InvalidOperationException(
+        "STAFF_BRANCH_ORG_MAP is required when STAFF_PROFILE_SYNC_ENABLED is true.");
+}
+
+if (string.Equals(builder.Configuration["SMTP_SECURE"], "true", StringComparison.OrdinalIgnoreCase))
+{
+    throw new InvalidOperationException(
+        "SMTP_SECURE=true (implicit TLS) is not supported; use STARTTLS on port 587/25.");
+}
+
+if (string.Equals(builder.Configuration["SMTP_PORT"], "465", StringComparison.Ordinal))
+{
+    throw new InvalidOperationException(
+        "SMTP_PORT=465 requires implicit TLS, which is not supported; use STARTTLS on port 587/25.");
+}
+
 var rateLimits = new RateLimitSettings(
     PositiveIntegerSetting(builder.Configuration, "RATE_LIMIT_MAX", 1_000),
     PositiveIntegerSetting(builder.Configuration, "RATE_LIMIT_AUTH_MAX", 120),
@@ -96,6 +119,7 @@ builder.Services.AddHttpClient();
 builder.Services.AddSingleton<SmtpEmailSender>();
 builder.Services.AddSingleton<IEmailSender>(sp => sp.GetRequiredService<SmtpEmailSender>());
 builder.Services.AddSingleton<WorkerStatusRegistry>();
+builder.Services.AddSingleton<Backend.Authentication.LocalAuthAttemptLimiter>();
 builder.Services.AddAttachmentStorage(builder.Configuration, builder.Environment);
 if (AttachmentStorageRegistration.IsPostgresConfigured(builder.Configuration))
 {
@@ -150,7 +174,8 @@ builder.Services.AddRateLimiter(options =>
         IpPartition(context, rateLimits.Global, TimeSpan.FromMinutes(15)));
     options.AddPolicy("auth", context => IpPartition(context, rateLimits.Auth, TimeSpan.FromMinutes(1)));
     options.AddPolicy("upload", context => IpPartition(context, rateLimits.Upload, TimeSpan.FromMinutes(1)));
-    options.AddPolicy("local-auth", context => IpPartition(context, 10, TimeSpan.FromMinutes(15)));
+    // Local employee auth uses its own bucket/reset-aware limiter
+    // (LocalAuthAttemptLimiter) instead of a shared rate-limit policy.
 });
 
 builder.Services.Configure<FormOptions>(options =>

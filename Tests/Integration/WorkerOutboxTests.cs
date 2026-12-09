@@ -166,6 +166,57 @@ public sealed class WorkerOutboxTests
     }
 
     [Test]
+    public async Task Abandoned_email_claims_consume_the_attempt_budget()
+    {
+        // Final successful claim is still accepted at the cap.
+        await InsertEmailAsync(maxAttempts: 2);
+        var worker = EmailWorker(new FakeEmailSender());
+        var first = (await worker.ClaimBatchAsync("worker-a", CancellationToken.None)).Single();
+        await ExpireLeaseAsync("EmailOutbox", first.Id);
+        Assert.That(await worker.RecoverStaleLeasesAsync(CancellationToken.None), Is.EqualTo(1));
+        var second = (await worker.ClaimBatchAsync("worker-b", CancellationToken.None)).Single();
+        Assert.That(await worker.CompleteAsync(second, "worker-b", null, CancellationToken.None), Is.True);
+        Assert.That(await ReadEmailStatusAsync(second.Id), Is.EqualTo("sent"));
+
+        // Repeated abandonment reaches the ceiling and stops automatic claims.
+        await InsertEmailAsync(maxAttempts: 2);
+        var abandoned = (await worker.ClaimBatchAsync("worker-a", CancellationToken.None)).Single();
+        await ExpireLeaseAsync("EmailOutbox", abandoned.Id);
+        await worker.RecoverStaleLeasesAsync(CancellationToken.None);
+        var reclaimed = (await worker.ClaimBatchAsync("worker-b", CancellationToken.None)).Single();
+        await ExpireLeaseAsync("EmailOutbox", reclaimed.Id);
+        await worker.RecoverStaleLeasesAsync(CancellationToken.None);
+        Assert.That(await worker.ClaimBatchAsync("worker-c", CancellationToken.None), Is.Empty,
+            "an abandoned claim still counts against maxAttempts");
+    }
+
+    [Test]
+    public async Task Abandoned_cleanup_claims_consume_the_attempt_budget()
+    {
+        await InsertCleanupAsync();
+        var worker = CleanupWorker(new FakeStorage());
+        for (var attempt = 1; attempt <= 5; attempt++)
+        {
+            var claimed = (await worker.ClaimBatchAsync($"worker-{attempt}", CancellationToken.None)).Single();
+            await ExpireLeaseAsync("AttachmentCleanupOutbox", claimed.Id);
+            await worker.RecoverStaleLeasesAsync(CancellationToken.None);
+        }
+
+        Assert.That(await worker.ClaimBatchAsync("worker-final", CancellationToken.None), Is.Empty,
+            "repeated abandoned claims must reach the attempt ceiling");
+    }
+
+    private static async Task ExpireLeaseAsync(string table, long id)
+    {
+        // Table names come from constants in this fixture, never from input.
+        await using var connection = await Source().OpenConnectionAsync();
+        await using var command = new NpgsqlCommand(
+            $"UPDATE \"{table}\" SET \"lockedAt\" = now() - interval '30 minutes' WHERE id = $1", connection);
+        command.Parameters.AddWithValue(id);
+        await command.ExecuteNonQueryAsync();
+    }
+
+    [Test]
     public async Task Attachment_claim_deletes_on_success_and_retries_on_failure()
     {
         var storage = new FakeStorage();

@@ -219,12 +219,14 @@ public sealed class EmailOutboxWorker(
                 SELECT id
                 FROM "EmailOutbox"
                 WHERE status = 'pending' AND "nextAttemptAt" <= now()
+                  AND "attemptCount" < "maxAttempts"
                 ORDER BY "nextAttemptAt" ASC, "createdAt" ASC
                 LIMIT $2
                 FOR UPDATE SKIP LOCKED
             )
             UPDATE "EmailOutbox" o
-            SET status = 'processing', "lockedAt" = now(), "lockedBy" = $1, "updatedAt" = now()
+            SET status = 'processing', "attemptCount" = o."attemptCount" + 1,
+                "lockedAt" = now(), "lockedBy" = $1, "updatedAt" = now()
             FROM due
             WHERE o.id = due.id
             RETURNING o.id, o."recipientEmail", o.subject, o.body, o."attemptCount", o."maxAttempts"
@@ -271,14 +273,15 @@ public sealed class EmailOutboxWorker(
         }
         else
         {
+            // The claim already counted this attempt; a completed failure only
+            // decides between another retry and the terminal state.
             await using var retry = new NpgsqlCommand(
                 """
                 UPDATE "EmailOutbox"
-                SET "attemptCount" = "attemptCount" + 1,
-                    status = CASE WHEN "attemptCount" + 1 >= "maxAttempts" THEN 'failed' ELSE 'pending' END,
-                    "nextAttemptAt" = CASE WHEN "attemptCount" + 1 >= "maxAttempts"
+                SET status = CASE WHEN "attemptCount" >= "maxAttempts" THEN 'failed' ELSE 'pending' END,
+                    "nextAttemptAt" = CASE WHEN "attemptCount" >= "maxAttempts"
                         THEN "nextAttemptAt"
-                        ELSE now() + make_interval(secs => LEAST(3600, 30 * power(2, LEAST("attemptCount", 7)))::int)
+                        ELSE now() + make_interval(secs => LEAST(3600, 30 * power(2, LEAST("attemptCount" - 1, 7)))::int)
                     END,
                     "lastErrorCode" = $3,
                     "lockedAt" = NULL, "lockedBy" = NULL, "updatedAt" = now()

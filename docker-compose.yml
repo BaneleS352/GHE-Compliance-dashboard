@@ -50,6 +50,9 @@ services:
       HIS_ALLOWED_HOSTS: ${STAFF_API_ALLOWED_HOSTS:-his-api-uat.betsolutions.net}
       # HIS token is forwarded only when explicitly configured.
       HIS_TOKEN: ${AUTH_TOKEN:-}
+      # Branch-to-organization mapping for HIS profile sync/provisioning;
+      # never baked into the image.
+      STAFF_BRANCH_ORG_MAP: ${STAFF_BRANCH_ORG_MAP:-}
       EMAIL_DELIVERY_ENABLED: ${EMAIL_DELIVERY_ENABLED:-false}
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-587}

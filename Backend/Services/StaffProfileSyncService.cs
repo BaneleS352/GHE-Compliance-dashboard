@@ -46,7 +46,7 @@ public sealed class StaffProfileSyncService(
         string? graphToken,
         CancellationToken cancellationToken)
     {
-        if (!Enabled || string.IsNullOrWhiteSpace(graphToken))
+        if (!Enabled || IsLoopbackTestIssuer || string.IsNullOrWhiteSpace(graphToken))
         {
             return;
         }
@@ -120,10 +120,14 @@ public sealed class StaffProfileSyncService(
         var employmentStatus = NullIfEmpty(StaffField(staff, "employmentStatus"));
         var employmentType = NullIfEmpty(StaffField(staff, "employmentType"));
 
+        // All upstream I/O (including manager provisioning) finishes before
+        // the short profile-write transaction.
+        var managerId = await ResolveOrProvisionManagerAsync(managerCode, organizationId.Value, cancellationToken);
+
         await ApplyProfileAsync(
             localUserId, employeeCode, name, email, departmentId.Value,
             position, organizationId.Value, branchName, employmentStatus, employmentType,
-            terminationDate, managerCode, cancellationToken);
+            terminationDate, managerCode, managerId, cancellationToken);
     }
 
     private async Task<string?> GetGraphEmployeeIdentifierAsync(
@@ -306,34 +310,17 @@ public sealed class StaffProfileSyncService(
 
     private async Task<long?> ResolveOrganizationIdAsync(string branchName, CancellationToken cancellationToken)
     {
-        var raw = configuration["STAFF_BRANCH_ORG_MAP"];
-        if (string.IsNullOrWhiteSpace(raw))
-        {
-            return null;
-        }
-
-        string? shortCode = null;
+        IReadOnlyDictionary<string, string> map;
         try
         {
-            using var document = JsonDocument.Parse(raw);
-            if (document.RootElement.ValueKind == JsonValueKind.Object)
-            {
-                foreach (var property in document.RootElement.EnumerateObject())
-                {
-                    if (string.Equals(property.Name.Trim(), branchName.Trim(), StringComparison.OrdinalIgnoreCase) &&
-                        property.Value.ValueKind == JsonValueKind.String)
-                    {
-                        shortCode = property.Value.GetString();
-                        break;
-                    }
-                }
-            }
+            map = StaffOrganizationMap.Parse(configuration[StaffOrganizationMap.SettingName]);
         }
-        catch (JsonException)
+        catch (InvalidOperationException)
         {
             return null;
         }
 
+        var shortCode = StaffOrganizationMap.ShortCodeFor(map, branchName);
         if (string.IsNullOrWhiteSpace(shortCode))
         {
             return null;
@@ -395,8 +382,14 @@ public sealed class StaffProfileSyncService(
         return await SelectAsync();
     }
 
-    private async Task<long?> ResolveManagerIdAsync(
-        NpgsqlConnection connection, NpgsqlTransaction transaction,
+    /// <summary>
+    /// Manager resolution (legacy protocol): a unique active local match wins;
+    /// otherwise the manager's own verified HIS record provisions or updates a
+    /// least-privilege approver account in the same organization. Never
+    /// inferred from a display name, and any ambiguity or upstream failure
+    /// resolves to no manager link (the profile itself still syncs).
+    /// </summary>
+    private async Task<long?> ResolveOrProvisionManagerAsync(
         string managerCode, long organizationId, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(managerCode))
@@ -404,24 +397,177 @@ public sealed class StaffProfileSyncService(
             return null;
         }
 
+        var matches = await ReadManagerMatchesAsync(managerCode.Trim(), organizationId, cancellationToken);
+        if (matches.Count > 1)
+        {
+            return null;
+        }
+
+        if (matches.Count == 1)
+        {
+            return matches[0].Active ? matches[0].Id : null;
+        }
+
+        var (record, _) = await FetchStaffAsync(managerCode.Trim(), cancellationToken);
+        if (record is null)
+        {
+            return null;
+        }
+
+        var staff = record.Value;
+        if (!string.Equals(StaffField(staff, "employeeCode"), managerCode.Trim(), StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        var name = StaffField(staff, "fullName", "fUllName");
+        var email = ValidEmail(StaffField(staff, "email"));
+        var departmentName = StaffField(staff, "departmentName");
+        var position = StaffField(staff, "jobTitle");
+        var branchName = StaffField(staff, "branchName");
+        if (string.IsNullOrEmpty(name) || email is null || string.IsNullOrEmpty(departmentName) ||
+            string.IsNullOrEmpty(position) || string.IsNullOrEmpty(branchName))
+        {
+            return null;
+        }
+
+        var managerOrganization = await ResolveOrganizationIdAsync(branchName, cancellationToken);
+        if (managerOrganization != organizationId)
+        {
+            // Workflow assignment stays inside one organization.
+            return null;
+        }
+
+        var departmentId = await ResolveDepartmentIdAsync(departmentName, organizationId, cancellationToken);
+        if (departmentId is null)
+        {
+            return null;
+        }
+
+        return await UpsertManagerAccountAsync(
+            managerCode.Trim(), name, email, departmentId.Value, position,
+            organizationId, branchName, cancellationToken);
+    }
+
+    private async Task<List<(long Id, bool Active)>> ReadManagerMatchesAsync(
+        string managerCode, long organizationId, CancellationToken cancellationToken)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        return await ReadManagerMatchesAsync(connection, null, managerCode, organizationId, cancellationToken);
+    }
+
+    private static async Task<List<(long Id, bool Active)>> ReadManagerMatchesAsync(
+        NpgsqlConnection connection, NpgsqlTransaction? transaction,
+        string managerCode, long organizationId, CancellationToken cancellationToken)
+    {
         await using var command = new NpgsqlCommand(
             """
             SELECT id, "isActive" FROM "User"
             WHERE lower(trim("teamMemberNumber")) = lower($1) AND "organizationId" = $2
             LIMIT 2
             """, connection, transaction);
-        command.Parameters.AddWithValue(managerCode.Trim());
+        command.Parameters.AddWithValue(managerCode);
         command.Parameters.AddWithValue(organizationId);
         var matches = new List<(long Id, bool Active)>();
-        await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
         {
-            while (await reader.ReadAsync(cancellationToken))
+            matches.Add((reader.GetInt64(0), reader.GetBoolean(1)));
+        }
+
+        return matches;
+    }
+
+    private async Task<long?> UpsertManagerAccountAsync(
+        string managerCode, string name, string email, long departmentId, string position,
+        long organizationId, string branchName, CancellationToken cancellationToken)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+
+        var matches = await ReadManagerMatchesAsync(
+            connection, transaction, managerCode, organizationId, cancellationToken);
+        if (matches.Count > 1)
+        {
+            return null;
+        }
+
+        long? targetId = matches.Count == 1 ? matches[0].Id : null;
+        if (matches.Count == 1 && !matches[0].Active)
+        {
+            // Never reactivate a disabled account from HIS data.
+            return null;
+        }
+
+        await using (var owner = new NpgsqlCommand(
+            """SELECT id FROM "User" WHERE lower(email) = lower($1) AND id <> $2 LIMIT 1""",
+            connection, transaction))
+        {
+            owner.Parameters.AddWithValue(email);
+            owner.Parameters.AddWithValue(targetId ?? 0L);
+            if (await owner.ExecuteScalarAsync(cancellationToken) is long)
             {
-                matches.Add((reader.GetInt64(0), reader.GetBoolean(1)));
+                return null;
             }
         }
 
-        return matches.Count == 1 && matches[0].Active ? matches[0].Id : null;
+        if (targetId is not null)
+        {
+            await using var update = new NpgsqlCommand(
+                """
+                UPDATE "User" SET
+                    name = $1, "departmentId" = $2, position = $3, "organizationId" = $4,
+                    "staffBranchCode" = $5, "updatedAt" = now(),
+                    role = CASE WHEN role = 'admin' THEN role ELSE 'approver' END
+                WHERE id = $6
+                """, connection, transaction);
+            update.Parameters.AddWithValue(name);
+            update.Parameters.AddWithValue(departmentId);
+            update.Parameters.AddWithValue(position);
+            update.Parameters.AddWithValue(organizationId);
+            update.Parameters.AddWithValue(branchName);
+            update.Parameters.AddWithValue(targetId.Value);
+            await update.ExecuteNonQueryAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            LogOutcome("applied", "manager_updated");
+            return targetId;
+        }
+
+        long? createdId = null;
+        try
+        {
+            await using var create = new NpgsqlCommand(
+                """
+                INSERT INTO "User"
+                    (name, email, role, "isActive", "teamMemberNumber", position,
+                     "organizationId", "departmentId", "staffBranchCode", "updatedAt")
+                VALUES ($1, $2, 'approver', true, $3, $4, $5, $6, $7, now())
+                RETURNING id
+                """, connection, transaction);
+            create.Parameters.AddWithValue(name);
+            create.Parameters.AddWithValue(email);
+            create.Parameters.AddWithValue(managerCode);
+            create.Parameters.AddWithValue(position);
+            create.Parameters.AddWithValue(organizationId);
+            create.Parameters.AddWithValue(departmentId);
+            create.Parameters.AddWithValue(branchName);
+            createdId = Convert.ToInt64(await create.ExecuteScalarAsync(cancellationToken));
+        }
+        catch (PostgresException exception) when (exception.SqlState == "23505")
+        {
+            // Concurrent provisioning: reload the unique winner below.
+            createdId = null;
+        }
+
+        await transaction.CommitAsync(cancellationToken);
+        if (createdId is null)
+        {
+            var raced = await ReadManagerMatchesAsync(managerCode, organizationId, cancellationToken);
+            createdId = raced.Count == 1 && raced[0].Active ? raced[0].Id : null;
+        }
+
+        LogOutcome("applied", createdId is null ? "manager_unresolved" : "manager_provisioned");
+        return createdId;
     }
 
     private async Task PersistEmployeeCodeOnlyAsync(
@@ -453,7 +599,7 @@ public sealed class StaffProfileSyncService(
         long localUserId, string employeeCode, string name, string email,
         long departmentId, string position, long organizationId, string branchName,
         string? employmentStatus, string? employmentType, DateTime? terminationDate,
-        string managerCode, CancellationToken cancellationToken)
+        string managerCode, long? resolvedManagerId, CancellationToken cancellationToken)
     {
         // All upstream I/O is finished: the write is one short transaction.
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
@@ -503,19 +649,13 @@ public sealed class StaffProfileSyncService(
             }
         }
 
-        // Manager ownership (legacy contract): a provided HIS manager code is
-        // resolved safely; without one, an organization change clears the
-        // link, otherwise the existing manager is preserved.
-        long? managerId;
-        if (!string.IsNullOrWhiteSpace(managerCode))
-        {
-            managerId = await ResolveManagerIdAsync(
-                connection, transaction, managerCode, organizationId, cancellationToken);
-        }
-        else
-        {
-            managerId = currentOrganization != organizationId ? null : currentManagerId;
-        }
+        // Manager ownership (legacy contract): a provided HIS manager code was
+        // resolved/provisioned before this transaction; without one an
+        // organization change clears the link, otherwise the existing manager
+        // is preserved.
+        var managerId = !string.IsNullOrWhiteSpace(managerCode)
+            ? resolvedManagerId
+            : currentOrganization != organizationId ? null : currentManagerId;
 
         await using (var update = new NpgsqlCommand(
             """
@@ -556,6 +696,257 @@ public sealed class StaffProfileSyncService(
         await transaction.CommitAsync(cancellationToken);
         LogOutcome("applied", "profile_synced");
     }
+
+    /// <summary>
+    /// First-login onboarding for a validated Entra subject with no local link
+    /// (legacy `/api/auth/me` protocol): the Graph object id must match the
+    /// validated subject, Graph's employee id is the only HIS lookup key, and
+    /// the local account is linked only when uniquely eligible or created with
+    /// least privilege. Returns the local user id, or null when an optional
+    /// upstream outcome means no account can be established.
+    /// </summary>
+    public async Task<long?> ProvisionAsync(
+        string validatedObjectId, string? graphToken, CancellationToken cancellationToken)
+    {
+        if (!Enabled || IsLoopbackTestIssuer || string.IsNullOrWhiteSpace(graphToken))
+        {
+            return null;
+        }
+
+        var graphEmployeeId = await GetGraphEmployeeIdentifierAsync(
+            validatedObjectId, graphToken, cancellationToken);
+        if (graphEmployeeId is null)
+        {
+            return null;
+        }
+
+        var (record, _) = await FetchStaffAsync(graphEmployeeId, cancellationToken);
+        if (record is null)
+        {
+            LogOutcome("skipped", "his_not_found");
+            return null;
+        }
+
+        var staff = record.Value;
+        var employeeCode = StaffField(staff, "employeeCode");
+        if (string.IsNullOrEmpty(employeeCode) ||
+            !string.Equals(employeeCode, graphEmployeeId, StringComparison.OrdinalIgnoreCase))
+        {
+            LogOutcome("blocked", "his_identity_mismatch");
+            throw DomainException.Forbidden(
+                "his_identity_mismatch", "HIS employee identity does not match the signed-in profile");
+        }
+
+        var name = StaffField(staff, "fullName", "fUllName");
+        var email = ValidEmail(StaffField(staff, "email"));
+        var departmentName = StaffField(staff, "departmentName");
+        var position = StaffField(staff, "jobTitle");
+        var branchName = StaffField(staff, "branchName");
+        if (string.IsNullOrEmpty(name) || email is null || string.IsNullOrEmpty(departmentName) ||
+            string.IsNullOrEmpty(position) || string.IsNullOrEmpty(branchName))
+        {
+            LogOutcome("skipped", "his_incomplete");
+            return null;
+        }
+
+        var organizationId = await ResolveOrganizationIdAsync(branchName, cancellationToken);
+        if (organizationId is null)
+        {
+            LogOutcome("skipped", "organization_unmapped");
+            return null;
+        }
+
+        var departmentId = await ResolveDepartmentIdAsync(departmentName, organizationId.Value, cancellationToken);
+        if (departmentId is null)
+        {
+            LogOutcome("skipped", "department_unresolved");
+            return null;
+        }
+
+        var managerCode = StaffField(staff, "managerEmployeeCode");
+        var managerId = await ResolveOrProvisionManagerAsync(managerCode, organizationId.Value, cancellationToken);
+
+        return await LinkOrCreateAsync(
+            validatedObjectId, employeeCode, name, email, departmentId.Value, position,
+            organizationId.Value, branchName,
+            NullIfEmpty(StaffField(staff, "employmentStatus")),
+            NullIfEmpty(StaffField(staff, "employmentType")),
+            ParseTerminationDate(StaffField(staff, "terminationDate")),
+            managerId, cancellationToken);
+    }
+
+    private async Task<long?> LinkOrCreateAsync(
+        string providerSubject, string employeeCode, string name, string email,
+        long departmentId, string position, long organizationId, string branchName,
+        string? employmentStatus, string? employmentType, DateTime? terminationDate,
+        long? managerId, CancellationToken cancellationToken)
+    {
+        var issuer = ProviderIssuer
+            ?? throw DomainException.Unavailable(
+                "identity_configuration", "Identity provider configuration is unavailable");
+
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+
+        var existingBySubject = await FindByProviderSubjectAsync(
+            connection, transaction, providerSubject, cancellationToken);
+        if (existingBySubject is not null)
+        {
+            // Concurrent first login already linked/created the account.
+            await transaction.CommitAsync(cancellationToken);
+            return existingBySubject;
+        }
+
+        var matches = await ReadManagerMatchesAsync(
+            connection, transaction, employeeCode, organizationId, cancellationToken);
+        if (matches.Count > 1)
+        {
+            LogOutcome("blocked", "identity_ambiguous");
+            throw DomainException.Forbidden(
+                "identity_ambiguous", "Employee code matches more than one application account");
+        }
+
+        long? targetId = null;
+        if (matches.Count == 1)
+        {
+            if (!matches[0].Active)
+            {
+                LogOutcome("blocked", "identity_inactive");
+                throw DomainException.Forbidden(
+                    "identity_inactive", "The linked employee account is disabled");
+            }
+
+            targetId = matches[0].Id;
+        }
+
+        await using (var owner = new NpgsqlCommand(
+            """SELECT id FROM "User" WHERE lower(email) = lower($1) AND id <> $2 LIMIT 1""",
+            connection, transaction))
+        {
+            owner.Parameters.AddWithValue(email);
+            owner.Parameters.AddWithValue(targetId ?? 0L);
+            if (await owner.ExecuteScalarAsync(cancellationToken) is long)
+            {
+                LogOutcome("blocked", "identity_email_conflict");
+                throw DomainException.Forbidden(
+                    "identity_email_conflict", "HIS email is already linked to another account");
+            }
+        }
+
+        if (targetId is not null)
+        {
+            await using var link = new NpgsqlCommand(
+                """
+                UPDATE "User" SET
+                    "providerSubject" = $1, "providerIssuer" = $2, name = $3, email = $4,
+                    "departmentId" = $5, position = $6, "organizationId" = $7,
+                    "staffBranchCode" = $8, "staffEmploymentStatus" = $9, "staffEmploymentType" = $10,
+                    "staffTerminationDate" = $11, "staffProfileSyncedAt" = now(),
+                    "managerId" = $12, "updatedAt" = now()
+                WHERE id = $13 AND "providerSubject" IS NULL
+                """, connection, transaction);
+            link.Parameters.AddWithValue(providerSubject);
+            link.Parameters.AddWithValue(issuer);
+            link.Parameters.AddWithValue(name);
+            link.Parameters.AddWithValue(email);
+            link.Parameters.AddWithValue(departmentId);
+            link.Parameters.AddWithValue(position);
+            link.Parameters.AddWithValue(organizationId);
+            link.Parameters.AddWithValue(branchName);
+            link.Parameters.AddWithValue(DbValue(employmentStatus));
+            link.Parameters.AddWithValue(DbValue(employmentType));
+            link.Parameters.AddWithValue(terminationDate is null ? DBNull.Value : terminationDate.Value);
+            link.Parameters.AddWithValue(DbValue(managerId));
+            link.Parameters.AddWithValue(targetId.Value);
+            if (await link.ExecuteNonQueryAsync(cancellationToken) == 1)
+            {
+                await transaction.CommitAsync(cancellationToken);
+                LogOutcome("applied", "identity_linked");
+                return targetId;
+            }
+
+            // Another request linked this subject between the checks.
+            await transaction.CommitAsync(cancellationToken);
+            return await FindByProviderSubjectAsync(providerSubject, cancellationToken);
+        }
+
+        try
+        {
+            long createdId;
+            await using (var create = new NpgsqlCommand(
+                """
+                INSERT INTO "User"
+                    (name, email, role, "isActive", "teamMemberNumber", "departmentId", position,
+                     "organizationId", "staffBranchCode", "staffEmploymentStatus", "staffEmploymentType",
+                     "staffTerminationDate", "staffProfileSyncedAt", "managerId",
+                     "providerSubject", "providerIssuer", "updatedAt")
+                VALUES ($1, $2, 'teamMember', true, $3, $4, $5, $6, $7, $8, $9, $10, now(), $11, $12, $13, now())
+                RETURNING id
+                """, connection, transaction))
+            {
+                create.Parameters.AddWithValue(name);
+                create.Parameters.AddWithValue(email);
+                create.Parameters.AddWithValue(employeeCode);
+                create.Parameters.AddWithValue(departmentId);
+                create.Parameters.AddWithValue(position);
+                create.Parameters.AddWithValue(organizationId);
+                create.Parameters.AddWithValue(branchName);
+                create.Parameters.AddWithValue(DbValue(employmentStatus));
+                create.Parameters.AddWithValue(DbValue(employmentType));
+                create.Parameters.AddWithValue(terminationDate is null ? DBNull.Value : terminationDate.Value);
+                create.Parameters.AddWithValue(DbValue(managerId));
+                create.Parameters.AddWithValue(providerSubject);
+                create.Parameters.AddWithValue(issuer);
+                createdId = Convert.ToInt64(await create.ExecuteScalarAsync(cancellationToken));
+            }
+
+            await transaction.CommitAsync(cancellationToken);
+            LogOutcome("applied", "identity_created");
+            return createdId;
+        }
+        catch (PostgresException exception) when (exception.SqlState == "23505")
+        {
+            await transaction.RollbackAsync(CancellationToken.None);
+            var raced = await FindByProviderSubjectAsync(providerSubject, cancellationToken);
+            if (raced is not null)
+            {
+                LogOutcome("applied", "identity_concurrent_winner");
+                return raced;
+            }
+
+            LogOutcome("blocked", "identity_conflict");
+            throw DomainException.Forbidden(
+                "identity_conflict", "The HIS identity conflicts with an existing account");
+        }
+    }
+
+    private async Task<long?> FindByProviderSubjectAsync(
+        string providerSubject, CancellationToken cancellationToken)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        return await FindByProviderSubjectAsync(connection, null, providerSubject, cancellationToken);
+    }
+
+    private static async Task<long?> FindByProviderSubjectAsync(
+        NpgsqlConnection connection, NpgsqlTransaction? transaction,
+        string providerSubject, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(
+            """SELECT id FROM "User" WHERE "providerSubject" = $1 LIMIT 1""", connection, transaction);
+        command.Parameters.AddWithValue(providerSubject);
+        var value = await command.ExecuteScalarAsync(cancellationToken);
+        return value is null or DBNull ? null : Convert.ToInt64(value);
+    }
+
+    private string? ProviderIssuer =>
+        configuration["OIDC_ISSUER"] is { Length: > 0 } issuer
+            ? issuer
+            : configuration["OIDC_AUTHORITY"];
+
+    private bool IsLoopbackTestIssuer =>
+        Uri.TryCreate(
+            configuration["OIDC_AUTHORITY"] ?? configuration["OIDC_ISSUER"],
+            UriKind.Absolute, out var authority) && authority.IsLoopback;
 
     private static string StaffField(JsonElement record, params string[] keys)
     {

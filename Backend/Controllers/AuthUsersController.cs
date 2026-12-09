@@ -19,12 +19,35 @@ public sealed class AuthController(
     [HttpGet("me")]
     public async Task<ActionResult<AuthMeResponse>> Me(CancellationToken cancellationToken)
     {
-        var user = await currentUser.RequireUserAsync(cancellationToken);
-
         var graphToken = Request.Headers["X-Microsoft-Graph-Token"].FirstOrDefault();
-        if (!string.IsNullOrWhiteSpace(graphToken))
+        var objectId = User.FindFirst("oid")?.Value ?? "";
+
+        CurrentUser user;
+        var provisionedNow = false;
+        try
         {
-            var objectId = User.FindFirst("oid")?.Value ?? "";
+            user = await currentUser.RequireUserAsync(cancellationToken);
+        }
+        catch (DomainException exception) when (exception.ErrorCode == "identity_not_provisioned")
+        {
+            // First-login onboarding is scoped to /api/auth/me only: the
+            // validated Entra subject may establish a local link through the
+            // verified Graph/HIS identity chain. Every other route keeps the
+            // default deny.
+            var provisionedId = string.IsNullOrWhiteSpace(objectId)
+                ? null
+                : await staffSync.ProvisionAsync(objectId, graphToken, cancellationToken);
+            if (provisionedId is null)
+            {
+                throw;
+            }
+
+            user = await currentUser.RequireUserAsync(cancellationToken);
+            provisionedNow = true;
+        }
+
+        if (!provisionedNow && !string.IsNullOrWhiteSpace(graphToken))
+        {
             await staffSync.SyncAsync(user.Id, objectId, graphToken, cancellationToken);
         }
 
