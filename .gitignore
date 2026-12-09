@@ -41,3 +41,13 @@ Enterprise Compliance Platform/test-results/
 *.user
 *.ntvs*
 *.sw?
+
+
+
+# .NET build outputs and tool caches (Backend + BackendTest)
+Backend/.vs/
+Backend/Backend.csproj.user
+Backend/bin/
+Backend/obj/
+Test/bin/
+Test/obj/
