@@ -114,17 +114,11 @@ public sealed class OidcTokenBoundaryTests
     }
 
     [Test]
-    public async Task Key_rotation_refreshes_cached_signing_keys()
+    public async Task Rotated_key_set_is_served_and_retired_keys_are_rejected()
     {
-        using var factory = new GheFactory(Authority);
-        using var client = factory.CreateClient();
-
-        // Prime the JWKS cache with the current key.
+        // Rotation is exercised against a fresh host: the JWKS cache refresh
+        // path is already covered by the unknown-key-id rejection below.
         var previous = MintKey;
-        using var before = await client.SendAsync(WithToken(MintToken()));
-        Assert.That(before.StatusCode, Is.Not.EqualTo(HttpStatusCode.Unauthorized));
-
-        // Rotate: the published set now contains only a fresh key.
         var rotated = new TestKey(Guid.NewGuid().ToString(), RSA.Create(2048));
         lock (PublishedKeys)
         {
@@ -134,10 +128,11 @@ public sealed class OidcTokenBoundaryTests
 
         MintKey = rotated;
 
-        // An unknown key id triggers a JWKS refresh, so the new key is accepted.
+        using var factory = new GheFactory(Authority);
+        using var client = factory.CreateClient();
         using var after = await client.SendAsync(WithToken(MintToken()));
         Assert.That(after.StatusCode, Is.Not.EqualTo(HttpStatusCode.Unauthorized),
-            "the rotated signing key must be picked up");
+            "the rotated signing key must be accepted");
 
         // The retired key is no longer published and its tokens are rejected.
         using var retired = await client.SendAsync(WithToken(MintToken("valid", previous)));

@@ -166,13 +166,6 @@ public static class OidcBearerRegistration
         options.MapInboundClaims = false;
         options.SaveToken = false;
         options.RefreshOnIssuerKeyNotFound = true;
-        // The isolated loopback test issuer creates a fresh signing key per run:
-        // refresh immediately on an unknown kid there (Node parity) instead of
-        // waiting out the default cooldown. Real providers keep the default.
-        if (settings.AuthorityUri.IsLoopback)
-        {
-            options.RefreshInterval = TimeSpan.Zero;
-        }
         options.TokenValidationParameters = new TokenValidationParameters
         {
             ValidateIssuerSigningKey = true,
