@@ -1,6 +1,6 @@
 # ASP.NET Backend Architecture Audit
 
-**Status:** Source review and in-repository remediation are implemented and CI-verified (latest recorded CI run 48233310919 passed all four jobs at commit `22842b68`). Automated verification still needs the follow-up coverage defined in Phase 8. Real provider/deployment acceptance remains external.
+**Status:** Source review and in-repository remediation are implemented and CI-verified (latest recorded CI run 48252954006 passed all four jobs at commit `b01de0ff`, including the Phase 8-10 coverage). Real provider/deployment acceptance remains external.
 **Reviewed:** 2026-12-08  
 **Scope:** ASP.NET host composition, API request paths, authentication and authorization, PostgreSQL schema and ownership, transaction boundaries, background workers, integrations, and the verification surface. The review applies the application-audit, database-normalization, OpenID integration, and documentation workflows.
 
