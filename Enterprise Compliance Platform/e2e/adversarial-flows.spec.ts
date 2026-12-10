@@ -89,12 +89,18 @@ test.describe("Adversarial flows – desktop", () => {
   test("cross-organization and non-owner access are denied", async ({ page }) => {
     await login(page, USERS.nomvula.email);
     const own = await apiRequest<DeclarationApi>(page, "/api/declarations/GHE-2025-0011");
-    const otherOrg = await apiRequest<{ error: string }>(page, "/api/declarations/GHE-NPN-0001");
+    const foreignOwner = await apiRequest<{ error: string }>(page, "/api/declarations/GHE-NPN-0001");
     expect(own.status).toBe(200);
+    // A team member is owner-restricted before any organization check.
+    expect(foreignOwner.status).toBe(403);
+    expect(foreignOwner.body.error).toBe("cannot_view_other_user");
+
+    await login(page, USERS.sipho.email);
+    // An approver is not owner-restricted, so the organization boundary applies.
+    const otherOrg = await apiRequest<{ error: string }>(page, "/api/declarations/GHE-NPN-0001");
     expect(otherOrg.status).toBe(403);
     expect(otherOrg.body.error).toBe("Cannot view declaration from another organization");
 
-    await login(page, USERS.sipho.email);
     const foreignDraftDelete = await apiRequest<{ error: string }>(
       page, "/api/declarations/GHE-2024-0040", { method: "DELETE" });
     expect(foreignDraftDelete.status).toBe(403);
@@ -173,7 +179,17 @@ test.describe("Adversarial flows – desktop", () => {
     await declaration.waitForDraftDescription(description);
     await declaration.number("Rand Value or Equivalent", "1500");
     await declaration.substantiation("Higher-value substantiation for the escalation journey");
-    await declaration.submit();
+    await page.click('button:has-text("Submit Declaration")');
+    // Capture whichever outcome appears first so a failure reports the real
+    // message instead of a bare timeout.
+    const success = page.getByText("Declaration Submitted");
+    const toast = page.locator("[data-sonner-toast]");
+    await expect
+      .poll(async () => (await success.count()) > 0 || (await toast.count()) > 0, { timeout: 20000 })
+      .toBe(true);
+    if ((await success.count()) === 0) {
+      throw new Error(`resubmit failed: ${(await toast.allInnerTexts()).join(" | ")}`);
+    }
     await declaration.closeModal();
 
     const instance = await apiGet<WorkflowInstanceApi>(page, `/api/workflows/instances/${id}`);

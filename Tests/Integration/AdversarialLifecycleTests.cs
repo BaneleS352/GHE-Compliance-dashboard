@@ -203,7 +203,7 @@ public sealed class AdversarialLifecycleTests
             CaptureAsync(() => Declarations().CreateAsync(Declarer(), Request(100, counterparty), CancellationToken.None)),
             CaptureAsync(() => Declarations().CreateAsync(Declarer(), Request(100, counterparty), CancellationToken.None)));
 
-        Assert.That(outcomes.Count(outcome => outcome is not null), Is.EqualTo(2),
+        Assert.That(outcomes.Count(outcome => outcome is null), Is.EqualTo(2),
             $"both creates must succeed: {string.Join(",", outcomes.Select(o => o?.ErrorCode ?? "ok"))}");
         await using var connection = await Source().OpenConnectionAsync();
         await using var count = new NpgsqlCommand(
