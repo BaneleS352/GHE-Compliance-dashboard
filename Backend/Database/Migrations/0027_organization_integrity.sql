@@ -45,14 +45,14 @@ BEGIN
     RETURN NEW;
   END IF;
 
+  -- Existence is the self-FK's responsibility (checked at statement end, so
+  -- multi-row inserts may reference a manager inserted later in the same
+  -- statement). This trigger only enforces organization consistency and sees
+  -- a manager row when it already exists in the statement or table.
   SELECT "organizationId" INTO manager_organization
   FROM "User" WHERE id = NEW."managerId";
-  IF NOT FOUND THEN
-    RAISE EXCEPTION 'manager does not exist'
-      USING ERRCODE = '23503', CONSTRAINT = 'User_managerId_fkey';
-  END IF;
-
-  IF manager_organization IS NOT NULL AND manager_organization <> NEW."organizationId" THEN
+  IF FOUND AND manager_organization IS NOT NULL
+     AND manager_organization <> NEW."organizationId" THEN
     RAISE EXCEPTION 'manager organization must match the user organization'
       USING ERRCODE = '23514', CONSTRAINT = 'User_manager_organization_check';
   END IF;

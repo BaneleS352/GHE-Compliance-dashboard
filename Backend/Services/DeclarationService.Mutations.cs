@@ -881,7 +881,8 @@ public sealed partial class DeclarationService
             }
 
             var steps = instanceId is not null
-                ? await workflow.ReadWorkflowStepRowsAsync(connection, pk.Value, cancellationToken) ?? []
+                ? await workflow.ReadWorkflowStepRowsAsync(
+                    connection, pk.Value, cancellationToken, transaction) ?? []
                 : [];
             var hasPendingStep = steps.Any(step => step.Status == "pending");
             var hasActionablePendingStep = steps.Any(step =>
