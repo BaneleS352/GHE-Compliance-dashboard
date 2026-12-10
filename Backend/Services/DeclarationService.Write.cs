@@ -260,7 +260,7 @@ public sealed partial class DeclarationService
         var callerPk = caller.Id;
         if (UserAccessPolicy.IsTeamMember(caller) && employeePk != callerPk)
         {
-            throw DomainException.Forbidden("cannot_create_other_user");
+            throw DomainException.Forbidden("cannot_create_other_user", "Cannot create declaration for another user");
         }
 
         var connection = await dataSource.OpenConnectionAsync(cancellationToken);

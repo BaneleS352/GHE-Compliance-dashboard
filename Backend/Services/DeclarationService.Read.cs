@@ -236,12 +236,12 @@ public sealed partial class DeclarationService
         if (UserAccessPolicy.IsTeamMember(caller) &&
             row.DeclarerUserId?.ToString(System.Globalization.CultureInfo.InvariantCulture) != caller.Id.ToString(System.Globalization.CultureInfo.InvariantCulture))
         {
-            throw DomainException.Forbidden("cannot_view_other_user");
+            throw DomainException.Forbidden("cannot_view_other_user", "Cannot view another user's declaration");
         }
 
         if (DeclarationAccessPolicy.IsOutsideOrganizationScope(caller, row.OrganizationId))
         {
-            throw DomainException.Forbidden("cannot_view_other_organization");
+            throw DomainException.Forbidden("cannot_view_other_organization", "Cannot view declaration from another organization");
         }
 
         if (DeclarationAccessPolicy.IsCrossDepartmentLineManager(caller, snapshotDepartment))
@@ -703,12 +703,12 @@ public sealed partial class DeclarationService
         // restrictions apply (plan §6.1 audit row).
         if (UserAccessPolicy.IsTeamMember(caller) && declarerUserId != caller.Id)
         {
-            throw DomainException.Forbidden("cannot_view_other_user");
+            throw DomainException.Forbidden("cannot_view_other_user", "Cannot view another user's declaration");
         }
 
         if (DeclarationAccessPolicy.IsOutsideOrganizationScope(caller, organizationId))
         {
-            throw DomainException.Forbidden("cannot_view_other_organization");
+            throw DomainException.Forbidden("cannot_view_other_organization", "Cannot view declaration from another organization");
         }
 
         if (DeclarationAccessPolicy.IsCrossDepartmentLineManager(caller, snapshotDepartment))

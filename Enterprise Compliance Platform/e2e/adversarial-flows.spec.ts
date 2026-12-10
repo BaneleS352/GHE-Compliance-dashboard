@@ -179,6 +179,8 @@ test.describe("Adversarial flows – desktop", () => {
     await declaration.waitForDraftDescription(description);
     await declaration.number("Rand Value or Equivalent", "1500");
     await declaration.substantiation("Higher-value substantiation for the escalation journey");
+    const pageErrors: string[] = [];
+    page.on("pageerror", (error) => pageErrors.push(error.message));
     await page.click('button:has-text("Submit Declaration")');
     // Capture whichever outcome appears first so a failure reports the real
     // message instead of a bare timeout.
@@ -188,7 +190,16 @@ test.describe("Adversarial flows – desktop", () => {
       .poll(async () => (await success.count()) > 0 || (await toast.count()) > 0, { timeout: 20000 })
       .toBe(true);
     if ((await success.count()) === 0) {
-      throw new Error(`resubmit failed: ${(await toast.allInnerTexts()).join(" | ")}`);
+      const invalid = await page.evaluate(() =>
+        Array.from(document.querySelectorAll('[aria-invalid="true"]')).map((element) => ({
+          id: element.id,
+          error: document.getElementById(element.getAttribute("aria-describedby") ?? "")?.textContent ?? "",
+        })));
+      throw new Error(
+        `resubmit failed: invalid=${JSON.stringify(invalid)} ` +
+        `alerts=${JSON.stringify(await page.locator('[role="alert"]').allInnerTexts())} ` +
+        `toasts=${JSON.stringify(await toast.allInnerTexts())} ` +
+        `pageErrors=${JSON.stringify(pageErrors)}`);
     }
     await declaration.closeModal();
 
