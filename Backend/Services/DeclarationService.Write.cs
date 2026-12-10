@@ -360,7 +360,9 @@ public sealed partial class DeclarationService
             insert.Parameters.AddWithValue(request.Value);
             insert.Parameters.AddWithValue(priority);
             insert.Parameters.AddWithValue(Db.BigInt(organizationId));
-            insert.Parameters.AddWithValue(Db.Timestamp(eventDate));
+            // eventDate is a DATE column: bind it without a time zone so the
+            // calendar date is stored exactly regardless of server time zone.
+            insert.Parameters.AddWithValue(Db.CalendarDate(eventDate));
             insert.Parameters.AddWithValue(Db.Timestamp(submittedAt));
             insert.Parameters.AddWithValue(Db.BigInt(employeePk));
             insert.Parameters.AddWithValue(Db.BigInt(ParseNullableNumericId(request.ApproverId)));

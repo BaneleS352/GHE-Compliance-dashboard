@@ -80,8 +80,8 @@ public sealed class ReportService(NpgsqlDataSource dataSource)
         LEFT JOIN "Counterparty" cp ON cp.id = d."counterpartyId"
         WHERE 1 = 1
           AND ($1::bigint IS NULL OR d."organizationId" = $1)
-          AND ($2::timestamptz IS NULL OR d."eventDate" >= $2)
-          AND ($3::timestamptz IS NULL OR d."eventDate" <= $3)
+          AND ($2::timestamp IS NULL OR d."eventDate" >= $2::timestamp)
+          AND ($3::timestamp IS NULL OR d."eventDate" <= $3::timestamp)
           AND ($4::text IS NULL OR s."department" = $4)
           AND ($5::text IS NULL OR d.status = $5)
 
@@ -93,8 +93,8 @@ public sealed class ReportService(NpgsqlDataSource dataSource)
     {
         var command = new NpgsqlCommand(sql, connection);
         command.Parameters.AddWithValue(Db.BigInt(orgId));
-        command.Parameters.AddWithValue(Db.Timestamp(from));
-        command.Parameters.AddWithValue(Db.Timestamp(to));
+        command.Parameters.AddWithValue(Db.CalendarDate(from));
+        command.Parameters.AddWithValue(Db.CalendarDate(to));
         command.Parameters.AddWithValue(Db.Text(department));
         command.Parameters.AddWithValue(Db.Text(status));
         return command;
@@ -176,8 +176,8 @@ public sealed class ReportService(NpgsqlDataSource dataSource)
             LEFT JOIN "DeclarationSnapshot" snap ON snap."declarationPk" = d."declarationPk"
             WHERE s."decidedAt" IS NOT NULL AND d."eventDate" IS NOT NULL
               AND ($1::bigint IS NULL OR d."organizationId" = $1)
-              AND ($2::timestamptz IS NULL OR d."eventDate" >= $2)
-              AND ($3::timestamptz IS NULL OR d."eventDate" <= $3)
+              AND ($2::timestamp IS NULL OR d."eventDate" >= $2::timestamp)
+              AND ($3::timestamp IS NULL OR d."eventDate" <= $3::timestamp)
               AND ($4::text IS NULL OR snap."department" = $4)
               AND ($5::text IS NULL OR d.status = $5)
             GROUP BY s.role ORDER BY s.role ASC

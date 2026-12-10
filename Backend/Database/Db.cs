@@ -30,6 +30,15 @@ public static class Db
 
     public static object Timestamp(DateTime? value) => value.HasValue ? value.Value : DBNull.Value;
 
+    /// <summary>Binds a value destined for a PostgreSQL DATE column (or a
+    /// comparison with one) as a timestamp without time zone, so the calendar
+    /// date is used exactly instead of being converted through the server time
+    /// zone. The time component is kept; DATE columns truncate on assignment.</summary>
+    public static object CalendarDate(DateTime? value) =>
+        value.HasValue
+            ? DateTime.SpecifyKind(value.Value, DateTimeKind.Unspecified)
+            : DBNull.Value;
+
     public static long GetInt64OrNull(NpgsqlDataReader reader, int ordinal) =>
         reader.IsDBNull(ordinal) ? 0L : reader.GetInt64(ordinal);
 

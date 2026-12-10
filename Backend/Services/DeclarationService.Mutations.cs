@@ -310,7 +310,7 @@ public sealed partial class DeclarationService
                 update.Parameters.AddWithValue(valueChanged ? effectiveValue : current.Value);
                 update.Parameters.AddWithValue(priority);
                 update.Parameters.AddWithValue(Db.BigInt(orgChanged ? bodyOrg : current.OrganizationId));
-                update.Parameters.AddWithValue(Db.Timestamp(eventDate));
+                update.Parameters.AddWithValue(Db.CalendarDate(eventDate));
                 update.Parameters.AddWithValue(Db.Timestamp(submittedAt));
                 update.Parameters.AddWithValue(Db.BigInt(request.Counterparty is not null ? counterpartyId : existingCounterpartyId));
                 // Skip the approver preference when steps are rebuilt below —
