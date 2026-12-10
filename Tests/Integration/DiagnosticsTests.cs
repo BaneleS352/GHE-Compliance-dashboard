@@ -233,14 +233,17 @@ public sealed class DiagnosticsTests
             client,
             new OidcProbeSettings(
                 "https://login.test/ghe", "https://login.test/ghe", "api://ghe",
-                "spa-client", "access_as_user", "spa-client",
-                "api://ghe/access_as_user", "http://localhost:5173"),
+                "spa-client", "access_as_user", "spa-client", "https://login.test/ghe",
+                "api://ghe/access_as_user", "http://localhost:5173", null),
             CancellationToken.None);
         var codes = report.Stages.ToDictionary(stage => stage.Name, stage => stage.Code);
         Assert.Multiple(() =>
         {
-            Assert.That(codes["configuration"], Is.EqualTo("valid"));
-            Assert.That(codes["spa_settings"], Is.EqualTo("consistent"));
+            Assert.That(codes["authority"], Is.EqualTo("valid_https_or_loopback_http"));
+            Assert.That(codes["issuer_authority"], Is.EqualTo("matches"));
+            Assert.That(codes["audience"], Is.EqualTo("configured"));
+            Assert.That(codes["spa_client_allowlist"], Is.EqualTo("allowed"));
+            Assert.That(codes["scope_alignment"], Is.EqualTo("matches"));
             Assert.That(codes["discovery"], Is.EqualTo("issuer_matches"));
             Assert.That(codes["jwks"], Is.EqualTo("keys=1"));
             Assert.That(codes["authorize"], Is.EqualTo("login_required_expected"));
@@ -253,16 +256,31 @@ public sealed class DiagnosticsTests
         using var mismatchClient = new HttpClient(new OidcHandler());
         var mismatch = await OidcDiagnostic.RunAsync(
             mismatchClient,
-            new OidcProbeSettings("https://login.test/ghe", "https://login.test/other", null, null, null, null, null, null),
+            new OidcProbeSettings("https://login.test/ghe", "https://login.test/other", null, null, null, null, null, null, null, null),
             CancellationToken.None);
-        Assert.That(mismatch.Stages[0].Code, Is.EqualTo("issuer_authority_mismatch"));
+        Assert.That(mismatch.Stages.Single(stage => stage.Name == "issuer_authority").Code, Is.EqualTo("mismatch"));
 
         using var malformedClient = new HttpClient(new OidcHandler(malformedMetadata: true));
         var malformed = await OidcDiagnostic.RunAsync(
             malformedClient,
-            new OidcProbeSettings("https://login.test/ghe", "https://login.test/ghe", null, null, null, null, null, null),
+            new OidcProbeSettings("https://login.test/ghe", "https://login.test/ghe", null, null, null, null, null, null, null, null),
             CancellationToken.None);
         Assert.That(malformed.Stages.Single(stage => stage.Name == "discovery").Code, Is.EqualTo("malformed_metadata"));
+    }
+
+    [TestCase("api://12345678-1234-1234-1234-123456789abc/access_as_user", true)]
+    [TestCase("https://api.example.test/access_as_user", true)]
+    [TestCase("api://resource/path/access_as_user", false)]
+    [TestCase("https://api.example.test/path?query/access_as_user", false)]
+    [TestCase("api://resource/access_as_user/extra", false)]
+    public void Oidc_scope_parser_matches_node_resource_and_scope_format(string scope, bool expectedValid)
+    {
+        var parsed = OidcDiagnostic.ParseScopeForTest(scope);
+        Assert.That(parsed is not null, Is.EqualTo(expectedValid));
+        if (parsed is not null)
+        {
+            Assert.That(parsed.Value.Name, Is.EqualTo("access_as_user"));
+        }
     }
 
     [Test]

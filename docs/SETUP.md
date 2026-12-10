@@ -71,6 +71,15 @@ dotnet run --project Tools/GheDiagnostics -- azurite
 
 See [OPERATIONS.md](OPERATIONS.md) for stage meanings and limits.
 
+The diagnostics load configuration in this order: root `.env`,
+`Enterprise Compliance Platform/.env.local`, `Enterprise Compliance Platform/.env`,
+then process environment variables. Later sources override earlier values.
+This is a separate CLI process; a PASS shows only that the selected probe worked
+with the values it loaded. It does not prove that the API process uses the same
+configuration or that a full user workflow succeeds. Run the checks from the
+environment whose connectivity and credentials you want to inspect, and label
+fixture, local, staging, and production results separately.
+
 The HIS command follows the retired Node `staff:inspect` behavior: it prints the
 lookup URL, response shape, and full response body to the console. HIS records
 can contain employee personal information; do not save this output in shared

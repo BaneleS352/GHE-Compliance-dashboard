@@ -62,13 +62,22 @@ internal static class DiagnosticCli
                     CreateHttpClient(caFile),
                     new OidcProbeSettings(
                         config["OIDC_AUTHORITY"] ?? "",
-                        config["OIDC_ISSUER"] ?? config["OIDC_AUTHORITY"] ?? "",
+                        string.IsNullOrWhiteSpace(config["OIDC_ISSUER"])
+                            ? config["OIDC_AUTHORITY"] ?? ""
+                            : config["OIDC_ISSUER"]!,
                         config["OIDC_AUDIENCE"],
-                        config["OIDC_ALLOWED_CLIENT_IDS"],
+                        config["OIDC_ALLOWED_CLIENT_IDS"] ?? config["OIDC_ALLOWED_CLIENTS"],
                         config["OIDC_REQUIRED_SCOPE"],
                         config["VITE_ENTRA_CLIENT_ID"],
+                        config["VITE_ENTRA_AUTHORITY"],
                         config["VITE_ENTRA_API_SCOPE"],
-                        config["VITE_ENTRA_REDIRECT_URI"]),
+                        config["VITE_ENTRA_REDIRECT_URI"] ?? config["SPA_REDIRECT_URI"] ??
+                            (string.Equals(config["BACKEND_ENVIRONMENT"] ?? config["ASPNETCORE_ENVIRONMENT"], "Production", StringComparison.OrdinalIgnoreCase)
+                                ? null : "http://localhost:5173"),
+                        config["VITE_ENTRA_CLIENT_SECRET"] ?? config["VITE_CLIENT_SECRET"],
+                        config["ENTRA_GRAPH_ACCESS_TOKEN"],
+                        !string.Equals(config["BACKEND_ENVIRONMENT"] ?? config["ASPNETCORE_ENVIRONMENT"], "Production", StringComparison.OrdinalIgnoreCase),
+                        options.GetValueOrDefault("app-origin")),
                     CancellationToken.None),
                 "email-db" => await EmailDatabaseDiagnostic.RunAsync(
                     NpgsqlDataSource.Create(PostgresConnectionString(
