@@ -125,8 +125,8 @@ public sealed class DiagnosticsTests
             new SmtpProbeSettings("127.0.0.1", port, "ghe-diagnostics@example.test", null, null),
             sendTest: false, recipient: null, caFile: certPath, CancellationToken.None);
         Assert.That(report.Passed, Is.True, string.Join(", ", report.Stages.Select(stage => $"{stage.Name}:{stage.Code}")));
-        Assert.That(report.Stages.Select(stage => stage.Name),
-            Is.EqualTo(new[] { "configuration", "dns", "tcp", "greeting", "starttls", "tls" }));
+        Assert.That(report.Stages.Select(stage => stage.Name).ToList(),
+            Is.EqualTo(new[] { "configuration", "dns", "tcp", "greeting", "starttls", "tls", "ehlo_tls" }));
     }
 
     [Test]
