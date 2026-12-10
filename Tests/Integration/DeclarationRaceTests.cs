@@ -329,6 +329,75 @@ public sealed class DeclarationRaceTests
         Assert.That(await check.ExecuteScalarAsync(), Is.EqualTo(0L));
     }
 
+    // ---------- Race 1b: double submission ----------
+
+    [Test]
+    public async Task Concurrent_submits_have_exactly_one_winner()
+    {
+        var (publicId, pk) = await CreateDraftAsync(250m);
+        var (declarations, _, _, _) = BuildServices();
+        var dataSource = Source();
+
+        // Hold the declaration row so both submissions reach the lock.
+        var blocker = await dataSource.OpenConnectionAsync();
+        await using var __ = blocker;
+        await using var transaction = await blocker.BeginTransactionAsync();
+        await using (var lockRow = new NpgsqlCommand(
+            "SELECT \"declarationPk\" FROM \"Declaration\" WHERE \"declarationPk\" = $1 FOR UPDATE",
+            blocker, transaction))
+        {
+            lockRow.Parameters.AddWithValue(pk);
+            await lockRow.ExecuteScalarAsync();
+        }
+
+        static async Task<DomainException?> SubmitAsync(DeclarationService service, string id)
+        {
+            try
+            {
+                await service.SubmitAsync(Declarer(), id, CancellationToken.None);
+                return null;
+            }
+            catch (DomainException failure)
+            {
+                return failure;
+            }
+        }
+
+        var first = Task.Run(() => SubmitAsync(declarations, publicId));
+        var second = Task.Run(() => SubmitAsync(declarations, publicId));
+        await WaitForLockContentionAsync(dataSource, 2);
+        await transaction.CommitAsync();
+
+        var failures = await Task.WhenAll(first, second);
+        Assert.Multiple(() =>
+        {
+            Assert.That(failures.Count(failure => failure is null), Is.EqualTo(1),
+                "exactly one submission may win");
+            Assert.That(
+                failures.Single(failure => failure is not null)!.ErrorCode,
+                Is.AnyOf("not_submittable", "stale_write"));
+        });
+
+        await using var connection = await dataSource.OpenConnectionAsync();
+        await using (var steps = new NpgsqlCommand(
+            """SELECT COUNT(*) FROM "WorkflowInstanceStep" WHERE "declarationPk" = $1""", connection))
+        {
+            steps.Parameters.AddWithValue(pk);
+            Assert.That(await steps.ExecuteScalarAsync(), Is.EqualTo(1L),
+                "a rejected double submission must not create a second step set");
+        }
+
+        await using (var submitted = new NpgsqlCommand(
+            """
+            SELECT COUNT(*) FROM "DeclarationAuditEvent"
+            WHERE "declarationPk" = $1 AND action = 'submitted'
+            """, connection))
+        {
+            submitted.Parameters.AddWithValue(pk);
+            Assert.That(await submitted.ExecuteScalarAsync(), Is.EqualTo(1L));
+        }
+    }
+
     // ---------- Race 2: concurrent approval claims ----------
 
     [Test]
