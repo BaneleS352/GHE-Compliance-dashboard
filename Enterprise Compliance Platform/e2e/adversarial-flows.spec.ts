@@ -93,7 +93,7 @@ test.describe("Adversarial flows – desktop", () => {
     expect(own.status).toBe(200);
     // A team member is owner-restricted before any organization check.
     expect(foreignOwner.status).toBe(403);
-    expect(foreignOwner.body.error).toBe("cannot_view_other_user");
+    expect(foreignOwner.body.error).toBe("Cannot view another user's declaration");
 
     await login(page, USERS.sipho.email);
     // An approver is not owner-restricted, so the organization boundary applies.
