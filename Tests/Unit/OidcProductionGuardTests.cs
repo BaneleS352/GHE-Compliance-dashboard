@@ -68,6 +68,44 @@ public sealed class OidcProductionGuardTests
             new ServiceCollection().AddGheOidcBearer(configuration, Environment("Production")));
     }
 
+    [TestCase("<scope>", TestName = "Placeholder_required_scope_is_rejected")]
+    [TestCase("your-scope", TestName = "Example_required_scope_is_rejected")]
+    [TestCase("scope with spaces", TestName = "Malformed_required_scope_is_rejected")]
+    public void Invalid_required_scope_is_rejected(string scope)
+    {
+        var configuration = Config(new Dictionary<string, string?>(ValidOidc())
+        {
+            ["OIDC_REQUIRED_SCOPE"] = scope,
+        });
+
+        var failure = Assert.Throws<InvalidOperationException>(() =>
+            new ServiceCollection().AddGheOidcBearer(configuration, Environment("Development")));
+        Assert.That(failure.Message, Does.Contain("OIDC_REQUIRED_SCOPE"));
+    }
+
+    [Test]
+    public void Placeholder_audience_and_client_ids_are_rejected()
+    {
+        var placeholderAudience = Config(new Dictionary<string, string?>(ValidOidc())
+        {
+            ["OIDC_AUDIENCE"] = "your-api-audience",
+        });
+        var placeholderClient = Config(new Dictionary<string, string?>(ValidOidc())
+        {
+            ["OIDC_ALLOWED_CLIENT_IDS"] = "spa-client,replace-with-client",
+        });
+
+        var audienceFailure = Assert.Throws<InvalidOperationException>(() =>
+            new ServiceCollection().AddGheOidcBearer(placeholderAudience, Environment("Development")));
+        var clientFailure = Assert.Throws<InvalidOperationException>(() =>
+            new ServiceCollection().AddGheOidcBearer(placeholderClient, Environment("Development")));
+        Assert.Multiple(() =>
+        {
+            Assert.That(audienceFailure!.Message, Does.Contain("OIDC_AUDIENCE"));
+            Assert.That(clientFailure!.Message, Does.Contain("OIDC_ALLOWED_CLIENT_IDS"));
+        });
+    }
+
     [Test]
     public void Plain_http_authority_is_rejected_outside_loopback_development()
     {

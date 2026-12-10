@@ -10,7 +10,7 @@ using Microsoft.IdentityModel.Tokens;
 
 namespace Backend.Authentication;
 
-public static class OidcBearerRegistration
+public static partial class OidcBearerRegistration
 {
     public const string ProviderScheme = JwtBearerDefaults.AuthenticationScheme;
     public const string LocalScheme = "LocalBearer";
@@ -275,6 +275,25 @@ public static class OidcBearerRegistration
             throw new InvalidOperationException("OIDC audience, issuer, allowed clients, and required scope must be configured.");
         }
 
+        // Same configuration standard as the operator preflight
+        // (Tools/GheDiagnostics): the required scope is the delegated scope
+        // name carried in `scp`, and example/placeholder values are rejected.
+        if (!ScopeName().IsMatch(requiredScope) || IsPlaceholder(requiredScope))
+        {
+            throw new InvalidOperationException(
+                "OIDC_REQUIRED_SCOPE must be the delegated scope name (letters, digits, '.', '_', '-') without placeholder values.");
+        }
+
+        if (IsPlaceholder(audience))
+        {
+            throw new InvalidOperationException("OIDC_AUDIENCE must not be a placeholder value.");
+        }
+
+        if (allowedClientIds.Any(IsPlaceholder))
+        {
+            throw new InvalidOperationException("OIDC_ALLOWED_CLIENT_IDS must not contain placeholder values.");
+        }
+
         if (localAuthEnabled && environment.IsProduction())
         {
             throw new InvalidOperationException("LOCAL_AUTH_ENABLED must remain disabled in Production.");
@@ -297,6 +316,16 @@ public static class OidcBearerRegistration
         var value = configuration[name];
         return string.IsNullOrWhiteSpace(value) ? fallback : value;
     }
+
+    /// <summary>Example values such as <c>&lt;scope&gt;</c>, <c>your-tenant</c>,
+    /// or <c>replace-with-id</c> must never reach a running host.</summary>
+    internal static bool IsPlaceholder(string value) =>
+        System.Text.RegularExpressions.Regex.IsMatch(
+            value.Trim(), @"<[^>]+>|replace[-_ ]?with|your[-_ ]",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"^[A-Za-z0-9._-]+$")]
+    internal static partial System.Text.RegularExpressions.Regex ScopeName();
 
     private static Uri ParseIdentityUrl(string value, string settingName)
     {

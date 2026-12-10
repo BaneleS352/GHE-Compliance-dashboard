@@ -71,17 +71,7 @@ if (string.Equals(builder.Configuration["STAFF_PROFILE_SYNC_ENABLED"], "true", S
         "STAFF_BRANCH_ORG_MAP is required when STAFF_PROFILE_SYNC_ENABLED is true.");
 }
 
-if (string.Equals(builder.Configuration["SMTP_SECURE"], "true", StringComparison.OrdinalIgnoreCase))
-{
-    throw new InvalidOperationException(
-        "SMTP_SECURE=true (implicit TLS) is not supported; use STARTTLS on port 587/25.");
-}
-
-if (string.Equals(builder.Configuration["SMTP_PORT"], "465", StringComparison.Ordinal))
-{
-    throw new InvalidOperationException(
-        "SMTP_PORT=465 requires implicit TLS, which is not supported; use STARTTLS on port 587/25.");
-}
+SmtpConfiguration.Validate(builder.Configuration);
 
 var rateLimits = new RateLimitSettings(
     PositiveIntegerSetting(builder.Configuration, "RATE_LIMIT_MAX", 1_000),
