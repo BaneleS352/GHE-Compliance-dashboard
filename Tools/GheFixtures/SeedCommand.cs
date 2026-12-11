@@ -577,16 +577,26 @@ internal static class SeedCommand
 
     private static async Task ResetIdentitySequencesAsync(NpgsqlConnection connection, NpgsqlTransaction transaction)
     {
-        (string Table, string Column)[] tables =
-        [
-            ("Organization", "id"), ("User", "id"), ("Department", "id"), ("Team", "id"),
-            ("Counterparty", "id"), ("CounterpartyContact", "id"), ("UploadedFile", "id"),
-            ("WorkflowRule", "id"), ("WorkflowRuleStep", "id"), ("DeclarationFile", "id"),
-            ("WorkflowInstanceStep", "id"), ("DeclarationSnapshot", "id"), ("DeclarationDetail", "id"),
-            ("Declaration", "declarationPk"), ("WorkflowInstance", "id"),
-        ];
-        foreach (var (table, column) in tables)
+        // Derived from the catalog: a hard-coded list silently misses new
+        // identity columns after a migration.
+        var targets = new List<(string Table, string Column)>();
+        await using (var discover = new NpgsqlCommand("""
+            SELECT table_name, column_name
+            FROM information_schema.columns
+            WHERE table_schema = 'public' AND is_identity = 'YES'
+            ORDER BY table_name, column_name
+            """, connection, transaction))
+        await using (var reader = await discover.ExecuteReaderAsync())
         {
+            while (await reader.ReadAsync())
+            {
+                targets.Add((reader.GetString(0), reader.GetString(1)));
+            }
+        }
+
+        foreach (var (table, column) in targets)
+        {
+            // Identifiers come from the catalog, never from user input.
             await using var command = new NpgsqlCommand($"""
                 SELECT setval(
                     pg_get_serial_sequence('"{table}"', '{column}'),

@@ -23,19 +23,8 @@ $freshDb = "ghe_dotnet_migration_fresh"
 if ($LASTEXITCODE -ne 0) { throw "createdb failed (no CREATEDB privilege?)" }
 Write-Output "created disposable database $freshDb"
 
-# Runner-shaped ledger DDL (matches PostgresMigrationRunner.EnsureLedgerAsync).
-$ledgerDdl = @"
-CREATE TABLE IF NOT EXISTS public."_prisma_migrations" (
-    "id" VARCHAR(36) NOT NULL PRIMARY KEY,
-    "checksum" VARCHAR(64) NOT NULL,
-    "finished_at" TIMESTAMPTZ,
-    "migration_name" VARCHAR(255) NOT NULL,
-    "logs" TEXT,
-    "rolled_back_at" TIMESTAMPTZ,
-    "started_at" TIMESTAMPTZ NOT NULL DEFAULT now(),
-    "applied_steps_count" INTEGER NOT NULL DEFAULT 0
-);
-"@
+# Ledger DDL comes from the single checked-in definition the runner embeds.
+$ledgerDdl = Get-Content "Backend\Database\MigrationLedger.sql" -Raw
 
 $migrations = Get-ChildItem "Backend\Database\Migrations" -Filter "*.sql" | Sort-Object Name
 Write-Output "applying $($migrations.Count) migration scripts in filename order..."

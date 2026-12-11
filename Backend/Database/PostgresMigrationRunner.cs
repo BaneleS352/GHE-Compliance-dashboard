@@ -124,18 +124,14 @@ internal static class PostgresMigrationRunner
 
     private static async Task EnsureLedgerAsync(NpgsqlConnection connection, CancellationToken cancellationToken)
     {
-        const string sql = """
-            CREATE TABLE IF NOT EXISTS public."_prisma_migrations" (
-                "id" VARCHAR(36) NOT NULL PRIMARY KEY,
-                "checksum" VARCHAR(64) NOT NULL,
-                "finished_at" TIMESTAMPTZ,
-                "migration_name" VARCHAR(255) NOT NULL,
-                "logs" TEXT,
-                "rolled_back_at" TIMESTAMPTZ,
-                "started_at" TIMESTAMPTZ NOT NULL DEFAULT now(),
-                "applied_steps_count" INTEGER NOT NULL DEFAULT 0
-            );
-            """;
+        // The DDL lives in Database/MigrationLedger.sql so CI and the operator
+        // scripts apply the same definition instead of retyping it.
+        using var stream = Assembly.GetExecutingAssembly()
+            .GetManifestResourceStream("Backend.Database.MigrationLedger.sql")
+            ?? throw new MigrationJobException("The migration ledger resource could not be opened.");
+        using var buffer = new MemoryStream();
+        stream.CopyTo(buffer);
+        var sql = new UTF8Encoding(false, true).GetString(buffer.ToArray());
 
         await using var command = new NpgsqlCommand(sql, connection)
         {

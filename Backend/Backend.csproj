@@ -19,6 +19,9 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Database/Migrations/*.sql" />
+    <!-- One ledger DDL shared by the runner, CI, and operator scripts. -->
+    <EmbeddedResource Include="Database/MigrationLedger.sql"
+                      LogicalName="Backend.Database.MigrationLedger.sql" />
   </ItemGroup>
 
   <ItemGroup>
