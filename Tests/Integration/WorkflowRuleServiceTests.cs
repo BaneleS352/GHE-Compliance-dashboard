@@ -113,9 +113,11 @@ public sealed class WorkflowRuleServiceTests : PostgresFixture
             CancellationToken.None);
         await ExecuteAsync("""
             INSERT INTO "Declaration" (id, type, value, status, priority, "updatedAt")
-            VALUES ('GHE-2026-900001', 'Gift', 100, 'Pending', 'Low', now());
+            VALUES ('GHE-2026-900001', 'Gift', 100, 'Pending', 'Low', now())
+            """);
+        await ExecuteAsync("""
             INSERT INTO "WorkflowInstance" ("declarationPk", "ruleId", "updatedAt")
-            SELECT "declarationPk", $1, now() FROM "Declaration" WHERE id = 'GHE-2026-900001';
+            SELECT "declarationPk", $1, now() FROM "Declaration" WHERE id = 'GHE-2026-900001'
             """, created.Id);
 
         var error = Assert.ThrowsAsync<DomainException>(() =>

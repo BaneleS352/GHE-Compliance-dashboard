@@ -26,19 +26,27 @@ public sealed class NotificationServiceTests : PostgresFixture
     [OneTimeSetUp]
     public async Task SeedAsync()
     {
+        // One statement per command: Npgsql's extended protocol (used when a
+        // command has parameters) rejects multi-statement command text.
         await ExecuteAsync("""
             INSERT INTO "Organization" (id, name, "shortCode", "updatedAt")
-            VALUES (97501, 'Notify Org', 'NO', now());
+            VALUES (97501, 'Notify Org', 'NO', now())
+            """);
+        await ExecuteAsync("""
             INSERT INTO "User" (id, name, email, role, "teamMemberNumber", position, "organizationId", "updatedAt")
             VALUES (97601, 'Notify Approver', 'notify.approver@verify.test', 'approver', 'NO-1', 'Line Manager', 97501, now()),
-                   (97602, 'Notify Declarer', 'notify.declarer@verify.test', 'teamMember', 'NO-2', 'Analyst', 97501, now()),
-
+                   (97602, 'Notify Declarer', 'notify.declarer@verify.test', 'teamMember', 'NO-2', 'Analyst', 97501, now())
+            """);
+        await ExecuteAsync("""
             INSERT INTO "SystemConfig" (id, "highValueThreshold", "mediumValueThreshold",
                 "slaEscalationDays", "maxDeclarationsPerCounterparty", "maximumValue",
                 "emailTemplate", "notificationTemplates")
-            VALUES ('default', 1000, 1000, 3, 5, 1000000, 'template', $1)
-            ON CONFLICT (id) DO UPDATE SET "notificationTemplates" = EXCLUDED."notificationTemplates";
-            """, Templates);
+            VALUES ('default', 1000, 1000, 3, 5, 1000000, 'template', '{}')
+            ON CONFLICT (id) DO NOTHING
+            """);
+        await ExecuteAsync(
+            """UPDATE "SystemConfig" SET "notificationTemplates" = $1 WHERE id = 'default'""",
+            Templates);
     }
 
     [SetUp]
