@@ -42,7 +42,4 @@ public static class AppSettings
     public const string RateLimitMax = "RATE_LIMIT_MAX";
     public const string RateLimitAuthMax = "RATE_LIMIT_AUTH_MAX";
     public const string RateLimitUploadMax = "RATE_LIMIT_UPLOAD_MAX";
-
-    /// <summary>Request header carrying the delegated Graph token (not a setting).</summary>
-    public const string GraphTokenHeader = "X-Microsoft-Graph-Token";
 }
