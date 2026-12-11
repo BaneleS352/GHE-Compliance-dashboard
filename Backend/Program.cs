@@ -1,4 +1,5 @@
 using System.Threading.RateLimiting;
+using Backend.Configuration;
 using Backend.Authentication;
 using Backend.Database;
 using Backend.Hosting;
@@ -64,7 +65,7 @@ if (migrationJobRequested)
 // Malformed branch mappings are always rejected; an enabled HIS integration
 // requires at least one mapping. Implicit SMTP TLS is retired (STARTTLS only).
 var staffBranchMap = StaffOrganizationMap.Parse(builder.Configuration[StaffOrganizationMap.SettingName]);
-if (string.Equals(builder.Configuration["STAFF_PROFILE_SYNC_ENABLED"], "true", StringComparison.OrdinalIgnoreCase) &&
+if (string.Equals(builder.Configuration[AppSettings.StaffProfileSyncEnabled], "true", StringComparison.OrdinalIgnoreCase) &&
     staffBranchMap.Count == 0)
 {
     throw new InvalidOperationException(
@@ -300,7 +301,7 @@ static int PositiveIntegerSetting(IConfiguration configuration, string name, int
 
 static string[] ReadCorsOrigins(IConfiguration configuration, bool isDevelopment)
 {
-    var configured = configuration["CORS_ORIGIN"];
+    var configured = configuration[AppSettings.CorsOrigin];
     if (string.IsNullOrWhiteSpace(configured))
         return isDevelopment
             ? ["http://localhost:5173", "http://localhost:3000"]
@@ -353,7 +354,7 @@ internal static class AttachmentStorageRegistration
     /// resolve when Development runs without a database.</summary>
     public static bool IsPostgresConfigured(IConfiguration configuration) =>
         !string.IsNullOrWhiteSpace(
-            configuration.GetConnectionString("Postgres") ?? configuration["DATABASE_URL"]);
+            configuration.GetConnectionString("Postgres") ?? configuration[AppSettings.DatabaseUrl]);
 
     /// <summary>Registers the Azurite attachment storage adapter only when an
     /// endpoint/connection string is configured. Production storage provider
@@ -362,8 +363,8 @@ internal static class AttachmentStorageRegistration
         this IServiceCollection services, IConfiguration configuration, IHostEnvironment environment)
     {
         var connectionString =
-            configuration.GetConnectionString("Azurite") ?? configuration["AZURITE_CONNECTION_STRING"];
-        var containerName = configuration["AZURITE_CONTAINER"] ?? "ghe-attachments";
+            configuration.GetConnectionString("Azurite") ?? configuration[AppSettings.AzuriteConnectionString];
+        var containerName = configuration[AppSettings.AzuriteContainer] ?? "ghe-attachments";
 
         if (string.IsNullOrWhiteSpace(connectionString))
         {

@@ -1,4 +1,5 @@
 using System.Net;
+using Backend.Configuration;
 using System.Text.Json;
 using Backend.Database;
 using Npgsql;
@@ -38,7 +39,7 @@ public sealed class StaffProfileSyncService(
         logger?.LogInformation("Staff sync {Outcome} {Reason}", outcome, reason);
 
     private bool Enabled =>
-        string.Equals(configuration["STAFF_PROFILE_SYNC_ENABLED"], "true", StringComparison.OrdinalIgnoreCase);
+        string.Equals(configuration[AppSettings.StaffProfileSyncEnabled], "true", StringComparison.OrdinalIgnoreCase);
 
     public async Task SyncAsync(
         long localUserId,
@@ -183,7 +184,7 @@ public sealed class StaffProfileSyncService(
     private async Task<(JsonElement? Record, bool UpstreamSkipped)> FetchStaffAsync(
         string employeeCode, CancellationToken cancellationToken)
     {
-        var hisBaseUrl = configuration["HIS_BASE_URL"];
+        var hisBaseUrl = configuration[AppSettings.HisBaseUrl];
         if (string.IsNullOrWhiteSpace(hisBaseUrl) ||
             !Uri.TryCreate(hisBaseUrl, UriKind.Absolute, out var hisUri) ||
             hisUri.Scheme != Uri.UriSchemeHttps ||
@@ -194,7 +195,7 @@ public sealed class StaffProfileSyncService(
             return (null, false);
         }
 
-        var hisAllowList = configuration["HIS_ALLOWED_HOSTS"]?
+        var hisAllowList = configuration[AppSettings.HisAllowedHosts]?
             .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         if (hisAllowList is { Count: > 0 } && !hisAllowList.Contains(hisUri.Host))
@@ -224,7 +225,7 @@ public sealed class StaffProfileSyncService(
     private async Task<(JsonElement? Record, bool Optional)> FetchStaffByAsync(
         Uri hisUri, string queryParameter, string employeeCode, CancellationToken cancellationToken)
     {
-        var hisToken = configuration["HIS_TOKEN"];
+        var hisToken = configuration[AppSettings.HisToken];
         try
         {
             var endpoint = new UriBuilder(hisUri)
@@ -939,13 +940,13 @@ public sealed class StaffProfileSyncService(
     }
 
     private string? ProviderIssuer =>
-        configuration["OIDC_ISSUER"] is { Length: > 0 } issuer
+        configuration[AppSettings.OidcIssuer] is { Length: > 0 } issuer
             ? issuer
-            : configuration["OIDC_AUTHORITY"];
+            : configuration[AppSettings.OidcAuthority];
 
     private bool IsLoopbackTestIssuer =>
         Uri.TryCreate(
-            configuration["OIDC_AUTHORITY"] ?? configuration["OIDC_ISSUER"],
+            configuration[AppSettings.OidcAuthority] ?? configuration[AppSettings.OidcIssuer],
             UriKind.Absolute, out var authority) && authority.IsLoopback;
 
     private static string StaffField(JsonElement record, params string[] keys)

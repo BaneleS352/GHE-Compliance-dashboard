@@ -1,4 +1,5 @@
 using System.Globalization;
+using Backend.Configuration;
 using System.Net.Http;
 using System.Net.Sockets;
 using System.Security.Authentication;
@@ -268,7 +269,7 @@ public static partial class OidcBearerRegistration
             .Distinct(StringComparer.Ordinal)
             .ToArray();
         var requiredScope = Required(configuration, "OIDC_REQUIRED_SCOPE").Trim();
-        var localAuthEnabled = ReadBoolean(configuration["LOCAL_AUTH_ENABLED"], "LOCAL_AUTH_ENABLED");
+        var localAuthEnabled = ReadBoolean(configuration[AppSettings.LocalAuthEnabled], "LOCAL_AUTH_ENABLED");
 
         if (audience.Length == 0 || issuer.Length == 0 || requiredScope.Length == 0 || allowedClientIds.Length == 0)
         {

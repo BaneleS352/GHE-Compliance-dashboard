@@ -1,4 +1,5 @@
 using Npgsql;
+using Backend.Configuration;
 
 namespace Backend.Database;
 
@@ -11,8 +12,8 @@ public static class PostgresDataSourceRegistration
         bool isRequired = false)
     {
         var configured = isRequired
-            ? configuration.GetConnectionString("Migration") ?? configuration["DATABASE_MIGRATION_URL"]
-            : configuration.GetConnectionString("Postgres") ?? configuration["DATABASE_URL"];
+            ? configuration.GetConnectionString("Migration") ?? configuration[AppSettings.DatabaseMigrationUrl]
+            : configuration.GetConnectionString("Postgres") ?? configuration[AppSettings.DatabaseUrl];
 
         if (string.IsNullOrWhiteSpace(configured))
         {

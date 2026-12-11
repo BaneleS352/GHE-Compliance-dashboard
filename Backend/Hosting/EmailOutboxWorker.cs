@@ -1,4 +1,5 @@
 using System.Net;
+using Backend.Configuration;
 using System.Net.Mail;
 using Backend.Database;
 using Npgsql;
@@ -13,17 +14,17 @@ namespace Backend.Hosting;
 public sealed class SmtpEmailSender(IConfiguration configuration) : IEmailSender
 {
     public bool Enabled =>
-        !string.IsNullOrWhiteSpace(configuration["SMTP_HOST"]) &&
-        !string.IsNullOrWhiteSpace(configuration["SMTP_FROM"]);
+        !string.IsNullOrWhiteSpace(configuration[AppSettings.SmtpHost]) &&
+        !string.IsNullOrWhiteSpace(configuration[AppSettings.SmtpFrom]);
 
     public async Task<string?> SendAsync(
         string recipientEmail, string subject, string body, CancellationToken cancellationToken)
     {
-        var host = configuration["SMTP_HOST"]!;
-        var from = configuration["SMTP_FROM"]!;
-        var port = int.TryParse(configuration["SMTP_PORT"], out var parsedPort) ? parsedPort : 587;
-        var username = configuration["SMTP_USERNAME"];
-        var password = configuration["SMTP_PASSWORD"];
+        var host = configuration[AppSettings.SmtpHost]!;
+        var from = configuration[AppSettings.SmtpFrom]!;
+        var port = int.TryParse(configuration[AppSettings.SmtpPort], out var parsedPort) ? parsedPort : 587;
+        var username = configuration[AppSettings.SmtpUsername];
+        var password = configuration[AppSettings.SmtpPassword];
 
         if (!string.IsNullOrEmpty(username) != !string.IsNullOrEmpty(password))
         {

@@ -1,4 +1,5 @@
 using Backend.Database;
+using Backend.Configuration;
 using Backend.Security;
 using Npgsql;
 
@@ -25,8 +26,8 @@ public sealed class UserLookupService : IUserLookup
         // Local permissions bind to the persisted issuer AND subject; email
         // and role claims are never the authority (plan §Stage 1 item 5).
         // Empty-string env values fall back like unset ones (Node || parity).
-        var issuer = configuration["OIDC_ISSUER"];
-        if (string.IsNullOrWhiteSpace(issuer)) issuer = configuration["OIDC_AUTHORITY"];
+        var issuer = configuration[AppSettings.OidcIssuer];
+        if (string.IsNullOrWhiteSpace(issuer)) issuer = configuration[AppSettings.OidcAuthority];
         _expectedIssuer = string.IsNullOrWhiteSpace(issuer)
             ? throw new InvalidOperationException("OIDC issuer configuration is required.")
             : issuer;

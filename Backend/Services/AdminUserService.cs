@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Backend.Configuration;
 using Backend.Contracts;
 using Backend.Database;
 using Backend.Security;
@@ -19,8 +20,8 @@ public sealed class AdminUserService(NpgsqlDataSource dataSource, IConfiguration
         {
             // Empty-string env values must fall back like unset ones (Node
             // process.env || semantics).
-            var issuer = configuration["OIDC_ISSUER"];
-            if (string.IsNullOrWhiteSpace(issuer)) issuer = configuration["OIDC_AUTHORITY"];
+            var issuer = configuration[AppSettings.OidcIssuer];
+            if (string.IsNullOrWhiteSpace(issuer)) issuer = configuration[AppSettings.OidcAuthority];
             if (string.IsNullOrWhiteSpace(issuer))
             {
                 throw new InvalidOperationException("OIDC issuer configuration is required.");

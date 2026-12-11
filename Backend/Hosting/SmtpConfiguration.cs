@@ -1,3 +1,4 @@
+using Backend.Configuration;
 namespace Backend.Hosting;
 
 /// <summary>
@@ -9,26 +10,26 @@ public static class SmtpConfiguration
 {
     public static void Validate(IConfiguration configuration)
     {
-        if (string.Equals(configuration["SMTP_SECURE"], "true", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(configuration[AppSettings.SmtpSecure], "true", StringComparison.OrdinalIgnoreCase))
         {
             throw new InvalidOperationException(
                 "SMTP_SECURE=true (implicit TLS) is not supported; use STARTTLS on port 587/25.");
         }
 
-        if (string.Equals(configuration["SMTP_PORT"], "465", StringComparison.Ordinal))
+        if (string.Equals(configuration[AppSettings.SmtpPort], "465", StringComparison.Ordinal))
         {
             throw new InvalidOperationException(
                 "SMTP_PORT=465 requires implicit TLS, which is not supported; use STARTTLS on port 587/25.");
         }
 
-        if (string.IsNullOrWhiteSpace(configuration["SMTP_HOST"]))
+        if (string.IsNullOrWhiteSpace(configuration[AppSettings.SmtpHost]))
         {
             // No relay configured: email delivery stays disabled.
             return;
         }
 
-        var username = configuration["SMTP_USERNAME"];
-        var password = configuration["SMTP_PASSWORD"];
+        var username = configuration[AppSettings.SmtpUsername];
+        var password = configuration[AppSettings.SmtpPassword];
         if (!string.IsNullOrEmpty(username) != !string.IsNullOrEmpty(password))
         {
             throw new InvalidOperationException(

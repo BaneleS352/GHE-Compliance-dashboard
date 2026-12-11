@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Backend.Configuration;
 using Backend.Database;
 using Npgsql;
 
@@ -31,7 +32,7 @@ public sealed class HisStaffProvisioningService(
     private static readonly TimeSpan HttpTimeout = TimeSpan.FromSeconds(10);
 
     public bool Enabled =>
-        string.Equals(configuration["LOCAL_AUTH_ENABLED"], "true", StringComparison.OrdinalIgnoreCase);
+        string.Equals(configuration[AppSettings.LocalAuthEnabled], "true", StringComparison.OrdinalIgnoreCase);
 
     public bool IsTemporaryFailure(string reason) =>
         reason.StartsWith("his_", StringComparison.Ordinal) ||
@@ -60,8 +61,8 @@ public sealed class HisStaffProvisioningService(
             throw new StaffProvisioningException(ReasonDisabled);
         }
 
-        var hisBaseUrl = configuration["HIS_BASE_URL"];
-        var hisToken = configuration["HIS_TOKEN"];
+        var hisBaseUrl = configuration[AppSettings.HisBaseUrl];
+        var hisToken = configuration[AppSettings.HisToken];
         if (string.IsNullOrWhiteSpace(hisBaseUrl) ||
             !Uri.TryCreate(hisBaseUrl, UriKind.Absolute, out var hisUri) ||
             hisUri.Scheme != Uri.UriSchemeHttps ||
@@ -72,7 +73,7 @@ public sealed class HisStaffProvisioningService(
             throw new StaffProvisioningException(ReasonConfiguration);
         }
 
-        var allowList = configuration["HIS_ALLOWED_HOSTS"]?
+        var allowList = configuration[AppSettings.HisAllowedHosts]?
             .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         if (allowList is { Count: > 0 } && !allowList.Contains(hisUri.Host))

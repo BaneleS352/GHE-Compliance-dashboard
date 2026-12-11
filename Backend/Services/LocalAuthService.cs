@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using Backend.Configuration;
 using System.Text;
 using Backend.Authentication;
 using Backend.Crypto;
@@ -27,7 +28,7 @@ public sealed class LocalAuthService(NpgsqlDataSource dataSource, LocalTokenIssu
     private const string PurposePasswordReset = "password_reset";
 
     public bool Enabled =>
-        string.Equals(configuration["LOCAL_AUTH_ENABLED"], "true", StringComparison.OrdinalIgnoreCase);
+        string.Equals(configuration[AppSettings.LocalAuthEnabled], "true", StringComparison.OrdinalIgnoreCase);
 
     // ---------- POST /api/auth/local/start ----------
 

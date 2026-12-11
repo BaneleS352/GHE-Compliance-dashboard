@@ -1,4 +1,5 @@
 using Backend.Database;
+using Backend.Configuration;
 using System.Security.Cryptography;
 using System.Text;
 using Npgsql;
@@ -23,7 +24,7 @@ public sealed partial class NotificationService(IConfiguration configuration)
 
     private bool EmailDeliveryEnabled =>
         string.Equals(
-            configuration["EMAIL_DELIVERY_ENABLED"],
+            configuration[AppSettings.EmailDeliveryEnabled],
             "true",
             StringComparison.OrdinalIgnoreCase);
 

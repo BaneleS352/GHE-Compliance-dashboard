@@ -10,7 +10,7 @@ namespace Backend.Services;
 /// </summary>
 public static class StaffOrganizationMap
 {
-    public const string SettingName = "STAFF_BRANCH_ORG_MAP";
+    public const string SettingName = Configuration.AppSettings.StaffBranchOrgMap;
 
     private static readonly IReadOnlyDictionary<string, string> Empty =
         new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
