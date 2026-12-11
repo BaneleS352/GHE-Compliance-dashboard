@@ -62,7 +62,12 @@ public sealed class AdminUserServiceTests : PostgresFixture
             """);
     }
 
-    private AdminUserService Users() => new(DataSource, new ConfigurationBuilder().Build());
+    private AdminUserService Users() => new(
+        DataSource,
+        new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["OIDC_ISSUER"] = "https://login.test/ghe",
+        }).Build());
 
     [Test]
     public async Task Create_user_resolves_department_and_persists_the_row()
@@ -90,7 +95,11 @@ public sealed class AdminUserServiceTests : PostgresFixture
         var error = Assert.ThrowsAsync<DomainException>(() => Users().CreateUserAsync(
             new CreateUserRequest("Dup", "plain@verify.test", "teamMember", null, "AO-9", "Analyst", null, OrgId),
             AdminId, CancellationToken.None));
-        Assert.That(error!.StatusCode, Is.EqualTo(400));
+        Assert.Multiple(() =>
+        {
+            Assert.That(error!.StatusCode, Is.EqualTo(409));
+            Assert.That(error.ErrorCode, Is.EqualTo("duplicate_email"));
+        });
     }
 
     [Test]
