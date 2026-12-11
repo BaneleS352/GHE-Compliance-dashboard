@@ -177,7 +177,14 @@ test.describe("Adversarial flows – desktop", () => {
     await app.sidebar("My Declarations");
     await app.clickEditResubmitFor(id);
     await declaration.waitForDraftDescription(description);
-    await declaration.number("Rand Value or Equivalent", "1500");
+    // Clear the formatted value first and type like a user, then read it back.
+    const valueInput = page.locator("#value");
+    await valueInput.click();
+    await valueInput.press("ControlOrMeta+a");
+    await valueInput.press("Delete");
+    await valueInput.pressSequentially("1500", { delay: 30 });
+    const valueAfterTyping = await valueInput.inputValue();
+    expect(valueAfterTyping, `value field after typing: ${valueAfterTyping}`).toMatch(/^1[\s.,]*500/);
     await declaration.substantiation("Higher-value substantiation for the escalation journey");
     const pageErrors: string[] = [];
     page.on("pageerror", (error) => pageErrors.push(error.message));
@@ -206,7 +213,8 @@ test.describe("Adversarial flows – desktop", () => {
           visible: (node as HTMLElement).offsetParent !== null,
         })));
       throw new Error(
-        `resubmit failed: invalid=${JSON.stringify(invalid)} ` +
+        `resubmit failed: valueField=${JSON.stringify(valueAfterTyping)} ` +
+        `invalid=${JSON.stringify(invalid)} ` +
         `buttons=${JSON.stringify(buttons)} ` +
         `alerts=${JSON.stringify(await page.locator('[role="alert"]').allInnerTexts())} ` +
         `toasts=${JSON.stringify(await toast.allInnerTexts())} ` +

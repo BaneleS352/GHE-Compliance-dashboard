@@ -390,6 +390,33 @@ describe("NewDeclarationScreen", () => {
       expect(screen.getByText(/Server error/i)).toBeInTheDocument();
     });
   });
+
+  it("resubmits a returned draft after a value change", async () => {
+    vi.mocked(updateDeclaration).mockResolvedValue(declarationResult("Returned"));
+    vi.mocked(submitDeclaration).mockResolvedValue(declarationResult("Pending"));
+    const draft: Declaration = {
+      ...declarationResult("Returned"),
+      id: "GHE-2026-7777",
+      contractNegotiation: "No",
+      files: [],
+    };
+    const onSuccess = vi.fn();
+    render(<NewDeclarationScreen draft={draft} onSubmitSuccess={onSuccess} onDraftSaved={vi.fn()} />);
+    await waitFor(() => expect(screen.getByDisplayValue("Test declaration")).toBeInTheDocument());
+
+    fireEvent.change(screen.getByPlaceholderText("0.00"), { target: { value: "1500" } });
+    await waitFor(() => expect(screen.getByPlaceholderText(/Substantiation for value exceeding/i)).toBeInTheDocument());
+    fireEvent.change(screen.getByPlaceholderText(/Substantiation for value exceeding/i), {
+      target: { value: "Higher-value justification" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Submit Declaration/i }));
+
+    await waitFor(() => {
+      expect(updateDeclaration).toHaveBeenCalled();
+      expect(submitDeclaration).toHaveBeenCalled();
+      expect(onSuccess).toHaveBeenCalled();
+    });
+  });
 });
 
 
