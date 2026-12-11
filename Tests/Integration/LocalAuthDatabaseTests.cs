@@ -149,13 +149,23 @@ public sealed class LocalAuthDatabaseTests
         }
 
         await using var connection = await _dataSource!.OpenConnectionAsync();
-        await using var command = new NpgsqlCommand("""
+        // One statement per command: Npgsql's extended protocol rejects
+        // multiple commands in a parameterized command text.
+        await using (var reset = new NpgsqlCommand("""
             UPDATE "User" SET "passwordHash" = 'unused', "passwordEnrollmentRequired" = false
-            WHERE id = $1;
-            DELETE FROM "LocalAuthChallenge" WHERE "userId" = $1;
-            """, connection);
-        command.Parameters.AddWithValue(UserId);
-        await command.ExecuteNonQueryAsync();
+            WHERE id = $1
+            """, connection))
+        {
+            reset.Parameters.AddWithValue(UserId);
+            await reset.ExecuteNonQueryAsync();
+        }
+
+        await using (var challenges = new NpgsqlCommand(
+            """DELETE FROM "LocalAuthChallenge" WHERE "userId" = $1""", connection))
+        {
+            challenges.Parameters.AddWithValue(UserId);
+            await challenges.ExecuteNonQueryAsync();
+        }
     }
 
     [Test]
@@ -200,14 +210,20 @@ public sealed class LocalAuthDatabaseTests
         SkipIfUnavailable();
         var challengeId = await InsertChallengeAsync("login");
         await using (var connection = await _dataSource!.OpenConnectionAsync())
-        await using (var prepare = new NpgsqlCommand("""
-            UPDATE "User" SET "passwordHash" = NULL, "passwordEnrollmentRequired" = true WHERE id = $1;
-            UPDATE "LocalAuthChallenge" SET "consumedAt" = now() WHERE id = $2;
-            """, connection))
         {
-            prepare.Parameters.AddWithValue(UserId);
-            prepare.Parameters.AddWithValue(challengeId);
-            await prepare.ExecuteNonQueryAsync();
+            await using (var user = new NpgsqlCommand("""
+                UPDATE "User" SET "passwordHash" = NULL, "passwordEnrollmentRequired" = true
+                WHERE id = $1
+                """, connection))
+            {
+                user.Parameters.AddWithValue(UserId);
+                await user.ExecuteNonQueryAsync();
+            }
+
+            await using var challenge = new NpgsqlCommand(
+                """UPDATE "LocalAuthChallenge" SET "consumedAt" = now() WHERE id = $1""", connection);
+            challenge.Parameters.AddWithValue(challengeId);
+            await challenge.ExecuteNonQueryAsync();
         }
 
         var token = await NewService().EnrollAsync(
