@@ -111,7 +111,14 @@ public sealed class NotificationServiceTests : PostgresFixture
         };
         listener.SetMeasurementEventCallback<long>((instrument, value, tags, _) =>
         {
-            var errorClass = tags.FirstOrDefault(tag => tag.Key == "error_class").Value;
+            string? errorClass = null;
+            foreach (var tag in tags)
+            {
+                if (tag.Key == "error_class")
+                {
+                    errorClass = tag.Value?.ToString();
+                }
+            }
             measurements.Add($"{instrument.Name}:{value}{(errorClass is null ? "" : ":" + errorClass)}");
         });
         listener.Start();
