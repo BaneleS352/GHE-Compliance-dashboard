@@ -98,9 +98,29 @@ public sealed class NotificationServiceTests : PostgresFixture
     [Test]
     public async Task Same_dedupe_key_yields_one_row()
     {
+        // The enqueue deliberately swallows failures, so the meter records
+        // the outcome (and error class) for diagnosis.
+        var measurements = new List<string>();
+        using var listener = new System.Diagnostics.Metrics.MeterListener();
+        listener.InstrumentPublished = (instrument, meterListener) =>
+        {
+            if (instrument.Meter.Name == NotificationMetrics.MeterName)
+            {
+                meterListener.EnableMeasurementEvents(instrument);
+            }
+        };
+        listener.SetMeasurementEventCallback<long>((instrument, value, tags, _) =>
+        {
+            var errorClass = tags.FirstOrDefault(tag => tag.Key == "error_class").Value;
+            measurements.Add($"{instrument.Name}:{value}{(errorClass is null ? "" : ":" + errorClass)}");
+        });
+        listener.Start();
+
         await EnqueueAsync(Notifications(), dedupeKey: "same-key");
         await EnqueueAsync(Notifications(), dedupeKey: "same-key");
-        Assert.That(await CountAsync("""SELECT count(*) FROM "EmailOutbox" """), Is.EqualTo(1));
+
+        var rows = await CountAsync("""SELECT count(*) FROM "EmailOutbox" """);
+        Assert.That(rows, Is.EqualTo(1), $"meters: {string.Join(",", measurements)}");
     }
 
     [Test]

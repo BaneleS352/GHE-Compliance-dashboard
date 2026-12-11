@@ -181,9 +181,10 @@ public sealed class ReportServiceTests : PostgresFixture
     [Test]
     public async Task Export_beyond_the_row_cap_is_rejected()
     {
+        // Same organization as the caller: the export is org-scoped.
         await ExecuteAsync($"""
-            INSERT INTO "Declaration" (id, type, value, status, priority, "updatedAt")
-            SELECT 'GHE-2026-6' || lpad(n::text, 5, '0'), 'Gift', 10, 'Pending', 'Low', now()
+            INSERT INTO "Declaration" (id, type, value, status, priority, "organizationId", "updatedAt")
+            SELECT 'GHE-2026-6' || lpad(n::text, 5, '0'), 'Gift', 10, 'Pending', 'Low', {OrgId}, now()
             FROM generate_series(1, {ExportCap}) AS n;
             """);
         var error = Assert.ThrowsAsync<Backend.Database.DomainException>(() => Reports().ExportAsync(
