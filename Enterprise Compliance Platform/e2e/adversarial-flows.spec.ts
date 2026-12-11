@@ -186,17 +186,28 @@ test.describe("Adversarial flows – desktop", () => {
     // message instead of a bare timeout.
     const success = page.getByText("Declaration Submitted");
     const toast = page.locator("[data-sonner-toast]");
-    await expect
-      .poll(async () => (await success.count()) > 0 || (await toast.count()) > 0, { timeout: 20000 })
-      .toBe(true);
-    if ((await success.count()) === 0) {
+    let appeared = true;
+    try {
+      await expect
+        .poll(async () => (await success.count()) > 0 || (await toast.count()) > 0, { timeout: 20000 })
+        .toBe(true);
+    } catch {
+      appeared = false;
+    }
+    if (!appeared || (await success.count()) === 0) {
       const invalid = await page.evaluate(() =>
         Array.from(document.querySelectorAll('[aria-invalid="true"]')).map((element) => ({
           id: element.id,
           error: document.getElementById(element.getAttribute("aria-describedby") ?? "")?.textContent ?? "",
         })));
+      const buttons = await page.locator('button:has-text("Submit Declaration")').evaluateAll(
+        (nodes) => nodes.map((node) => ({
+          disabled: (node as HTMLButtonElement).disabled,
+          visible: (node as HTMLElement).offsetParent !== null,
+        })));
       throw new Error(
         `resubmit failed: invalid=${JSON.stringify(invalid)} ` +
+        `buttons=${JSON.stringify(buttons)} ` +
         `alerts=${JSON.stringify(await page.locator('[role="alert"]').allInnerTexts())} ` +
         `toasts=${JSON.stringify(await toast.allInnerTexts())} ` +
         `pageErrors=${JSON.stringify(pageErrors)}`);

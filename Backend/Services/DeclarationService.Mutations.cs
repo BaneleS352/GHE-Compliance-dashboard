@@ -63,7 +63,15 @@ public sealed partial class DeclarationService
             return;
         }
 
-        throw DomainException.Forbidden($"cannot_{action}_other_user");
+        // Node client contract: human-readable denial text, not the code.
+        var message = action switch
+        {
+            "edit" => "Cannot edit another user's declaration",
+            "delete" => "Cannot delete another user's declaration",
+            "submit" => "Cannot submit another user's declaration",
+            _ => "Access denied",
+        };
+        throw DomainException.Forbidden($"cannot_{action}_other_user", message);
     }
 
     // ---------- PUT /api/declarations/:id ----------
