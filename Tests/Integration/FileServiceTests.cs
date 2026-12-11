@@ -78,7 +78,9 @@ public sealed class FileServiceTests : PostgresFixture
         var file = await Files().UploadAsync(
             Owner(), Upload(DraftId, "evidence.txt", "text/plain"), CancellationToken.None);
 
-        var audits = await CountAsync("""SELECT count(*) FROM "DeclarationAuditEvent" WHERE action = 'evidence_added'""");
+        var audits = await CountAsync(
+            """SELECT count(*) FROM "DeclarationAuditEvent" WHERE action = 'evidence_added' AND "declarationPk" = $1""",
+            await CurrentDeclarationPkAsync());
         Assert.Multiple(() =>
         {
             Assert.That(file.Name, Is.EqualTo("evidence.txt"));
@@ -124,7 +126,9 @@ public sealed class FileServiceTests : PostgresFixture
 
         var uploaded = await CountAsync("""SELECT count(*) FROM "UploadedFile" """);
         var queued = await CountAsync("""SELECT count(*) FROM "AttachmentCleanupOutbox" """);
-        var audits = await CountAsync("""SELECT count(*) FROM "DeclarationAuditEvent" WHERE action = 'evidence_removed'""");
+        var audits = await CountAsync(
+            """SELECT count(*) FROM "DeclarationAuditEvent" WHERE action = 'evidence_removed' AND "declarationPk" = $1""",
+            await CurrentDeclarationPkAsync());
         Assert.Multiple(() =>
         {
             Assert.That(uploaded, Is.Zero);
@@ -202,6 +206,12 @@ public sealed class FileServiceTests : PostgresFixture
             Files().DownloadAsync(Owner(), fileId, CancellationToken.None));
         Assert.That(error!.ErrorCode, Is.EqualTo("legacy_storage_reference"));
     }
+
+    /// <summary>Audit rows intentionally survive declaration deletion, so
+    /// assertions are scoped to the declaration created by the current test.</summary>
+    private async Task<long> CurrentDeclarationPkAsync() =>
+        Convert.ToInt64(await ScalarAsync(
+            """SELECT "declarationPk" FROM "Declaration" WHERE id = 'GHE-2026-700001'"""));
 
     private async Task<long> InsertLegacyFileAsync(string storageReference)
     {
