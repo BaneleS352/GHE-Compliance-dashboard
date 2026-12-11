@@ -196,8 +196,8 @@ public sealed class HisStaffProvisioningService(
                 (name, email, role, "isActive", "teamMemberNumber", "departmentId", position,
                  "organizationId", "staffBranchCode", "staffEmploymentStatus", "staffEmploymentType",
                  "staffProfileSyncedAt", "staffTerminationDate", "managerId",
-                 "localAuthEnabled", "passwordEnrollmentRequired")
-            VALUES ($1, $2, 'teamMember', true, $3, $4, $5, $6, $7, $8, $9, now(), $10, $11, true, true)
+                 "localAuthEnabled", "passwordEnrollmentRequired", "updatedAt")
+            VALUES ($1, $2, 'teamMember', true, $3, $4, $5, $6, $7, $8, $9, now(), $10, $11, true, true, now())
             RETURNING id, email, name, role, "localAuthEnabled", "isActive",
                       NULL::text AS "passwordHash", "passwordEnrollmentRequired"
             """, connection))

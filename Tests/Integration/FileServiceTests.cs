@@ -54,6 +54,7 @@ public sealed class FileServiceTests : PostgresFixture
     [SetUp]
     public async Task ResetDeclarationsAsync()
     {
+        _storage.Reset();
         await ExecuteAsync("""
             DELETE FROM "DeclarationFile";
             DELETE FROM "UploadedFile";
@@ -255,6 +256,12 @@ public sealed class FileServiceTests : PostgresFixture
         private readonly Dictionary<string, byte[]> _blobs = new(StringComparer.Ordinal);
 
         public List<string> Uploaded { get; } = [];
+
+        public void Reset()
+        {
+            Uploaded.Clear();
+            _blobs.Clear();
+        }
 
         public Task<string> UploadAsync(byte[] content, CancellationToken cancellationToken)
         {
