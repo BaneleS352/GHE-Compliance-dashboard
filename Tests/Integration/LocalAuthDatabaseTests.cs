@@ -140,6 +140,116 @@ public sealed class LocalAuthDatabaseTests
         Assert.That(await ReadConsumedAsync(challengeId), Is.False);
     }
 
+    [TearDown]
+    public async Task ResetUserCredentialsAsync()
+    {
+        if (_clusterIgnored)
+        {
+            return;
+        }
+
+        await using var connection = await _dataSource!.OpenConnectionAsync();
+        await using var command = new NpgsqlCommand("""
+            UPDATE "User" SET "passwordHash" = 'unused', "passwordEnrollmentRequired" = false
+            WHERE id = $1;
+            DELETE FROM "LocalAuthChallenge" WHERE "userId" = $1;
+            """, connection);
+        command.Parameters.AddWithValue(UserId);
+        await command.ExecuteNonQueryAsync();
+    }
+
+    [Test]
+    public async Task Expired_challenge_is_rejected()
+    {
+        SkipIfUnavailable();
+        var challengeId = await InsertChallengeAsync("login");
+        await using (var connection = await _dataSource!.OpenConnectionAsync())
+        await using (var expire = new NpgsqlCommand(
+            """UPDATE "LocalAuthChallenge" SET "expiresAt" = now() - interval '1 minute' WHERE id = $1""",
+            connection))
+        {
+            expire.Parameters.AddWithValue(challengeId);
+            await expire.ExecuteNonQueryAsync();
+        }
+
+        AssertUnauthorized(() => NewService().VerifyAsync(challengeId, ValidCode, CancellationToken.None));
+    }
+
+    [Test]
+    public async Task Password_reset_with_valid_code_updates_the_hash_and_consumes_the_challenge()
+    {
+        SkipIfUnavailable();
+        var challengeId = await InsertChallengeAsync("password_reset");
+
+        await NewService().CompletePasswordResetAsync(
+            challengeId, ValidCode, "NewSafePassword!2026", CancellationToken.None);
+
+        var hash = await ReadPasswordHashAsync();
+        var consumed = await ReadConsumedAsync(challengeId);
+        Assert.Multiple(() =>
+        {
+            Assert.That(consumed, Is.True);
+            Assert.That(hash, Does.StartWith("scrypt$"));
+            Assert.That(hash, Is.Not.EqualTo("unused"));
+        });
+    }
+
+    [Test]
+    public async Task Enroll_with_valid_enrollment_token_sets_the_password()
+    {
+        SkipIfUnavailable();
+        var challengeId = await InsertChallengeAsync("login");
+        await using (var connection = await _dataSource!.OpenConnectionAsync())
+        await using (var prepare = new NpgsqlCommand("""
+            UPDATE "User" SET "passwordHash" = NULL, "passwordEnrollmentRequired" = true WHERE id = $1;
+            UPDATE "LocalAuthChallenge" SET "consumedAt" = now() WHERE id = $2;
+            """, connection))
+        {
+            prepare.Parameters.AddWithValue(UserId);
+            prepare.Parameters.AddWithValue(challengeId);
+            await prepare.ExecuteNonQueryAsync();
+        }
+
+        var token = await NewService().EnrollAsync(
+            challengeId, "EnrolledPassword!2026", CancellationToken.None);
+
+        var hash = await ReadPasswordHashAsync();
+        var enrollmentRequired = await ReadEnrollmentRequiredAsync();
+        Assert.Multiple(() =>
+        {
+            Assert.That(token, Is.Not.Empty);
+            Assert.That(hash, Does.StartWith("scrypt$"));
+            Assert.That(enrollmentRequired, Is.False);
+        });
+    }
+
+    [Test]
+    public async Task Enroll_rejects_a_password_outside_the_policy()
+    {
+        SkipIfUnavailable();
+        var error = Assert.ThrowsAsync<DomainException>(() =>
+            NewService().EnrollAsync("any-token", "short", CancellationToken.None));
+        Assert.That(error!.StatusCode, Is.EqualTo(400));
+    }
+
+    private static async Task<string> ReadPasswordHashAsync()
+    {
+        await using var connection = await _dataSource!.OpenConnectionAsync();
+        await using var command = new NpgsqlCommand(
+            """SELECT "passwordHash" FROM "User" WHERE id = $1""", connection);
+        command.Parameters.AddWithValue(UserId);
+        return (await command.ExecuteScalarAsync() as string) ?? "";
+    }
+
+    private static async Task<bool> ReadEnrollmentRequiredAsync()
+    {
+        await using var connection = await _dataSource!.OpenConnectionAsync();
+        await using var command = new NpgsqlCommand(
+            """SELECT "passwordEnrollmentRequired" FROM "User" WHERE id = $1""", connection);
+        command.Parameters.AddWithValue(UserId);
+        return (bool)(await command.ExecuteScalarAsync())!;
+    }
+
     private static LocalAuthService NewService() =>
         new(_dataSource!, new LocalTokenIssuer(), new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build());
 
