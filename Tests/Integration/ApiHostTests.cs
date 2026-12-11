@@ -116,6 +116,8 @@ public sealed class ApiHostTests
             DELETE FROM "User" WHERE "organizationId" = 94001 AND id NOT IN (94202, 94203, 94204);
             DELETE FROM "LocalAuthChallenge" WHERE "userId" = 94204;
             DELETE FROM "User" WHERE id = 94204;
+            DELETE FROM "User" WHERE "organizationId" = 94002 OR id = 94250;
+            DELETE FROM "Organization" WHERE id = 94002;
             DELETE FROM "Department" WHERE "organizationId" = 94001 AND id <> 94101;
             UPDATE "User" SET "providerSubject" = NULL, "providerIssuer" = NULL WHERE id IN (94202, 94203);
             """, connection);
@@ -269,6 +271,86 @@ public sealed class ApiHostTests
                 Is.EqualTo("invalid_organization_relationship"));
             Assert.That(response.Headers.Contains("X-Request-Id"), Is.True);
         });
+    }
+
+    [Test]
+    public async Task User_lookup_endpoints_are_organization_scoped()
+    {
+        await SeedIdentityUserAsync(94202, 94001, "oid-host-a", "Host A", "host.a@verify.test", "teamMember");
+        await SeedIdentityUserAsync(94203, 94001, "oid-host-admin", "Host Admin", "host.admin@verify.test", "admin");
+        await ExecuteSqlAsync("""
+            INSERT INTO "Organization" (id, name, "shortCode", "updatedAt")
+            VALUES (94002, 'Host Other Org', 'HO2', now()) ON CONFLICT (id) DO NOTHING
+            """);
+        await SeedIdentityUserAsync(94250, 94002, "oid-host-b", "Host B", "host.b@verify.test", "teamMember");
+
+        using var client = Factory().CreateClient();
+        async Task<HttpResponseMessage> GetAsync(string path, string oid)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, path);
+            request.Headers.Add("X-Test-Oid", oid);
+            return await client.SendAsync(request);
+        }
+
+        using var own = await GetAsync("/api/users/94202", "oid-host-a");
+        using var otherOrg = await GetAsync("/api/users/94250", "oid-host-a");
+        using var adminOther = await GetAsync("/api/users/94250", "oid-host-admin");
+        using var orgListA = await GetAsync("/api/users/organizations", "oid-host-a");
+        using var orgListAdmin = await GetAsync("/api/users/organizations", "oid-host-admin");
+        using var managersOther = await GetAsync("/api/users/managers?organizationId=94002", "oid-host-a");
+        using var managersOwn = await GetAsync("/api/users/managers?organizationId=94001", "oid-host-a");
+
+        static async Task<List<long>> OrganizationIdsAsync(HttpResponseMessage response)
+        {
+            using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            return document.RootElement.EnumerateArray()
+                .Select(organization => organization.GetProperty("id").GetInt64())
+                .ToList();
+        }
+
+        var scopedOrganizations = await OrganizationIdsAsync(orgListA);
+        var adminOrganizations = await OrganizationIdsAsync(orgListAdmin);
+        Assert.Multiple(() =>
+        {
+            Assert.That(own.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(otherOrg.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
+            Assert.That(adminOther.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(scopedOrganizations, Is.EqualTo(new long[] { 94001 }));
+            Assert.That(adminOrganizations, Does.Contain(94002));
+            Assert.That(managersOther.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
+            Assert.That(managersOwn.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        });
+    }
+
+    private static async Task SeedIdentityUserAsync(
+        long id, long organizationId, string subject, string name, string email, string role)
+    {
+        await using var connection = await ConnectionAsync();
+        await using var command = new NpgsqlCommand("""
+            INSERT INTO "User" (id, name, email, role, "teamMemberNumber", position,
+                                "organizationId", "providerSubject", "providerIssuer", "updatedAt")
+            VALUES ($1, $2, $3, $4, $5, 'Analyst', $6, $7, 'https://login.test/ghe', now())
+            ON CONFLICT (id) DO UPDATE SET
+                name = EXCLUDED.name, email = EXCLUDED.email, role = EXCLUDED.role,
+                "organizationId" = EXCLUDED."organizationId",
+                "providerSubject" = EXCLUDED."providerSubject",
+                "providerIssuer" = EXCLUDED."providerIssuer", "updatedAt" = now()
+            """, connection);
+        command.Parameters.AddWithValue(id);
+        command.Parameters.AddWithValue(name);
+        command.Parameters.AddWithValue(email);
+        command.Parameters.AddWithValue(role);
+        command.Parameters.AddWithValue($"HOST-{id}");
+        command.Parameters.AddWithValue(organizationId);
+        command.Parameters.AddWithValue(subject);
+        await command.ExecuteNonQueryAsync();
+    }
+
+    private static async Task ExecuteSqlAsync(string sql)
+    {
+        await using var connection = await ConnectionAsync();
+        await using var command = new NpgsqlCommand(sql, connection);
+        await command.ExecuteNonQueryAsync();
     }
 
     private static WebApplicationFactory<Program> Factory()
