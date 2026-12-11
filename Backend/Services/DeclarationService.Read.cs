@@ -35,10 +35,7 @@ public sealed partial class DeclarationService
     {
     }
 
-    public static readonly string[] ValidStatuses =
-    [
-        "Draft", "Pending", "Approved", "Declined", "Escalated", "Returned",
-    ];
+    public static readonly string[] ValidStatuses = DeclarationStatus.All;
 
     private const string FullLoadSql = """
         SELECT d."declarationPk", d.id, d.type, d.value, d.status, d.priority,

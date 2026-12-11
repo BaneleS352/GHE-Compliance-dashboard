@@ -16,11 +16,6 @@ public sealed class DeclarationsController(
     DeclarationService declarations,
     ICurrentUserContext currentUser) : ControllerBase
 {
-    private static readonly string[] ValidStatuses =
-    [
-        "Draft", "Pending", "Approved", "Declined", "Escalated", "Returned",
-    ];
-
     [HttpGet("stats")]
     public async Task<ActionResult<DeclarationStatsResponse>> GetStats(CancellationToken cancellationToken)
     {

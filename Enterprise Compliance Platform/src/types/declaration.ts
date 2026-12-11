@@ -14,15 +14,23 @@ export type Screen =
   | "admin-reports"
   | "admin-approval-options";
 
-export type Role = "teamMember" | "approver" | "admin";
+// Domain vocabularies: the authoritative cross-language contract is
+// contracts/domain-vocabulary.json (asserted by domainVocabulary.test.ts and
+// the ASP.NET DomainVocabularyContractTests). Never retype these lists.
+export const USER_ROLES = ["teamMember", "approver", "admin"] as const;
+export type Role = (typeof USER_ROLES)[number];
 
-export type StatusType =
-  | "Draft"
-  | "Pending"
-  | "Approved"
-  | "Declined"
-  | "Escalated"
-  | "Returned";
+export const DECLARATION_STATUSES = [
+  "Draft", "Pending", "Approved", "Declined", "Escalated", "Returned",
+] as const;
+export type StatusType = (typeof DECLARATION_STATUSES)[number];
+
+export const DECLARATION_TYPES = ["Gift", "Hospitality", "Entertainment"] as const;
+export type DeclarationTypeValue = (typeof DECLARATION_TYPES)[number];
+
+export const WORKFLOW_STEP_STATUSES = [
+  "pending", "approved", "declined", "returned", "skipped",
+] as const;
 
 export type ApprovalDecision =
   | "return"

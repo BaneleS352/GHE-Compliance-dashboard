@@ -1,0 +1,6 @@
+{
+  "declarationStatus": ["Draft", "Pending", "Approved", "Declined", "Escalated", "Returned"],
+  "declarationType": ["Gift", "Hospitality", "Entertainment"],
+  "userRole": ["admin", "approver", "teamMember"],
+  "workflowStepStatus": ["pending", "approved", "declined", "returned", "skipped"]
+}

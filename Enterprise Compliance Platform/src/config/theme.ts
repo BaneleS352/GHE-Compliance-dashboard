@@ -49,13 +49,6 @@ export const STATUS_COLORS: Record<StatusType, { bg: string; text: string; ring:
 };
 
 // ─── Decision labels (shared by WorkflowTimeline & useWorkflowApproval) ────────
-export const DECISION_LABELS: Record<string, string> = {
-  return: "Returned - Team member to provide additional information.",
-  accept: "Approved - Team Member to accept the actual GHE or offered GHE in their personal capacity.",
-  org: "Approved - Team Member to share the actual GHE or offered GHE with the Organisation Pool.",
-  foundation: "Approved - Team Member to donate the actual GHE or offered GHE to the Hollywood Foundation.",
-  decline: "Declined - Team Member to return the actual GHE or regret the offered GHE.",
-};
 
 export const APPROVAL_OPTIONS = [
   { value: "return",     label: "Return - Team member to provide additional information." },
@@ -65,6 +58,10 @@ export const APPROVAL_OPTIONS = [
   { value: "decline",    label: "Declined - Team Member to return the actual GHE or regret the offered GHE." },
 ];
 
+/** Decision value -> display label (derived; never maintained separately). */
+export const DECISION_LABELS: Record<string, string> = Object.fromEntries(
+  APPROVAL_OPTIONS.map((option) => [option.value, option.label]),
+);
 // ─── Helper: map decision label text → StatusType ──────────────────────────────
 export function labelToStatus(label: string): StatusType {
   if (label.startsWith("Declined")) return "Declined";

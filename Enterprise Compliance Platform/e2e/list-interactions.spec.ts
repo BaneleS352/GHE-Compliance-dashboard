@@ -1,25 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
-import { USERS, AppPage } from "./common-helpers";
-
-async function apiRequest<T>(page: Page, path: string): Promise<{ status: number; body: T }> {
-  return page.evaluate(async (requestPath) => {
-    const bearer = sessionStorage.getItem("e2e.auth.token");
-    if (!bearer) throw new Error("No E2E bearer token is available");
-    const response = await fetch(requestPath, { headers: { Authorization: `Bearer ${bearer}` } });
-    const text = await response.text();
-    let body: unknown = null;
-    if (text) {
-      try { body = JSON.parse(text); } catch { body = text; }
-    }
-    return { status: response.status, body: body as T };
-  }, path);
-}
-
-async function apiGet<T>(page: Page, path: string): Promise<T> {
-  const result = await apiRequest<T>(page, path);
-  expect(result.status, `${path} returned ${result.status}: ${JSON.stringify(result.body)}`).toBe(200);
-  return result.body;
-}
+import { USERS, AppPage, apiGet, apiRequest } from "./common-helpers";
 
 test.beforeEach(async ({ context }) => {
   await context.addInitScript(() => {

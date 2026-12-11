@@ -1,16 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
-import { AppPage, NewDeclarationPage, USERS, login, uniqueFixture } from "./common-helpers";
+import { AppPage, NewDeclarationPage, USERS, apiGet, apiRequest, login, sessionToken, uniqueFixture } from "./common-helpers";
 import type { SystemConfig, WorkflowRule } from "../src/types/declaration";
-
-interface ApiResult<T> {
-  status: number;
-  body: T;
-}
-
-interface ApiInit {
-  method?: "GET" | "POST" | "PUT" | "DELETE";
-  body?: unknown;
-}
 
 interface Organization {
   id: number;
@@ -48,43 +38,6 @@ interface HighValueReportRow {
   totalHospitality: number;
   totalEntertainment: number;
   mostFrequentSupplier: string;
-}
-
-async function apiRequest<T>(page: Page, path: string, init: ApiInit = {}, providedToken?: string): Promise<ApiResult<T>> {
-  return page.evaluate(async ({ requestPath, requestInit, token }) => {
-    const bearer = token ?? sessionStorage.getItem("e2e.auth.token");
-    if (!bearer) throw new Error("No E2E bearer token is available");
-    const response = await fetch(requestPath, {
-      method: requestInit.method ?? "GET",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${bearer}`,
-      },
-      ...(requestInit.body === undefined ? {} : { body: JSON.stringify(requestInit.body) }),
-    });
-    const text = await response.text();
-    let body: unknown = null;
-    if (text) {
-      try {
-        body = JSON.parse(text) as unknown;
-      } catch {
-        body = text;
-      }
-    }
-    return { status: response.status, body: body as T };
-  }, { requestPath: path, requestInit: init, token: providedToken });
-}
-
-async function apiGet<T>(page: Page, path: string, token?: string): Promise<T> {
-  const result = await apiRequest<T>(page, path, {}, token);
-  expect(result.status, `${path} returned ${result.status}: ${JSON.stringify(result.body)}`).toBe(200);
-  return result.body;
-}
-
-async function sessionToken(page: Page): Promise<string> {
-  const token = await page.evaluate(() => sessionStorage.getItem("e2e.auth.token"));
-  if (!token) throw new Error("No E2E bearer token is available");
-  return token;
 }
 
 async function deleteFixtureIfPresent(page: Page, path: string, token: string): Promise<void> {

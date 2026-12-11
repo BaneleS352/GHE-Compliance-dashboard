@@ -193,12 +193,13 @@ describe("ApprovalDetail handleSubmit logic", () => {
     expect(opt("decline").label).toContain("Declined");
   });
 
-  it("DECISION_LABELS maps decisions correctly", () => {
-    expect(DECISION_LABELS.accept).toBe("Approved - Team Member to accept the actual GHE or offered GHE in their personal capacity.");
-    expect(DECISION_LABELS.return).toBe("Returned - Team member to provide additional information.");
-    expect(DECISION_LABELS.org).toBe("Approved - Team Member to share the actual GHE or offered GHE with the Organisation Pool.");
-    expect(DECISION_LABELS.foundation).toBe("Approved - Team Member to donate the actual GHE or offered GHE to the Hollywood Foundation.");
-    expect(DECISION_LABELS.decline).toBe("Declined - Team Member to return the actual GHE or regret the offered GHE.");
+  it("DECISION_LABELS is derived from the approval option catalog", () => {
+    expect(DECISION_LABELS).toEqual(
+      Object.fromEntries(APPROVAL_OPTIONS.map((option) => [option.value, option.label])),
+    );
+    expect(Object.keys(DECISION_LABELS).sort()).toEqual(
+      ["accept", "decline", "foundation", "org", "return"],
+    );
   });
 });
 

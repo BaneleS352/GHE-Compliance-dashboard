@@ -16,10 +16,7 @@ public sealed class ReportService(NpgsqlDataSource dataSource)
     private const int ExportRowCap = 5000;
     private const int BatchSize = 500;
 
-    private static readonly string[] ValidStatuses =
-    [
-        "Draft", "Pending", "Approved", "Declined", "Escalated", "Returned",
-    ];
+    private static readonly string[] ValidStatuses = DeclarationStatus.All;
 
     private (DateTime? From, DateTime? To, string? Department, string? Status) ParseFilters(
         string? from, string? to, string? department, string? status)

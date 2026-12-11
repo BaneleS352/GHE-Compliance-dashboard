@@ -22,7 +22,7 @@ migration. Git history retains the Node source.
 | `Backend/Controllers/` | HTTP surface (thin; delegates to services) |
 | `Backend/Services/` | Business logic and PostgreSQL queries |
 | `Backend/Security/` | Identity resolution and role/record-scope policy |
-| `Backend/Database/Migrations/*.sql` | Embedded, versioned schema (31 scripts) |
+| `Backend/Database/Migrations/*.sql` | Embedded, versioned schema (count from the directory, never hardcode) |
 | `Backend/Database/PostgresMigrationRunner.cs` | Deployment-time migration job (`--migrate`) |
 | `Backend/Hosting/` | Middleware, error mapping, internal workers |
 | `Tools/GheFixtures/` | OIDC test provider, SMTP inbox, HIS stub, seed, attachment migration |
@@ -110,6 +110,6 @@ smoke-tests the Nginx-to-API health route.
 ## Relevant Files
 - `docs/ASP.NET-MIGRATION-PLAN.md` — migration source of truth and retirement record
 - `docs/TEST-COVERAGE-GOAL.md` — coverage backlog and verification evidence
-- `Backend/Database/Migrations/0026_remove_local_phone_auth.sql` — latest migration
+- `Backend/Database/Migrations/` - latest migration is the highest-numbered file (never hardcode its name)
 - `Tools/GheFixtures/SeedData.cs` — deterministic browser-test dataset
 - `Enterprise Compliance Platform/package.json` — frontend scripts (typecheck, quality)

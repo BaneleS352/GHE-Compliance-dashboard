@@ -1,6 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
-import { USERS, AppPage, NewDeclarationPage, uniqueFixture } from "./common-helpers";
+import { USERS, AppPage, NewDeclarationPage, tokenHeaders, uniqueFixture } from "./common-helpers";
 
 interface DeclarationFileResponse {
   id: number;
@@ -14,12 +14,6 @@ interface DeclarationResponse {
   id: string;
   counterparty: string;
   files: DeclarationFileResponse[];
-}
-
-async function tokenHeaders(page: Page): Promise<Record<string, string>> {
-  const token = await page.evaluate(() => sessionStorage.getItem("e2e.auth.token"));
-  if (!token) throw new Error("No authenticated E2E token is available");
-  return { Authorization: `Bearer ${token}` };
 }
 
 async function findDeclaration(page: Page, counterparty: string): Promise<DeclarationResponse> {

@@ -29,7 +29,7 @@ public sealed partial class DeclarationService
         }
     }
 
-    private static readonly string[] ValidTypes = ["Gift", "Hospitality", "Entertainment"];
+    private static readonly string[] ValidTypes = DeclarationType.All;
 
     private static string FormatMaxValue(decimal maximum) =>
         maximum % 1m == 0
