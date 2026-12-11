@@ -48,17 +48,35 @@ public sealed class AdminUserServiceTests : PostgresFixture
     [TearDown]
     public async Task ResetUsersAsync()
     {
+        // Re-create rather than only reset: one test deletes a fixture user,
+        // and NUnit does not guarantee test order.
         await ExecuteAsync("""
             DELETE FROM "User" WHERE id NOT IN (97001, 97002, 97003, 97004);
             DELETE FROM "Department" WHERE id <> 96901;
-            UPDATE "User" SET role = CASE id WHEN 97001 THEN 'admin' WHEN 97002 THEN 'admin'
-                WHEN 97003 THEN 'teamMember' ELSE 'approver' END,
-                "isActive" = true, "providerSubject" = NULL, "providerIssuer" = NULL
-            WHERE id IN (97001, 97002, 97003, 97004);
             DELETE FROM "IdentityLinkAudit";
             DELETE FROM "WorkflowInstanceStep";
             DELETE FROM "WorkflowInstance";
             DELETE FROM "Declaration";
+
+            INSERT INTO "Organization" (id, name, "shortCode", "updatedAt")
+            VALUES (96801, 'Admin Org', 'AO', now()), (96802, 'Other Admin Org', 'AO2', now())
+            ON CONFLICT (id) DO NOTHING;
+            INSERT INTO "Department" (id, "organizationId", name, "updatedAt")
+            VALUES (96901, 96801, 'Marketing', now())
+            ON CONFLICT (id) DO NOTHING;
+            INSERT INTO "User" (id, name, email, role, "teamMemberNumber", position,
+                                "organizationId", "departmentId", "isActive", "updatedAt")
+            VALUES
+                (97001, 'Admin One', 'admin.one@verify.test', 'admin', 'AO-1', 'Administrator', 96801, 96901, true, now()),
+                (97002, 'Admin Two', 'admin.two@verify.test', 'admin', 'AO-2', 'Administrator', 96801, 96901, true, now()),
+                (97003, 'Plain User', 'plain@verify.test', 'teamMember', 'AO-3', 'Analyst', 96801, 96901, true, now()),
+                (97004, 'Manager User', 'manager@verify.test', 'approver', 'AO-4', 'Line Manager', 96801, 96901, true, now())
+            ON CONFLICT (id) DO UPDATE SET
+                role = EXCLUDED.role, "isActive" = true,
+                "providerSubject" = NULL, "providerIssuer" = NULL,
+                "organizationId" = EXCLUDED."organizationId",
+                "departmentId" = EXCLUDED."departmentId",
+                "managerId" = NULL, "updatedAt" = now();
             """);
     }
 
