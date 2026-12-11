@@ -29,6 +29,11 @@ public sealed class WorkflowRuleServiceTests : PostgresFixture
             INSERT INTO "WorkflowRule" (id, name, condition, priority, "updatedAt")
             VALUES (1, 'Low Value', 'low', 1, now()), (2, 'High Value', 'high', 2, now())
             ON CONFLICT (id) DO NOTHING;
+            -- Explicit ids do not advance the identity sequence; later
+            -- auto-generated rule ids would collide with 1/2.
+            SELECT setval(
+                pg_get_serial_sequence('"WorkflowRule"', 'id'),
+                (SELECT COALESCE(MAX(id), 0) FROM "WorkflowRule"));
             """);
     }
 

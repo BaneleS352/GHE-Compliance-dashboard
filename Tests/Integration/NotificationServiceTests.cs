@@ -144,6 +144,15 @@ public sealed class NotificationServiceTests : PostgresFixture
         Assert.That(await CountAsync("""SELECT count(*) FROM "EmailOutbox" """), Is.Zero);
     }
 
+    [TearDown]
+    public async Task RestoreTemplatesAsync()
+    {
+        // The invalid-templates test corrupts the shared config on purpose.
+        await ExecuteAsync(
+            """UPDATE "SystemConfig" SET "notificationTemplates" = $1 WHERE id = 'default'""",
+            Templates);
+    }
+
     [Test]
     public async Task Invalid_templates_roll_back_only_the_notification_savepoint()
     {
