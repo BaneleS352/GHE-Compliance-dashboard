@@ -451,7 +451,17 @@ public sealed class AdminUserService(NpgsqlDataSource dataSource, IConfiguration
             link.Parameters.AddWithValue(subject);
             link.Parameters.AddWithValue(issuer);
             link.Parameters.AddWithValue(id);
-            updated = await link.ExecuteNonQueryAsync(cancellationToken);
+            try
+            {
+                updated = await link.ExecuteNonQueryAsync(cancellationToken);
+            }
+            catch (PostgresException exception) when (exception.SqlState == PostgresErrorCodes.UniqueViolation)
+            {
+                // The subject is already linked to another user: a stable
+                // conflict, not a 500.
+                throw DomainException.Conflict(
+                    "subject_in_use", "Provider identity is already linked to another user");
+            }
         }
 
         if (updated != 1)
