@@ -87,3 +87,24 @@ export const inp =
   "w-full h-11 rounded-xl px-4 text-sm border border-slate-200 bg-slate-50 text-foreground focus:outline-none focus:ring-4 focus:ring-purple-500/20 focus:border-purple-600 focus:bg-white hover:border-purple-300 transition-all duration-200 ease-out placeholder:text-muted-foreground/50";
 
 export const sel = `${inp} appearance-none pr-10 cursor-pointer bg-white border-slate-200 hover:bg-purple-50 hover:border-purple-400 hover:text-[15.5px] hover:font-semibold hover:text-purple-900 focus:bg-white focus:border-purple-600 shadow-[0_2px_10px_rgba(0,0,0,0.02)] hover:shadow-[0_4px_14px_rgba(79,29,149,0.12)] transition-all duration-300`;
+
+// ─── KPI tile visuals (kpi.html) ───────────────────────────────────────────────
+// Gradients and illustration fills used by KpiCard; a brand change edits here.
+export const TOTAL_KPI_COLOR = "#7c3aed";
+export const KPI_GRADIENTS: Record<string, string> = {
+  Total:         "linear-gradient(125deg,#6431e5,#280897)",
+  Pending:       "linear-gradient(125deg,#ffac2a,#bd5800)",
+  Approved:      "linear-gradient(125deg,#02a473,#05c89a)",
+  Returned:      "radial-gradient(ellipse 75% 90% at 2% 0%, rgba(34,218,230,.82), transparent 64%), linear-gradient(110deg,#0dbdd4 0%,#08a9c2 47%,#08728d 100%)",
+  Declined:      "linear-gradient(125deg,#f52b32,#e90009)",
+  Escalated:     "linear-gradient(125deg,#f97316,#ea580c)",
+  "Total Value": "linear-gradient(125deg,#6431e5,#280897)",
+};
+export const KPI_DECOR_COLORS = {
+  white: "#ffffff",
+  approvedFill: "#A5D2B5",
+  approvedCheck: "#0DCA87",
+  declinedFill: "#FF5757",
+  declinedCross: "#D90F17",
+  returnedStroke: "#cbd4d7",
+} as const;

@@ -1,6 +1,6 @@
 import React, { useId } from "react";
 import { FileText, Clock, Check, Undo, X, ArrowUp } from "lucide-react";
-import { STATUS_COLORS } from "@/config/theme";
+import { KPI_DECOR_COLORS, KPI_GRADIENTS, STATUS_COLORS, TOTAL_KPI_COLOR } from "@/config/theme";
 
 export interface KpiDef {
   key: string;
@@ -11,23 +11,12 @@ export interface KpiDef {
 }
 
 export const STATUS_KPI: Record<string, KpiDef> = {
-  Total:     { key: "Total",     label: "Total",     icon: FileText, color: "#7c3aed",             filterValue: "All" },
+  Total:     { key: "Total",     label: "Total",     icon: FileText, color: TOTAL_KPI_COLOR,             filterValue: "All" },
   Pending:   { key: "Pending",   label: "Pending",   icon: Clock,    color: STATUS_COLORS.Pending.hex,   filterValue: "Pending" },
   Approved:  { key: "Approved",  label: "Approved",  icon: Check,    color: STATUS_COLORS.Approved.hex,  filterValue: "Approved" },
   Returned:  { key: "Returned",  label: "Returned",  icon: Undo,     color: STATUS_COLORS.Returned.hex,  filterValue: "Returned" },
   Declined:  { key: "Declined",  label: "Declined",  icon: X,        color: STATUS_COLORS.Declined.hex,  filterValue: "Declined" },
   Escalated: { key: "Escalated", label: "Escalated", icon: ArrowUp,  color: STATUS_COLORS.Escalated.hex, filterValue: "Escalated" },
-};
-
-// kpi.html gradients (125deg / 110deg + radial for Returned)
-const GRADIENTS: Record<string, string> = {
-  Total:       "linear-gradient(125deg,#6431e5,#280897)",
-  Pending:     "linear-gradient(125deg,#ffac2a,#bd5800)",
-  Approved:    "linear-gradient(125deg,#02a473,#05c89a)",
-  Returned:    "radial-gradient(ellipse 75% 90% at 2% 0%, rgba(34,218,230,.82), transparent 64%), linear-gradient(110deg,#0dbdd4 0%,#08a9c2 47%,#08728d 100%)",
-  Declined:    "linear-gradient(125deg,#f52b32,#e90009)",
-  Escalated:   "linear-gradient(125deg,#f97316,#ea580c)",
-  "Total Value": "linear-gradient(125deg,#6431e5,#280897)",
 };
 
 function DecorPending() {
@@ -56,7 +45,7 @@ function DecorPending() {
             display: "block",
             width: 18,
             height: h,
-            background: "#fff",
+            background: KPI_DECOR_COLORS.white,
             borderRadius: "6px 6px 0 0",
           }}
         />
@@ -68,8 +57,8 @@ function DecorPending() {
 function DecorApproved() {
   return (
     <div className="art person" aria-hidden="true" style={{ position: "absolute", pointerEvents: "none", right: 6, bottom: 0, width: 130, height: 120, transform: "scale(clamp(.78, 5vw, 1))", transformOrigin: "bottom right" }}>
-      <div style={{ position: "absolute", top: 6, left: 42, width: 48, height: 48, borderRadius: "50%", background: "#A5D2B5" }} />
-      <div style={{ position: "absolute", bottom: 8, left: 28, width: 72, height: 54, borderRadius: "40px 40px 0 0", background: "#A5D2B5" }} />
+      <div style={{ position: "absolute", top: 6, left: 42, width: 48, height: 48, borderRadius: "50%", background: KPI_DECOR_COLORS.approvedFill }} />
+      <div style={{ position: "absolute", bottom: 8, left: 28, width: 72, height: 54, borderRadius: "40px 40px 0 0", background: KPI_DECOR_COLORS.approvedFill }} />
       <span
         className="check"
         style={{
@@ -79,10 +68,10 @@ function DecorApproved() {
           bottom: 0,
           width: 46,
           height: 46,
-          border: "5px solid #0DCA87",
+          border: `5px solid ${KPI_DECOR_COLORS.approvedCheck}`,
           borderRadius: "50%",
-           background: "#A5D2B5",
-          color: "#FFFFFF",
+           background: KPI_DECOR_COLORS.approvedFill,
+          color: KPI_DECOR_COLORS.white,
           fontSize: 29,
           fontWeight: 700,
           lineHeight: "36px",
@@ -98,8 +87,8 @@ function DecorApproved() {
 function DecorDeclined() {
   return (
     <div className="art person decline-person" aria-hidden="true" style={{ position: "absolute", pointerEvents: "none", right: 6, bottom: 0, width: 130, height: 120, transform: "scale(clamp(.78, 5vw, 1))", transformOrigin: "bottom right" }}>
-      <div style={{ position: "absolute", top: 6, left: 42, width: 48, height: 48, borderRadius: "50%", background: "#FF5757" }} />
-      <div style={{ position: "absolute", bottom: 8, left: 28, width: 72, height: 54, borderRadius: "40px 40px 0 0", background: "#FF5757" }} />
+      <div style={{ position: "absolute", top: 6, left: 42, width: 48, height: 48, borderRadius: "50%", background: KPI_DECOR_COLORS.declinedFill }} />
+      <div style={{ position: "absolute", bottom: 8, left: 28, width: 72, height: 54, borderRadius: "40px 40px 0 0", background: KPI_DECOR_COLORS.declinedFill }} />
       <span
         className="check cross"
         style={{
@@ -109,10 +98,10 @@ function DecorDeclined() {
           bottom: 0,
           width: 46,
           height: 46,
-          border: "5px solid #D90F17",
+          border: `5px solid ${KPI_DECOR_COLORS.declinedCross}`,
           borderRadius: "50%",
-          background: "#FF5757",
-          color: "#FFFFFF",
+          background: KPI_DECOR_COLORS.declinedFill,
+          color: KPI_DECOR_COLORS.white,
           fontSize: 34,
           fontWeight: 700,
           lineHeight: 1,
@@ -131,8 +120,8 @@ function DecorDeclined() {
 function DecorReturned() {
   return (
     <svg className="returned-arrows" viewBox="0 0 194 166" aria-hidden="true" style={{ position: "absolute", pointerEvents: "none", top: 4, right: 6, width: 138, height: 118, opacity: 0.62 }}>
-      <path d="M16 91 C18 55 42 35 79 35 H104 V15 L147 50 L104 85 V66 H80 C52 66 30 77 16 91 Z" fill="none" stroke="#cbd4d7" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
-      <path d="M178 79 C176 115 152 136 114 136 H89 V153 L47 116 L89 80 V98 H113 C141 98 164 87 178 79 Z" fill="none" stroke="#cbd4d7" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M16 91 C18 55 42 35 79 35 H104 V15 L147 50 L104 85 V66 H80 C52 66 30 77 16 91 Z" fill="none" stroke={KPI_DECOR_COLORS.returnedStroke} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M178 79 C176 115 152 136 114 136 H89 V153 L47 116 L89 80 V98 H113 C141 98 164 87 178 79 Z" fill="none" stroke={KPI_DECOR_COLORS.returnedStroke} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }
@@ -156,7 +145,7 @@ const DECOR_MAP: Record<string, React.FC> = {
 };
 
 function getGradient(keyOrLabel: string): string {
-  return GRADIENTS[keyOrLabel] || GRADIENTS.Total;
+  return KPI_GRADIENTS[keyOrLabel] || KPI_GRADIENTS.Total;
 }
 
 function getDecor(keyOrLabel: string): React.FC {
