@@ -118,8 +118,12 @@ public sealed class FileService(
             throw DomainException.BadRequest("locked_declaration", "Only draft or returned declarations accept evidence");
         }
 
-        // Pre-check scope before uploading the blob.
-        RequireFileScope(caller, organizationId, snapshotDepartment, declarerUserId);
+        // Pre-check scope before uploading the blob. Evidence may be added
+        // only by the declaration owner (or an admin), matching the download
+        // and delete rules.
+        RequireFileScope(
+            caller, organizationId, snapshotDepartment, declarerUserId,
+            requireOwnerOrAssignee: true, declarationPk: declarationPk.Value);
 
         // Blob first: if the DB write fails, the blob is deleted or cleanup is
         // durably enqueued (Node contract).

@@ -78,7 +78,7 @@ public sealed class FileServiceTests : PostgresFixture
         var file = await Files().UploadAsync(
             Owner(), Upload(DraftId, "evidence.txt", "text/plain"), CancellationToken.None);
 
-        var audits = await CountAsync("""SELECT count(*) FROM "DeclarationAuditEvent" WHERE action = 'file_uploaded'""");
+        var audits = await CountAsync("""SELECT count(*) FROM "DeclarationAuditEvent" WHERE action = 'evidence_added'""");
         Assert.Multiple(() =>
         {
             Assert.That(file.Name, Is.EqualTo("evidence.txt"));
