@@ -79,6 +79,7 @@ test.describe("Declaration contracts", () => {
       await app.login(persona.user.email);
       const navigation = page.locator("aside nav:visible");
       await expect(navigation.getByRole("button")).toHaveText(persona.links);
+      await app.assertCurrentPage();
       for (const label of persona.hidden) {
         await expect(navigation.getByRole("button", { name: label, exact: true })).toHaveCount(0);
       }
@@ -116,6 +117,7 @@ test.describe("Declaration contracts", () => {
     await app.sidebar("New Declaration");
     await declaration.autoFilled(USERS.nomvula.name, USERS.sipho.name);
     await page.getByRole("button", { name: "Submit Declaration", exact: true }).click();
+    await app.assertCurrentPage();
 
     const counterparty = page.getByLabel("Name of the Supplier, Customer, Team Member or Public Official", { exact: true });
     await expect(counterparty).toHaveAttribute("aria-invalid", "true");
@@ -127,6 +129,7 @@ test.describe("Declaration contracts", () => {
     const limitError = page.getByRole("alert").filter({ hasText: "Maximum value exceeded" });
     await expect(limitError).toContainText("R1 000 000");
     await page.getByRole("button", { name: "Submit Declaration", exact: true }).click();
+    await app.assertCurrentPage();
     await expect(limitError).toBeVisible();
     await expect(page.getByRole("heading", { name: "Declaration Submitted!" })).toHaveCount(0);
     expect(declarationPosts).toHaveLength(0);
@@ -143,26 +146,32 @@ test.describe("Declaration contracts", () => {
     const clearFilters = page.getByRole("button", { name: "Clear Filters", exact: true });
 
     await search.fill("NO-SUCH-GHE-999999");
+    await app.assertCurrentPage();
     await expect(table.getByText("No declarations found", { exact: true })).toBeVisible();
     await expect(resultCount).toBeVisible();
 
     await clearFilters.click();
+    await app.assertCurrentPage();
     await search.fill("Nike SA");
+    await app.assertCurrentPage();
     const seededRow = table.getByRole("row").filter({ hasText: "GHE-2025-0011" });
     await expect(seededRow).toBeVisible();
     await expect(seededRow).toContainText("Nike SA");
 
     await page.locator('input[type="date"]').first().fill("2099-01-01");
+    await app.assertCurrentPage();
     await expect(table.getByText("No declarations found", { exact: true })).toBeVisible();
     await expect(resultCount).toBeVisible();
 
     await clearFilters.click();
+    await app.assertCurrentPage();
     // The unfiltered list is paginated (10/page), so a seeded row can sit on a
     // later page once other tests have created newer declarations. Assert the
     // cleared list no longer shows the empty state, then re-apply the search
     // to locate the seeded row deterministically.
     await expect(table.getByText("No declarations found", { exact: true })).toHaveCount(0);
     await search.fill("Nike SA");
+    await app.assertCurrentPage();
     await expect(table.getByRole("row").filter({ hasText: "GHE-2025-0011" })).toBeVisible();
   });
 
@@ -179,6 +188,7 @@ test.describe("Declaration contracts", () => {
     await declaration.fill("Name of the Supplier", counterparty);
     await declaration.fill("Please describe the nature", description);
     await page.getByRole("button", { name: "Save Draft", exact: true }).click();
+    await app.assertCurrentPage();
 
     await expect(page.getByText("Draft saved.", { exact: true })).toBeVisible();
     await expect(page.getByText("Draft saved successfully", { exact: true })).toBeVisible();
@@ -189,6 +199,7 @@ test.describe("Declaration contracts", () => {
     const draftRow = page.getByRole("table").getByRole("row").filter({ hasText: counterparty });
     await expect(draftRow).toContainText("Draft");
     await draftRow.getByRole("button", { name: "Edit", exact: true }).click();
+    await app.assertWholePage({ userName: USERS.nomvula.name, navigation: ["New Declaration", "My Declarations"], landmarks: ["New Declaration"] });
     await declaration.waitForDraftDescription(description);
     await expect(declaration.page.getByLabel("Name of the Supplier, Customer, Team Member or Public Official", { exact: true })).toHaveValue(counterparty);
 
@@ -199,6 +210,7 @@ test.describe("Declaration contracts", () => {
     await expect(page.getByText("Pending Approval", { exact: true })).toBeVisible();
 
     await page.getByRole("button", { name: "View Declaration", exact: true }).click();
+    await app.assertWholePage({ userName: USERS.nomvula.name, navigation: ["New Declaration", "My Declarations"], landmarks: ["Approval Workflow"] });
     await expect(page.getByRole("heading", { name: "Approval Workflow" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Submit Decision", exact: true })).toHaveCount(0);
   });
@@ -223,20 +235,25 @@ test.describe("Approval queue contracts", () => {
     const departmentFilter = page.locator("select").filter({ hasText: "All Departments" });
     const priorityFilter = page.locator("select").filter({ hasText: "All Priorities" });
     await employeeFilter.selectOption({ label: USERS.nomvula.name });
+    await app.assertCurrentPage();
     await departmentFilter.selectOption({ label: "Marketing" });
+    await app.assertCurrentPage();
     await priorityFilter.selectOption({ label: "Low" });
+    await app.assertCurrentPage();
     await expect(row).toBeVisible();
     await expect(page.getByText(/actionable approvals awaiting your review/)).toHaveText(
       `${total} actionable approvals awaiting your review`,
     );
 
     await priorityFilter.selectOption({ label: "High" });
+    await app.assertCurrentPage();
     await expect(page.getByRole("table").getByText("No declarations match your filters.", { exact: true })).toBeVisible();
     await expect(page.getByText(/actionable approvals awaiting your review/)).toHaveText(
       `${total} actionable approvals awaiting your review`,
     );
 
     await page.getByRole("button", { name: "Clear Filters", exact: true }).click();
+    await app.assertCurrentPage();
     await app.search(id);
     await expect(page.getByRole("table").getByRole("row").filter({ hasText: id })).toBeVisible();
   });
@@ -273,47 +290,66 @@ test.describe("Admin user contracts", () => {
     await app.sidebar("Users");
 
     await page.getByRole("button", { name: "Add User", exact: true }).click();
+    await app.assertCurrentPage();
     let dialog = page.getByRole("dialog", { name: "Add user", exact: true });
     await dialog.getByLabel("Name *", { exact: true }).fill(name);
+    await app.assertCurrentPage();
     await dialog.getByLabel("Email *", { exact: true }).fill(email);
+    await app.assertCurrentPage();
     await dialog.getByRole("combobox", { name: "Organization", exact: true }).selectOption({ label: "HB — Hollywoodbets Group" });
+    await app.assertCurrentPage();
     const department = dialog.getByRole("combobox", { name: "Department", exact: true });
     await expect(department).toBeEnabled();
     await department.selectOption({ label: "Marketing" });
+    await app.assertCurrentPage();
     await dialog.getByRole("button", { name: "Add user", exact: true }).click();
+    await app.assertCurrentPage();
 
     await expect(page.getByText(`User "${name}" added.`, { exact: true })).toBeVisible();
     await page.getByPlaceholder("Search by name, email, or ID...", { exact: true }).fill(email);
+    await app.assertCurrentPage();
     const userRow = page.getByRole("table").getByRole("row").filter({ hasText: email });
     await expect(userRow).toContainText(name);
     await expect(userRow).toContainText("Active");
 
     await page.getByRole("button", { name: "Add User", exact: true }).click();
+    await app.assertCurrentPage();
     dialog = page.getByRole("dialog", { name: "Add user", exact: true });
     await dialog.getByLabel("Name *", { exact: true }).fill(`${name} Duplicate`);
+    await app.assertCurrentPage();
     await dialog.getByLabel("Email *", { exact: true }).fill(email);
+    await app.assertCurrentPage();
     await dialog.getByRole("button", { name: "Add user", exact: true }).click();
+    await app.assertCurrentPage();
     await expect(dialog.getByRole("alert")).toHaveText("A user with this email already exists");
     await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+    await app.assertCurrentPage();
 
     await page.getByRole("button", { name: `Edit ${name}`, exact: true }).click();
+    await app.assertCurrentPage();
     dialog = page.getByRole("dialog", { name: "Edit user", exact: true });
     await dialog.getByLabel("Name *", { exact: true }).fill(updatedName);
+    await app.assertCurrentPage();
     await dialog.getByRole("button", { name: "Save changes", exact: true }).click();
+    await app.assertCurrentPage();
     await expect(page.getByText(`User "${updatedName}" updated.`, { exact: true })).toBeVisible();
     await expect(userRow).toContainText(updatedName);
 
     await page.getByRole("button", { name: `Disable ${updatedName}`, exact: true }).click();
+    await app.assertCurrentPage();
     await expect(page.getByText(`${updatedName} disabled.`, { exact: true })).toBeVisible();
     await expect(userRow).toContainText("Disabled");
 
     await page.getByRole("button", { name: `Enable ${updatedName}`, exact: true }).click();
+    await app.assertCurrentPage();
     await expect(page.getByText(`${updatedName} enabled.`, { exact: true })).toBeVisible();
     await expect(userRow).toContainText("Active");
 
     await page.getByRole("button", { name: `Delete ${updatedName}`, exact: true }).click();
+    await app.assertCurrentPage();
     const deleteDialog = page.getByRole("dialog", { name: "Delete user", exact: true });
     await deleteDialog.getByRole("button", { name: "Delete", exact: true }).click();
+    await app.assertCurrentPage();
     await expect(page.getByText(`User "${updatedName}" deleted.`, { exact: true })).toBeVisible();
     await expect(userRow).toHaveCount(0);
   });

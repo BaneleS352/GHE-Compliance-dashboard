@@ -42,6 +42,10 @@ capture server. Global setup also starts the .NET fixture host (throwaway OIDC
 provider, SMTP capture inbox, HTTPS HIS stub), so no Entra tenant or production
 credentials are required. Protected-export checks use
 the Python packages pinned in `Backend/DocumentProtection/requirements.txt`.
+The frontend `npm run quality` gate also statically checks every Playwright test
+for a whole-page contract, verifies direct browser interactions have a
+whole-page assertion before the next interaction, and audits the shared helper
+implementations that perform browser actions.
 
 ```powershell
 cd "Enterprise Compliance Platform"

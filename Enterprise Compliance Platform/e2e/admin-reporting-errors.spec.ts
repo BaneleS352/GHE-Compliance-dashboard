@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
-import { AppPage, NewDeclarationPage, USERS, apiGet, apiRequest, login, sessionToken, uniqueFixture } from "./common-helpers";
+import { AppPage, NewDeclarationPage, USERS, apiGet, apiRequest, assertWholePage, assertSignedOutPage, login, sessionToken, uniqueFixture } from "./common-helpers";
 import type { SystemConfig, WorkflowRule } from "../src/types/declaration";
 
 interface Organization {
@@ -102,17 +102,27 @@ test.describe("Phase 2 desktop journey breadth", () => {
       const save = page.getByRole("button", { name: "Save Changes", exact: true });
 
       await highValue.fill("500");
+      await app.assertCurrentPage();
       await mediumValue.fill("600");
+      await app.assertCurrentPage();
       await save.click();
+      await app.assertCurrentPage();
       await expect(page.locator("main").getByRole("alert").filter({ hasText: "Medium priority threshold must not exceed the high-value threshold." })).toHaveText("Medium priority threshold must not exceed the high-value threshold.");
       expect(configPuts).toBe(0);
 
       await mediumValue.fill("100");
+      await app.assertCurrentPage();
       await save.click();
+      await app.assertCurrentPage();
       await expect(page.locator("main").getByRole("status").filter({ hasText: "Configuration saved successfully." })).toHaveText("Configuration saved successfully.");
       expect(configPuts).toBe(1);
 
       await page.reload({ waitUntil: "domcontentloaded" });
+      await app.assertWholePage({
+        userName: USERS.admin.name,
+        navigation: ["Dashboard", "Approval Queue", "Users", "Workflows", "Config", "Reports", "Approval Options"],
+        landmarks: ["Admin Dashboard"],
+      });
       await app.sidebar("Config");
       await expect(highValue).toHaveValue("500");
       await expect(mediumValue).toHaveValue("100");
@@ -150,8 +160,11 @@ test.describe("Phase 2 desktop journey breadth", () => {
 
     try {
       await page.getByLabel("Organization name", { exact: true }).fill(organizationName);
+      await app.assertCurrentPage();
       await page.getByLabel("Organization short code", { exact: true }).fill(shortCode);
+      await app.assertCurrentPage();
       await page.getByRole("button", { name: "Add", exact: true }).click();
+      await app.assertCurrentPage();
       await expect(page.getByText(`Organization "${organizationName}" added.`, { exact: true })).toBeVisible();
 
       const organizations = await apiGet<Organization[]>(page, "/api/admin/config/organizations");
@@ -160,46 +173,62 @@ test.describe("Phase 2 desktop journey breadth", () => {
       createdOrganizationId = created.id;
 
       await page.getByLabel("Organization name", { exact: true }).fill(`${organizationName} Duplicate`);
+      await app.assertCurrentPage();
       await page.getByLabel("Organization short code", { exact: true }).fill(shortCode);
+      await app.assertCurrentPage();
       await page.getByRole("button", { name: "Add", exact: true }).click();
+      await app.assertCurrentPage();
       await expect(page.locator("main").getByRole("alert").filter({ hasText: "Organization with this name or short code already exists" })).toHaveText("Organization with this name or short code already exists");
 
       await page.getByRole("button", { name: `Edit ${organizationName}`, exact: true }).click();
+      await app.assertCurrentPage();
       await page.getByLabel("Edited organization name", { exact: true }).fill(updatedName);
+      await app.assertCurrentPage();
       await page.getByRole("button", { name: `Save ${organizationName}`, exact: true }).click();
+      await app.assertCurrentPage();
       await expect(page.getByText(`Organization "${updatedName}" updated.`, { exact: true })).toBeVisible();
       await expect(page.getByRole("button", { name: `Edit ${updatedName}`, exact: true })).toBeVisible();
 
       await page.getByRole("button", { name: "Delete Hollywoodbets Group", exact: true }).click();
+      await app.assertCurrentPage();
       const guardedDelete = page.getByRole("dialog", { name: "Delete organization", exact: true });
       await guardedDelete.getByRole("button", { name: "Delete", exact: true }).click();
+      await app.assertCurrentPage();
       await expect(page.locator("main").getByRole("alert").filter({ hasText: "Cannot delete organization with associated users or declarations" })).toHaveText("Cannot delete organization with associated users or declarations");
       await expect(page.getByRole("button", { name: "Edit Hollywoodbets Group", exact: true })).toBeVisible();
       await guardedDelete.getByRole("button", { name: "Cancel", exact: true }).click();
+      await app.assertCurrentPage();
 
       await page.getByRole("button", { name: `Delete ${updatedName}`, exact: true }).click();
+      await app.assertCurrentPage();
       await page.getByRole("dialog", { name: "Delete organization", exact: true }).getByRole("button", { name: "Delete", exact: true }).click();
+      await app.assertCurrentPage();
       await expect(page.getByText("Organization deleted.", { exact: true })).toBeVisible();
       await expect(page.getByRole("button", { name: `Edit ${updatedName}`, exact: true })).toHaveCount(0);
       createdOrganizationId = null;
 
       await app.sidebar("Users");
       await page.getByRole("button", { name: "Add User", exact: true }).click();
+      await app.assertCurrentPage();
       const dialog = page.getByRole("dialog", { name: "Add user", exact: true });
       const organization = dialog.getByRole("combobox", { name: "Organization", exact: true });
       const department = dialog.getByRole("combobox", { name: "Department", exact: true });
 
       await organization.selectOption({ label: "HB — Hollywoodbets Group" });
+      await app.assertCurrentPage();
       const hbDepartments = await apiGet<string[]>(page, "/api/users/departments?organizationId=1");
       await expect(department).toBeEnabled();
       await expect(department.locator("option")).toHaveText(["Select department…", ...hbDepartments]);
       await department.selectOption({ label: "Marketing" });
+      await app.assertCurrentPage();
 
       await organization.selectOption({ label: "NPN — Naspers Limited" });
+      await app.assertCurrentPage();
       const npnDepartments = await apiGet<string[]>(page, "/api/users/departments?organizationId=2");
       await expect(department).toHaveValue("");
       await expect(department.locator("option")).toHaveText(["Select department…", ...npnDepartments]);
       await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+      await app.assertCurrentPage();
     } finally {
       if (createdOrganizationId !== null) {
         await deleteFixtureIfPresent(page, `/api/admin/config/organizations/${createdOrganizationId}`, adminToken);
@@ -223,6 +252,7 @@ test.describe("Phase 2 desktop journey breadth", () => {
         return url.pathname === "/api/admin/workflows/rules" && response.request().method() === "POST";
       });
       await page.getByRole("button", { name: "New Workflow", exact: true }).click();
+      await app.assertCurrentPage();
       const response = await createResponse;
       expect(response.status()).toBe(201);
       createdRule = (await response.json()) as WorkflowRule;
@@ -231,35 +261,50 @@ test.describe("Phase 2 desktop journey breadth", () => {
       await expect(newRule).toBeVisible();
       const uniqueName = uniqueFixture("E2E Workflow Rule");
       await newRule.getByRole("button", { name: "Edit New Rule", exact: true }).click();
+      await app.assertCurrentPage();
       await newRule.getByLabel("Workflow rule name", { exact: true }).fill(uniqueName);
+      await app.assertCurrentPage();
       await newRule.getByRole("button", { name: "Save", exact: true }).click();
+      await app.assertCurrentPage();
 
       const renamedRule = page.getByRole("region", { name: uniqueName, exact: true });
       await expect(renamedRule).toBeVisible();
       await renamedRule.getByRole("button", { name: `Edit ${uniqueName}`, exact: true }).click();
+      await app.assertCurrentPage();
       await renamedRule.getByLabel("Workflow rule name", { exact: true }).fill("");
+      await app.assertCurrentPage();
       await renamedRule.getByRole("button", { name: "Save", exact: true }).click();
+      await app.assertCurrentPage();
       await expect(page.locator("main").getByRole("alert").filter({ hasText: "Invalid request" })).toBeVisible();
 
       await renamedRule.getByLabel("Workflow rule name", { exact: true }).fill(protectedRule.name);
+      await app.assertCurrentPage();
       await renamedRule.getByRole("button", { name: "Save", exact: true }).click();
+      await app.assertCurrentPage();
       await expect(page.locator("main").getByRole("alert").filter({ hasText: `A workflow rule named "${protectedRule.name}" already exists` })).toBeVisible();
 
       await renamedRule.getByLabel("Workflow rule name", { exact: true }).fill(uniqueName);
+      await app.assertCurrentPage();
       await renamedRule.getByRole("button", { name: "Save", exact: true }).click();
+      await app.assertCurrentPage();
       await expect(page.getByText("Workflow rule updated.", { exact: true }).first()).toBeVisible();
       await expect(page.getByRole("region", { name: uniqueName, exact: true })).toBeVisible();
 
       const guardedRule = page.getByRole("region", { name: protectedRule.name, exact: true });
       await guardedRule.getByRole("button", { name: `Delete ${protectedRule.name}`, exact: true }).click();
+      await app.assertCurrentPage();
       const guardedDialog = page.getByRole("dialog", { name: "Delete workflow rule", exact: true });
       await guardedDialog.getByRole("button", { name: "Delete", exact: true }).click();
+      await app.assertCurrentPage();
       await expect(page.locator("main").getByRole("alert").filter({ hasText: "cannot be deleted" })).toBeVisible();
       await expect(guardedRule).toBeVisible();
       await guardedDialog.getByRole("button", { name: "Cancel", exact: true }).click();
+      await app.assertCurrentPage();
 
       await page.getByRole("region", { name: uniqueName, exact: true }).getByRole("button", { name: `Delete ${uniqueName}`, exact: true }).click();
+      await app.assertCurrentPage();
       await page.getByRole("dialog", { name: "Delete workflow rule", exact: true }).getByRole("button", { name: "Delete", exact: true }).click();
+      await app.assertCurrentPage();
       await expect(page.getByText("Workflow rule deleted.", { exact: true })).toBeVisible();
       await expect(page.getByRole("region", { name: uniqueName, exact: true })).toHaveCount(0);
       createdRule = null;
@@ -289,49 +334,72 @@ test.describe("Phase 2 desktop journey breadth", () => {
 
     try {
       await page.getByRole("button", { name: "Add", exact: true }).click();
+      await app.assertCurrentPage();
       let dialog = page.getByRole("dialog", { name: "Add approval option", exact: true });
       await dialog.getByRole("button", { name: "Add option", exact: true }).click();
+      await app.assertCurrentPage();
       await expect(page.locator("main").getByRole("alert").filter({ hasText: "ID, value, and label are all required." })).toHaveText("ID, value, and label are all required.");
 
       await dialog.getByLabel("Unique ID *", { exact: true }).fill(optionId);
+      await app.assertCurrentPage();
       await dialog.getByLabel("Value (sent to API) *", { exact: true }).fill("return");
+      await app.assertCurrentPage();
       await dialog.getByLabel("Display label *", { exact: true }).fill(optionLabel);
+      await app.assertCurrentPage();
       await dialog.getByRole("button", { name: "Add option", exact: true }).click();
+      await app.assertCurrentPage();
       await expect(page.getByText("Approval option added.", { exact: true })).toBeVisible();
       created = true;
 
       await page.getByRole("button", { name: "Add", exact: true }).click();
+      await app.assertCurrentPage();
       dialog = page.getByRole("dialog", { name: "Add approval option", exact: true });
       await dialog.getByLabel("Unique ID *", { exact: true }).fill(optionId);
+      await app.assertCurrentPage();
       await dialog.getByLabel("Value (sent to API) *", { exact: true }).fill("return");
+      await app.assertCurrentPage();
       await dialog.getByLabel("Display label *", { exact: true }).fill(`${optionLabel} Duplicate`);
+      await app.assertCurrentPage();
       await dialog.getByRole("button", { name: "Add option", exact: true }).click();
+      await app.assertCurrentPage();
       await expect(page.locator("main").getByRole("alert").filter({ hasText: "An option with this id already exists" })).toHaveText("An option with this id already exists");
       await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+      await app.assertCurrentPage();
 
       let row = page.getByRole("table").getByRole("row").filter({ hasText: optionLabel });
       await row.getByRole("button", { name: `Edit ${optionLabel}`, exact: true }).click();
+      await app.assertCurrentPage();
       await page.getByRole("textbox", { name: "Approval option value", exact: true }).first().fill("return");
+      await app.assertCurrentPage();
       await page.getByRole("textbox", { name: "Approval option label", exact: true }).first().fill(updatedLabel);
+      await app.assertCurrentPage();
       await page.getByRole("button", { name: "Save", exact: true }).first().click();
+      await app.assertCurrentPage();
       await expect(page.getByText("Approval option updated.", { exact: true }).first()).toBeVisible();
       expect(updateUrls).toEqual([`/api/admin/config/approval-options/${optionId}`]);
 
       row = page.getByRole("table").getByRole("row").filter({ hasText: updatedLabel });
       await row.getByRole("button", { name: `Edit ${updatedLabel}`, exact: true }).click();
+      await app.assertCurrentPage();
       await page.getByRole("textbox", { name: "Approval option label", exact: true }).first().fill("");
+      await app.assertCurrentPage();
       await page.getByRole("button", { name: "Save", exact: true }).first().click();
+      await app.assertCurrentPage();
       await expect(page.locator("main").getByRole("alert").filter({ hasText: "Value and label are required." })).toHaveText("Value and label are required.");
       expect(updateUrls).toHaveLength(1);
       await page.getByRole("textbox", { name: "Approval option label", exact: true }).first().fill(updatedLabel);
+      await app.assertCurrentPage();
       await page.getByRole("button", { name: "Save", exact: true }).first().click();
+      await app.assertCurrentPage();
       await expect(page.getByText("Approval option updated.", { exact: true }).first()).toBeVisible();
 
       const persisted = await apiGet<ApprovalOption[]>(page, "/api/admin/config/approval-options");
       expect(persisted.find((option) => option.id === optionId)).toEqual({ id: optionId, value: "return", label: updatedLabel });
 
       await page.getByRole("button", { name: `Delete ${updatedLabel}`, exact: true }).click();
+      await app.assertCurrentPage();
       await page.getByRole("dialog", { name: "Delete approval option", exact: true }).getByRole("button", { name: "Delete", exact: true }).click();
+      await app.assertCurrentPage();
       await expect(page.getByText("Approval option deleted.", { exact: true })).toBeVisible();
       expect(deleteUrls).toEqual([`/api/admin/config/approval-options/${optionId}`]);
       await expect(page.getByRole("table").getByRole("row").filter({ hasText: updatedLabel })).toHaveCount(0);
@@ -354,6 +422,7 @@ test.describe("Phase 2 desktop journey breadth", () => {
       const declarations = await apiGet<Array<{ status: string }>>(page, `/api/declarations?status=${status}`);
       const cardLabel = status === "Pending" ? "Pending Queue" : status;
       await page.getByRole("button", { name: `Filter by ${cardLabel}`, exact: true }).click();
+      await app.assertCurrentPage();
       await expect(page.locator("p").filter({ hasText: "Total Declarations" })).toHaveText(
         new RegExp(`^${declarations.length}\\s+Total Declarations$`),
       );
@@ -363,6 +432,7 @@ test.describe("Phase 2 desktop journey breadth", () => {
     const queueButton = page.locator("main").getByRole("button", { name: /Approval Queue/ });
     await expect(queueButton).toHaveText(new RegExp(`Approval Queue\\s*${initialQueue.total}$`));
     await queueButton.click();
+    await app.assertWholePage({ userName: USERS.sipho.name, navigation: ["Dashboard", "New Declaration", "Approval Queue", "All Declarations", "Reports"], landmarks: ["Approval Queue"] });
     await expect(page.getByText(/actionable approvals awaiting your review/)).toHaveText(
       `${initialQueue.total} actionable approvals awaiting your review`,
     );
@@ -381,6 +451,7 @@ test.describe("Phase 2 desktop journey breadth", () => {
       new RegExp(`Approval Queue\\s*${remainingQueue.total}$`),
     );
     await page.locator("main").getByRole("button", { name: /Approval Queue/ }).click();
+    await app.assertWholePage({ userName: USERS.sipho.name, navigation: ["Dashboard", "New Declaration", "Approval Queue", "All Declarations", "Reports"], landmarks: ["Approval Queue"] });
     await app.search(declarationId);
     await expect(page.getByRole("table").getByRole("row").filter({ hasText: declarationId })).toHaveCount(0);
     await expect(page.getByRole("table").getByText("No declarations match your filters.", { exact: true })).toBeVisible();
@@ -394,8 +465,11 @@ test.describe("Phase 2 desktop journey breadth", () => {
     await app.sidebar("Reports");
 
     await page.getByLabel("Start Date", { exact: true }).fill("2026-07-15");
+    await app.assertCurrentPage();
     await page.getByLabel("End Date", { exact: true }).fill("2026-07-15");
+    await app.assertCurrentPage();
     await page.getByLabel("Department", { exact: true }).selectOption({ label: "Marketing" });
+    await app.assertCurrentPage();
     const filteredResponse = page.waitForResponse((response) => {
       const url = new URL(response.url());
       return url.pathname === "/api/reports/high-value"
@@ -405,6 +479,7 @@ test.describe("Phase 2 desktop journey breadth", () => {
         && url.searchParams.get("status") === "Pending";
     });
     await page.getByLabel("Status", { exact: true }).selectOption({ label: "Pending" });
+    await app.assertCurrentPage();
     await filteredResponse;
 
     const statusBreakdown = await apiGet<Record<string, number>>(page, reportPath("/api/reports/status-breakdown", "Pending"));
@@ -428,6 +503,7 @@ test.describe("Phase 2 desktop journey breadth", () => {
     await expect(highValueRow.getByRole("cell").nth(8)).toHaveText(apiHighValue.mostFrequentSupplier);
 
     await page.getByRole("button", { name: "Counterparty Concentration Report", exact: true }).click();
+    await app.assertCurrentPage();
     const apiCounterparty = counterpartyData.find((row) => row.counterparty === counterparty);
     if (!apiCounterparty) throw new Error("Filtered counterparty API data did not include the unique fixture");
     const counterpartyTable = page.getByRole("heading", { name: "Counterparty Concentration Report", exact: true }).locator("xpath=../..").getByRole("table");
@@ -441,6 +517,7 @@ test.describe("Phase 2 desktop journey breadth", () => {
       return url.pathname === "/api/reports/counterparty-concentration" && url.searchParams.get("status") === "Declined";
     });
     await page.getByLabel("Status", { exact: true }).selectOption({ label: "Declined" });
+    await app.assertCurrentPage();
     await emptyResponse;
     const emptyData = await apiGet<CounterpartyReportRow[]>(page, reportPath("/api/reports/counterparty-concentration", "Declined"));
     expect(emptyData).toHaveLength(0);
@@ -458,9 +535,11 @@ test.describe("Phase 2 desktop journey breadth", () => {
     try {
       await login(page, USERS.admin.email);
       await expect(page.getByText("Loading dashboard…", { exact: true })).toBeVisible();
+      await assertWholePage(page, { userName: USERS.admin.name, navigation: ["Dashboard", "Approval Queue", "Users", "Workflows", "Config", "Reports", "Approval Options"], landmarks: ["Loading dashboard…"] });
       await expect(page.getByRole("heading", { name: "Admin Dashboard", exact: true })).toHaveCount(0);
       release();
       await expect(page.getByRole("heading", { name: "Admin Dashboard", exact: true })).toBeVisible();
+      await assertWholePage(page, { userName: USERS.admin.name, navigation: ["Dashboard", "Approval Queue", "Users", "Workflows", "Config", "Reports", "Approval Options"], landmarks: ["Admin Dashboard"] });
       await expect(page.getByText("Total Users", { exact: false }).first()).toBeVisible();
     } finally {
       release();
@@ -489,12 +568,14 @@ test.describe("Phase 2 desktop journey breadth", () => {
       try {
         await app.sidebar("Workflows");
         await expect(page.locator("main").getByRole("alert").filter({ hasText: failure.message })).toBeVisible();
+        await app.assertCurrentPage();
       } finally {
         await page.unroute("**/api/admin/workflows/rules");
       }
       await app.sidebar("Dashboard");
       await app.sidebar("Workflows");
       await expect(page.getByRole("heading", { name: "Approval Workflows", exact: true })).toBeVisible();
+      await app.assertCurrentPage();
       await expect(page.getByRole("region").first()).toBeVisible();
     }
   });
@@ -508,6 +589,7 @@ test.describe("Phase 2 desktop journey breadth", () => {
     try {
       await app.sidebar("Users");
       await expect(page.getByText("Insufficient permissions", { exact: true })).toBeVisible();
+      await app.assertCurrentPage();
     } finally {
       await page.unroute("**/api/admin/users");
     }
@@ -520,6 +602,7 @@ test.describe("Phase 2 desktop journey breadth", () => {
     await expect(navigation.getByRole("button", { name: "Users", exact: true })).toHaveCount(0);
     await page.goto("/admin-users", { waitUntil: "domcontentloaded" });
     await expect(page.getByRole("heading", { name: "New Declaration", exact: true })).toBeVisible();
+    await assertWholePage(page, { userName: USERS.nomvula.name, navigation: ["New Declaration", "My Declarations"], landmarks: ["New Declaration"] });
     await expect(page.getByRole("heading", { name: "User Management", exact: true })).toHaveCount(0);
     const forbidden = await apiRequest<{ error: string; code?: string }>(page, "/api/admin/users");
     expect(forbidden.status).toBe(403);
@@ -536,6 +619,7 @@ test.describe("Phase 2 desktop journey breadth", () => {
     try {
       await page.reload({ waitUntil: "domcontentloaded" });
       await expect(page.getByRole("heading", { name: "Welcome back!", exact: true })).toBeVisible();
+      await assertSignedOutPage(page);
       await expect(page.locator("aside nav, nav")).toHaveCount(0);
       await expect(page.getByRole("region", { name: "Developer testing" })).toBeVisible();
     } finally {
@@ -544,7 +628,9 @@ test.describe("Phase 2 desktop journey breadth", () => {
 
     const developerTesting = page.getByRole("region", { name: "Developer testing" });
     await developerTesting.getByRole("combobox").selectOption(USERS.nomvula.email);
+    await assertSignedOutPage(page);
     await developerTesting.getByRole("button", { name: "Quick login", exact: true }).click();
     await expect(page.getByRole("heading", { name: "New Declaration", exact: true })).toBeVisible();
+    await assertWholePage(page, { userName: USERS.nomvula.name, navigation: ["New Declaration", "My Declarations"], landmarks: ["New Declaration"] });
   });
 });

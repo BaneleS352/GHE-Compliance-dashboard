@@ -29,11 +29,13 @@ test.describe("Change History", () => {
     const counterparty = uniqueFixture("E2E History Supplies");
     const id = await createLowValueDeclaration(page, counterparty);
 
+    await app.login(USERS.nomvula.email);
     await app.sidebar("My Declarations");
     await app.search(id);
     const row = page.getByRole("table").getByRole("row").filter({ hasText: id });
     await expect(row).toBeVisible();
     await row.getByRole("button", { name: "View", exact: true }).click();
+    await app.assertWholePage({ userName: USERS.nomvula.name, navigation: ["New Declaration", "My Declarations"], landmarks: ["Change History"] });
 
     const panel = page.getByRole("heading", { name: "Change History" }).locator("..");
     await expect(panel.getByText("Declaration created")).toBeVisible();
@@ -41,6 +43,7 @@ test.describe("Change History", () => {
     await expect(panel.getByText("By Nomvula Dlamini").first()).toBeVisible();
 
     await panel.locator("summary").first().click();
+    await app.assertCurrentPage();
     await expect(panel.locator("pre").first()).toContainText(counterparty);
   });
 
@@ -49,6 +52,7 @@ test.describe("Change History", () => {
     const counterparty = uniqueFixture("E2E History Failure Supplies");
     const id = await createLowValueDeclaration(page, counterparty);
 
+    await app.login(USERS.nomvula.email);
     await app.sidebar("My Declarations");
     await app.search(id);
 
@@ -58,15 +62,18 @@ test.describe("Change History", () => {
     try {
       const row = page.getByRole("table").getByRole("row").filter({ hasText: id });
       await row.getByRole("button", { name: "View", exact: true }).click();
+      await app.assertWholePage({ userName: USERS.nomvula.name, navigation: ["New Declaration", "My Declarations"], landmarks: ["Change history could not be loaded"] });
       await expect(page.getByText("Change history could not be loaded. Refresh the declaration to try again.")).toBeVisible();
     } finally {
       await page.unroute("**/api/declarations/*/audit");
     }
 
     await page.getByRole("button", { name: "Back", exact: true }).click();
+    await app.assertWholePage({ userName: USERS.nomvula.name, navigation: ["New Declaration", "My Declarations"], landmarks: ["My Declarations"] });
     await app.search(id);
     const row = page.getByRole("table").getByRole("row").filter({ hasText: id });
     await row.getByRole("button", { name: "View", exact: true }).click();
+    await app.assertWholePage({ userName: USERS.nomvula.name, navigation: ["New Declaration", "My Declarations"], landmarks: ["Change History"] });
     const panel = page.getByRole("heading", { name: "Change History" }).locator("..");
     await expect(panel.getByText("Declaration created")).toBeVisible();
   });

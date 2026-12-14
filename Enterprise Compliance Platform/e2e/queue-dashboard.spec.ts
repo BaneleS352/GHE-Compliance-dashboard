@@ -31,6 +31,8 @@ test.describe("Queue and dashboard interactions", () => {
 
     await app.login(USERS.sipho.email);
     await app.sidebar("Approval Queue");
+    const fullPage = { userName: USERS.sipho.name, navigation: ["Dashboard", "New Declaration", "Approval Queue", "All Declarations", "Reports"], landmarks: ["Approval Queue"] };
+    await app.assertWholePage(fullPage);
 
     const queue = await apiGet<{ items: Array<{ declaration: { id: string; submitted: string } }>; total: number }>(page, "/api/workflows/queue");
     const config = await apiGet<{ slaEscalationDays: number }>(page, "/api/admin/config/public");
@@ -41,14 +43,17 @@ test.describe("Queue and dashboard interactions", () => {
     await expect(showing).toHaveText(`Showing ${queue.total} declarations`);
 
     await page.getByRole("button", { name: "Overdue only", exact: true }).click();
+    await app.assertWholePage(fullPage);
     await expect(page.getByRole("button", { name: "Overdue: On", exact: true })).toBeVisible();
     await expect(showing).toHaveText(`Showing ${overdueTotal} declarations`);
 
     await app.search(freshId);
+    await app.assertWholePage({ ...fullPage, landmarks: ["Approval Queue", "No declarations match your filters."] });
     await expect(page.getByRole("table").getByRole("row").filter({ hasText: freshId })).toHaveCount(0);
     await expect(page.getByRole("table").getByText("No declarations match your filters.", { exact: true })).toBeVisible();
 
     await page.getByRole("button", { name: "Overdue: On", exact: true }).click();
+    await app.assertWholePage(fullPage);
     await expect(page.getByRole("button", { name: "Overdue only", exact: true })).toBeVisible();
     await expect(page.getByRole("table").getByRole("row").filter({ hasText: freshId })).toBeVisible();
   });
@@ -65,9 +70,11 @@ test.describe("Queue and dashboard interactions", () => {
     });
     try {
       await app.sidebar("Approval Queue");
+      await app.assertWholePage({ userName: USERS.sipho.name, navigation: ["Dashboard", "New Declaration", "Approval Queue", "All Declarations", "Reports"], landmarks: ["Loading queue…"] });
       await expect(page.getByText("Loading queue…", { exact: true })).toBeVisible();
       release();
       await expect(page.getByText(/actionable approvals awaiting your review/)).toBeVisible();
+      await app.assertWholePage({ userName: USERS.sipho.name, navigation: ["Dashboard", "New Declaration", "Approval Queue", "All Declarations", "Reports"], landmarks: ["Approval Queue"] });
     } finally {
       release();
       await page.unroute("**/api/workflows/queue");
@@ -86,6 +93,7 @@ test.describe("Queue and dashboard interactions", () => {
 
     await app.sidebar("Dashboard");
     await app.sidebar("Approval Queue");
+    await app.assertWholePage({ userName: USERS.sipho.name, navigation: ["Dashboard", "New Declaration", "Approval Queue", "All Declarations", "Reports"], landmarks: ["Approval Queue"] });
     await expect(page.getByText(/actionable approvals awaiting your review/)).toBeVisible();
   });
 
@@ -101,6 +109,7 @@ test.describe("Queue and dashboard interactions", () => {
     await expect(page.getByRole("heading", { name: "Change History" })).toBeVisible();
 
     await page.getByRole("button", { name: "Back", exact: true }).click();
+    await app.assertWholePage({ userName: USERS.sipho.name, navigation: ["Dashboard", "New Declaration", "Approval Queue", "All Declarations", "Reports"], landmarks: ["Approval Queue"] });
     await expect(page.getByText(/actionable approvals awaiting your review/)).toBeVisible();
 
     await app.search(freshId);

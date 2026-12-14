@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { USERS, AppPage, NewDeclarationPage } from "./common-helpers";
+import { USERS, AppPage, NewDeclarationPage, assertWholePage, assertSignedOutPage } from "./common-helpers";
 
 test.beforeEach(async ({ context }) => {
   await context.addInitScript(() => {
@@ -9,11 +9,14 @@ test.beforeEach(async ({ context }) => {
 
 test("Developer quick login authenticates a selected seeded user", async ({ page }) => {
   await page.goto("/", { waitUntil: "domcontentloaded" });
+  await assertSignedOutPage(page);
   const developerTesting = page.getByRole("region", { name: "Developer testing" });
   await developerTesting.getByRole("combobox").selectOption("sipho@hb.co.za");
+  await assertSignedOutPage(page);
+  await expect(developerTesting.getByRole("combobox")).toHaveValue("sipho@hb.co.za");
   await developerTesting.getByRole("button", { name: "Quick login" }).click();
   await expect(page.locator('aside nav button:has-text("Approval Queue"):visible')).toBeVisible({ timeout: 15000 });
-  await expect(page.getByRole("banner").getByText("Sipho Nkosi", { exact: true })).toBeVisible();
+  await assertWholePage(page, { userName: USERS.sipho.name, navigation: ["Dashboard", "New Declaration", "Approval Queue", "All Declarations", "Reports"], landmarks: ["Dashboard"] });
 });
 
 test.describe("Approval Workflow — Full Flow", () => {
@@ -63,6 +66,8 @@ test.describe("Approval Workflow — Full Flow", () => {
     // LM + HR), so the return/resubmit cycle never depends on seed state.
     await app.login(USERS.nomvula.email);
     await app.sidebar("New Declaration");
+    const teamContract = { userName: USERS.nomvula.name, navigation: ["New Declaration", "My Declarations"], landmarks: ["New Declaration"] };
+    await app.assertWholePage(teamContract);
     await decl.autoFilled(USERS.nomvula.name, USERS.sipho.name);
     await decl.receivedGiven("Received");
     await decl.select("Who did you receive a Gift", "Supplier");
@@ -78,15 +83,19 @@ test.describe("Approval Workflow — Full Flow", () => {
     await decl.number("Rand Value or Equivalent", "1500");
     await decl.substantiation("E2E return-cycle substantiation for high-value gift");
     await decl.submit();
+    await app.assertWholePage({ ...teamContract, landmarks: ["Declaration Submitted!"] });
     const declId = await decl.getId();
     expect(declId).toBeTruthy();
     await decl.closeModal();
 
     await app.login(USERS.sipho.email);
     await app.sidebar("Approval Queue");
+    const approverContract = { userName: USERS.sipho.name, navigation: ["Dashboard", "New Declaration", "Approval Queue", "All Declarations", "Reports"], landmarks: ["Approval Queue"] };
+    await app.assertWholePage(approverContract);
     await app.clickReviewFor(declId);
     await app.pickDecision("Accept");
     await app.submitDecision();
+    await app.assertWholePage(approverContract);
 
     await app.login(USERS.lindiwe.email);
     await app.sidebar("Approval Queue");
@@ -125,6 +134,7 @@ test.describe("Approval Workflow — Full Flow", () => {
 
     await app.page.locator("table button:has-text('View')").first().click();
     await app.page.waitForLoadState("networkidle");
+    await app.assertWholePage({ userName: USERS.nomvula.name, navigation: ["New Declaration", "My Declarations"], landmarks: ["Approval Workflow", "Change History"] });
 
     await app.assertVisible("h1:has-text(\"Approval Workflow\")");
     // Both seeded steps are decided: the timeline shows Approved badges.
@@ -207,6 +217,8 @@ test.describe("Admin — User Management", () => {
 
     await app.login(USERS.admin.email);
     await app.sidebar("Users");
+    const adminContract = { userName: USERS.admin.name, navigation: ["Dashboard", "Approval Queue", "Users", "Workflows", "Config", "Reports", "Approval Options"], landmarks: ["User Management"] };
+    await app.assertWholePage(adminContract);
 
     const ts = Date.now();
     const userName = `E2E User ${ts}`;
@@ -214,10 +226,15 @@ test.describe("Admin — User Management", () => {
 
     // User creation uses the application-styled dialog (no native prompts).
     await app.page.getByRole("button", { name: "Add User" }).click();
+    await app.assertWholePage({ ...adminContract, landmarks: ["Add User"] });
     await app.page.getByLabel(/Name/).fill(userName);
+    await app.assertCurrentPage();
     await app.page.getByLabel(/Email/).fill(userEmail);
+    await app.assertCurrentPage();
     await app.page.getByLabel(/Organization/).selectOption({ index: 1 });
+    await app.assertWholePage({ ...adminContract, landmarks: ["Add User"] });
     await app.page.getByRole("button", { name: "Add user", exact: true }).click();
+    await app.assertWholePage(adminContract);
 
     await app.assertVisible(`table td:has-text("${userName}")`);
     await app.assertVisible(`table td:has-text("${userEmail}")`);
@@ -228,6 +245,7 @@ test.describe("Admin — User Management", () => {
 
     await app.login(USERS.admin.email);
     await app.sidebar("Dashboard");
+    await app.assertWholePage({ userName: USERS.admin.name, navigation: ["Dashboard", "Approval Queue", "Users", "Workflows", "Config", "Reports", "Approval Options"], landmarks: ["Dashboard"] });
 
     await app.assertVisible('aside nav button:has-text("Dashboard")');
     await app.assertVisible('aside nav button:has-text("Users")');
@@ -255,6 +273,8 @@ test.describe("Reports", () => {
 
     await app.login(USERS.admin.email);
     await app.sidebar("Reports");
+    const adminContract = { userName: USERS.admin.name, navigation: ["Dashboard", "Approval Queue", "Users", "Workflows", "Config", "Reports", "Approval Options"], landmarks: ["Reports"] };
+    await app.assertWholePage(adminContract);
 
     await app.assertVisible("h1:has-text(\"Reports\")", 5000);
   });
@@ -273,15 +293,22 @@ test.describe("Reports", () => {
 
     await app.login(USERS.admin.email);
     await app.sidebar("Reports");
+    const adminContract = { userName: USERS.admin.name, navigation: ["Dashboard", "Approval Queue", "Users", "Workflows", "Config", "Reports", "Approval Options"], landmarks: ["Reports"] };
+    await app.assertWholePage(adminContract);
 
     await page.getByRole("button", { name: "Export Excel", exact: true }).click();
+    await app.assertWholePage({ ...adminContract, landmarks: ["Reports", "Protect export"] });
     await expect(page.getByRole("dialog", { name: "Protect export" })).toBeVisible();
     const passwordInputs = await page.getByLabel(/password/i).all();
     await passwordInputs[0].fill("s3cret-download-pw");
+    await app.assertCurrentPage();
     await passwordInputs[1].fill("s3cret-download-pw");
+    await app.assertCurrentPage();
     const downloadPromise = page.waitForEvent("download", { timeout: 30000 });
     await page.getByRole("button", { name: "Protect & Download", exact: true }).click();
     const download = await downloadPromise;
+    await app.assertCurrentPage();
+    await expect(page.getByRole("dialog", { name: "Protect export" })).toHaveCount(0);
     expect(download.suggestedFilename()).toMatch(/^protected-.*\.xlsx$/);
     const path = await download.path();
     expect(path).toBeTruthy();
@@ -294,6 +321,7 @@ test.describe("Dashboard — Admin", () => {
 
     await app.login(USERS.admin.email);
     await app.sidebar("Dashboard");
+    await app.assertWholePage({ userName: USERS.admin.name, navigation: ["Dashboard", "Approval Queue", "Users", "Workflows", "Config", "Reports", "Approval Options"], landmarks: ["Dashboard"] });
 
     await app.assertVisible("h1:has-text(\"Admin\"), h1:has-text(\"Dashboard\")");
   });
@@ -344,6 +372,7 @@ test.describe("Edge Cases & Error Handling", () => {
 
     await app.login(USERS.nomvula.email);
     await page.getByRole("button", { name: "Sign out" }).click();
+    await assertSignedOutPage(page);
     // The E2E server uses the local test provider, so the landing screen
     // exposes its developer sign-in controls.
     await expect(page.getByRole("heading", { name: "Welcome back!" })).toBeVisible({ timeout: 10000 });
@@ -352,6 +381,7 @@ test.describe("Edge Cases & Error Handling", () => {
     await expect(developerTesting.getByRole("combobox")).toBeVisible();
     await expect(developerTesting.getByRole("button", { name: "Quick login" })).toBeVisible();
     await expect(page.locator("aside nav, nav")).toHaveCount(0);
+    await assertSignedOutPage(page);
     // …and the injected session token is cleared, so a reload cannot
     // silently re-authenticate.
     const token = await page.evaluate(() => sessionStorage.getItem("e2e.auth.token"));

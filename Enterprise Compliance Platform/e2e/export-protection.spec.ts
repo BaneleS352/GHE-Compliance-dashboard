@@ -79,16 +79,20 @@ async function verifyProtectedExport(
   return summary;
 }
 
-async function fillProtectionPassword(page: Page, dialogTitle: string): Promise<Locator> {
+async function fillProtectionPassword(page: Page, dialogTitle: string, app: AppPage): Promise<Locator> {
   const dialog = page.getByRole("dialog", { name: dialogTitle, exact: true });
   await expect(dialog).toBeVisible();
+  await app.assertCurrentPage();
   await dialog.getByLabel("Password *", { exact: true }).fill(EXPORT_PASSWORD);
+  await app.assertCurrentPage();
   await dialog.getByLabel("Confirm password *", { exact: true }).fill(EXPORT_PASSWORD);
+  await app.assertCurrentPage();
   return dialog;
 }
 
 async function downloadProtectedExport(options: {
   page: Page;
+  app: AppPage;
   trigger?: Locator;
   dialogTitle: string;
   kind: ProtectedExportKind;
@@ -96,9 +100,12 @@ async function downloadProtectedExport(options: {
   expectedText: string[];
   successMessage: string;
 }): Promise<ProtectedExportVerification> {
-  const { page, trigger, dialogTitle, kind, filename, expectedText, successMessage } = options;
-  if (trigger) await trigger.click();
-  const dialog = await fillProtectionPassword(page, dialogTitle);
+  const { page, app, trigger, dialogTitle, kind, filename, expectedText, successMessage } = options;
+  if (trigger) {
+    await trigger.click();
+    await app.assertCurrentPage();
+  }
+  const dialog = await fillProtectionPassword(page, dialogTitle, app);
   const downloadPromise = page.waitForEvent("download", { timeout: 60_000 });
   await dialog.getByRole("button", { name: "Protect & Download", exact: true }).click();
   const download = await downloadPromise;
@@ -109,6 +116,7 @@ async function downloadProtectedExport(options: {
   expect(await download.failure()).toBeNull();
   await expect(dialog).toHaveCount(0);
   await expect(page.getByText(successMessage, { exact: true })).toBeVisible();
+  await app.assertCurrentPage();
 
   const summary = await verifyProtectedExport(path, kind, expectedText);
   await test.info().attach(`${download.suggestedFilename()}.verification.json`, {
@@ -118,7 +126,7 @@ async function downloadProtectedExport(options: {
   return summary;
 }
 
-async function openFilteredAdminReport(page: Page): Promise<void> {
+async function openFilteredAdminReport(page: Page, app: AppPage): Promise<void> {
   const generateButton = page.getByRole("button", { name: /^(Generate Report|Generating\.\.\.)$/ });
   await expect(generateButton).toHaveText("Generate Report");
 
@@ -129,6 +137,7 @@ async function openFilteredAdminReport(page: Page): Promise<void> {
       && !url.searchParams.has("endDate");
   });
   await page.getByLabel("Start Date", { exact: true }).fill(REPORT_DATE);
+  await app.assertCurrentPage();
   await startResponse;
   await expect(generateButton).toHaveText("Generate Report");
 
@@ -139,6 +148,7 @@ async function openFilteredAdminReport(page: Page): Promise<void> {
       && url.searchParams.get("endDate") === REPORT_DATE;
   });
   await page.getByLabel("End Date", { exact: true }).fill(REPORT_DATE);
+  await app.assertCurrentPage();
   await filteredResponse;
   await expect(generateButton).toHaveText("Generate Report");
 
@@ -163,10 +173,11 @@ test.describe("Protected exports — desktop", () => {
     await app.login(USERS.admin.email);
     await app.sidebar("Reports");
     await expect(page.getByRole("heading", { name: "Operational Management Reports", exact: true })).toBeVisible();
-    await openFilteredAdminReport(page);
+    await openFilteredAdminReport(page, app);
 
     await downloadProtectedExport({
       page,
+      app,
       trigger: page.getByRole("button", { name: "Export Excel", exact: true }),
       dialogTitle: "Protect export",
       kind: "xlsx",
@@ -188,14 +199,16 @@ test.describe("Protected exports — desktop", () => {
     const app = new AppPage(page);
     await app.login(USERS.admin.email);
     await app.sidebar("Reports");
-    await openFilteredAdminReport(page);
+    await openFilteredAdminReport(page, app);
 
     await page.getByRole("button", { name: "Export PDF", exact: true }).click();
+    await app.assertCurrentPage();
     await expect(page.getByText("Report PDF rendered.", { exact: true })).toBeVisible();
     await expect(page.getByText("Image render failed — using the text-layout fallback for protection.", { exact: true })).toHaveCount(0);
 
     const summary = await downloadProtectedExport({
       page,
+      app,
       dialogTitle: "Protect export",
       kind: "pdf",
       filename: /^protected-High-Value_Gifts_Report_\d{4}-\d{2}-\d{2}\.pdf$/,
@@ -214,14 +227,16 @@ test.describe("Protected exports — desktop", () => {
     const app = new AppPage(page);
     await app.login(USERS.admin.email);
     await app.sidebar("Reports");
-    await openFilteredAdminReport(page);
+    await openFilteredAdminReport(page, app);
 
     await page.getByRole("button", { name: "Export PDF", exact: true }).click();
+    await app.assertCurrentPage();
     await expect(page.getByText("Image render failed — using the text-layout fallback for protection.", { exact: true })).toBeVisible();
     await expect(page.getByText("Report PDF rendered.", { exact: true })).toHaveCount(0);
 
     const summary = await downloadProtectedExport({
       page,
+      app,
       dialogTitle: "Protect export",
       kind: "pdf",
       filename: /^protected-High-Value_Gifts_Report_\d{4}-\d{2}-\d{2}\.pdf$/,
@@ -235,7 +250,7 @@ test.describe("Protected exports — desktop", () => {
     const app = new AppPage(page);
     await app.login(USERS.admin.email);
     await app.sidebar("Reports");
-    await openFilteredAdminReport(page);
+    await openFilteredAdminReport(page, app);
 
     const failures = [
       {
@@ -262,7 +277,8 @@ test.describe("Protected exports — desktop", () => {
       });
       try {
         await page.getByRole("button", { name: "Export Excel", exact: true }).click();
-        const dialog = await fillProtectionPassword(page, "Protect export");
+        await app.assertCurrentPage();
+        const dialog = await fillProtectionPassword(page, "Protect export", app);
         const unexpectedDownload = page.waitForEvent("download", { timeout: 1_500 }).then(
           () => true,
           () => false,
@@ -270,6 +286,7 @@ test.describe("Protected exports — desktop", () => {
         await dialog.getByRole("button", { name: "Protect & Download", exact: true }).click();
 
         await expect(page.getByText(failure.visibleError, { exact: true })).toBeVisible();
+        await app.assertCurrentPage();
         await expect(dialog).toHaveCount(0);
         expect(protectionAttempts).toBe(1);
         expect(await unexpectedDownload).toBe(false);
@@ -291,6 +308,7 @@ test.describe("Protected exports — desktop", () => {
 
     const summary = await downloadProtectedExport({
       page,
+      app,
       trigger: page.getByRole("button", { name: "Export Excel", exact: true }),
       dialogTitle: "Protect Excel export",
       kind: "xlsx",
@@ -323,6 +341,7 @@ test.describe("Protected exports — desktop", () => {
 
     const summary = await downloadProtectedExport({
       page,
+      app,
       trigger: page.getByRole("button", { name: "Export Excel", exact: true }),
       dialogTitle: "Protect Excel export",
       kind: "xlsx",
@@ -356,6 +375,7 @@ test.describe("Protected exports — desktop", () => {
 
     const summary = await downloadProtectedExport({
       page,
+      app,
       trigger: declarationRow.getByRole("button", { name: "Export", exact: true }),
       dialogTitle: "Protect Excel export",
       kind: "xlsx",
@@ -386,10 +406,12 @@ test.describe("Protected exports — desktop", () => {
     await app.login(USERS.nomvula.email);
     await app.sidebar("My Declarations");
     await page.getByPlaceholder("ID, Counterparty, Employee or Approver", { exact: true }).fill("NO-SUCH-GHE-999999");
+    await app.assertCurrentPage();
     await expect(page.getByRole("table").getByText("No declarations found", { exact: true })).toBeVisible();
 
     const summary = await downloadProtectedExport({
       page,
+      app,
       trigger: page.getByRole("button", { name: "Export Excel", exact: true }),
       dialogTitle: "Protect Excel export",
       kind: "xlsx",

@@ -41,6 +41,7 @@ async function reopenDraft(page: Page, app: AppPage, declaration: NewDeclaration
   const row = page.getByRole("table").getByRole("row").filter({ hasText: counterparty });
   await expect(row).toContainText("Draft");
   await row.getByRole("button", { name: "Edit", exact: true }).click();
+  await app.assertWholePage({ userName: USERS.nomvula.name, navigation: ["New Declaration", "My Declarations"], landmarks: ["New Declaration"] });
   await declaration.waitForDraftDescription(`Attachment evidence for ${counterparty}`);
 }
 
@@ -50,20 +51,25 @@ test.describe("Supporting-document browser flows", () => {
     const fileName = "evidence.txt";
     const contents = `GHE supporting evidence for ${counterparty}\n`;
     const { app, declaration } = await openGiftForm(page, counterparty);
+    const formContract = { userName: USERS.nomvula.name, navigation: ["New Declaration", "My Declarations"], landmarks: ["New Declaration"] };
+    await app.assertWholePage(formContract);
 
     await page.locator('input[type="file"]').setInputFiles({
       name: fileName,
       mimeType: "text/plain",
       buffer: Buffer.from(contents),
     });
+    await app.assertWholePage(formContract);
     await expect(page.getByText(fileName, { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Save Draft", exact: true }).click();
+    await app.assertWholePage(formContract);
     await expect(page.getByText("Draft saved.", { exact: true })).toBeVisible();
     await reopenDraft(page, app, declaration, counterparty);
 
     const downloadPromise = page.waitForEvent("download");
     await page.getByTitle(`Download ${fileName}`).click();
     const download = await downloadPromise;
+    await app.assertCurrentPage();
     expect(download.suggestedFilename()).toBe(fileName);
     const downloadPath = await download.path();
     expect(downloadPath).toBeTruthy();
@@ -82,18 +88,22 @@ test.describe("Supporting-document browser flows", () => {
 
     await app.login(USERS.nomvula.email);
     await app.sidebar("My Declarations");
+    await app.assertWholePage({ userName: USERS.nomvula.name, navigation: ["New Declaration", "My Declarations"], landmarks: ["My Declarations"] });
     await app.search(counterparty);
     const row = page.getByRole("table").getByRole("row").filter({ hasText: counterparty });
     await row.getByRole("button", { name: "Edit", exact: true }).click();
+    await app.assertWholePage(formContract);
     await declaration.waitForDraftDescription(`Attachment evidence for ${counterparty}`);
     await declaration.submit();
     const declarationId = await declaration.getId();
     expect(declarationId).toMatch(/^GHE-/);
     await page.getByRole("button", { name: "View Declaration", exact: true }).click();
+    await app.assertWholePage({ userName: USERS.nomvula.name, navigation: ["New Declaration", "My Declarations"], landmarks: ["Supporting Documents"] });
     await expect(page.getByRole("heading", { name: "Supporting Documents" })).toBeVisible();
 
     const popupPromise = context.waitForEvent("page");
     await page.getByRole("button", { name: "View", exact: true }).click();
+    await app.assertCurrentPage();
     const popup = await popupPromise;
     await popup.waitForLoadState("domcontentloaded");
     expect(popup.url()).toMatch(/^blob:/);
@@ -114,16 +124,20 @@ test.describe("Supporting-document browser flows", () => {
     const counterparty = uniqueFixture("E2E Attachment Delete Supplies");
     const removedFile = "remove-before-save.txt";
     const deletedFile = "delete-after-save.txt";
-    await openGiftForm(page, counterparty);
+    const { app } = await openGiftForm(page, counterparty);
     const input = page.locator('input[type="file"]');
 
     await input.setInputFiles({ name: removedFile, mimeType: "text/plain", buffer: Buffer.from("remove me") });
+    await app.assertWholePage({ userName: USERS.nomvula.name, navigation: ["New Declaration", "My Declarations"], landmarks: ["New Declaration"] });
     await expect(page.getByText(removedFile, { exact: true })).toBeVisible();
     await page.getByRole("button", { name: `Remove ${removedFile}`, exact: true }).click();
+    await app.assertWholePage({ userName: USERS.nomvula.name, navigation: ["New Declaration", "My Declarations"], landmarks: ["New Declaration"] });
     await expect(page.getByText(removedFile, { exact: true })).toHaveCount(0);
 
     await input.setInputFiles({ name: deletedFile, mimeType: "text/plain", buffer: Buffer.from("delete after save") });
+    await app.assertCurrentPage();
     await page.getByRole("button", { name: "Save Draft", exact: true }).click();
+    await app.assertWholePage({ userName: USERS.nomvula.name, navigation: ["New Declaration", "My Declarations"], landmarks: ["New Declaration"] });
     await expect(page.getByText("Draft saved.", { exact: true })).toBeVisible();
 
     const draft = await findDeclaration(page, counterparty);
@@ -138,7 +152,7 @@ test.describe("Supporting-document browser flows", () => {
 
   test("unsupported and oversized files are rejected before upload", async ({ page }) => {
     const counterparty = uniqueFixture("E2E Attachment Validation Supplies");
-    await openGiftForm(page, counterparty);
+    const { app } = await openGiftForm(page, counterparty);
     const input = page.locator('input[type="file"]');
 
     await input.setInputFiles({
@@ -146,6 +160,7 @@ test.describe("Supporting-document browser flows", () => {
       mimeType: "application/x-msdownload",
       buffer: Buffer.from("not allowed"),
     });
+    await app.assertCurrentPage();
     await expect(page.getByText("Unsupported file type", { exact: true })).toBeVisible();
     await expect(page.getByText("unsupported.exe is not an allowed file type.", { exact: false })).toBeVisible();
 
@@ -154,6 +169,7 @@ test.describe("Supporting-document browser flows", () => {
       mimeType: "text/plain",
       buffer: Buffer.alloc(10 * 1024 * 1024 + 1),
     });
+    await app.assertCurrentPage();
     await expect(page.getByText("File is too large", { exact: true })).toBeVisible();
     await expect(page.getByText("oversized.txt exceeds the 10 MB limit.", { exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: /Remove unsupported.exe|Remove oversized.txt/ })).toHaveCount(0);
@@ -165,7 +181,7 @@ test.describe("Supporting-document browser flows", () => {
 
   test("an upload failure keeps the draft without orphaned evidence", async ({ page }) => {
     const counterparty = uniqueFixture("E2E Attachment Failure Supplies");
-    await openGiftForm(page, counterparty);
+    const { app } = await openGiftForm(page, counterparty);
     await page.route("**/api/files/upload", (route) => route.fulfill({
       status: 500,
       contentType: "application/json",
@@ -176,7 +192,9 @@ test.describe("Supporting-document browser flows", () => {
       mimeType: "text/plain",
       buffer: Buffer.from("must not persist"),
     });
+    await app.assertCurrentPage();
     await page.getByRole("button", { name: "Save Draft", exact: true }).click();
+    await app.assertCurrentPage();
 
     await expect(page.getByText("Draft saved successfully", { exact: true })).toHaveCount(0);
     await expect(page.getByText("simulated upload failure", { exact: true }).first()).toBeVisible();

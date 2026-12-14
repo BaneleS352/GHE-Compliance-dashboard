@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 
 export const USERS = {
   nomvula:  { email: "nomvula@hb.co.za",  role: "teamMember", name: "Nomvula Dlamini" },
@@ -6,6 +6,148 @@ export const USERS = {
   lindiwe:  { email: "lindiwe@hb.co.za",  role: "approver",   name: "Lindiwe Zulu" },
   admin:    { email: "admin@hb.co.za",    role: "admin",      name: "Admin User" },
 };
+
+type WholePageComponent = { name: string; locator: Locator };
+type WholePageContract = { userName?: string; navigation: string[]; landmarks: string[]; components?: WholePageComponent[] };
+const wholePageContracts = new WeakMap<Page, WholePageContract>();
+
+function dashboardStateComponent(page: Page): WholePageComponent {
+  return {
+    name: "dashboard heading or loading state",
+    locator: page.getByRole("heading", { name: /Dashboard/, exact: false })
+      .or(page.getByText("Loading dashboard…", { exact: true }))
+      .or(page.getByRole("alert")),
+  };
+}
+
+function dashboardKpiComponents(page: Page, isAdmin: boolean): WholePageComponent[] {
+  const labels = isAdmin
+    ? ["Total Users", "Active Workflows", "Declarations", "Value Threshold"]
+    : ["Pending Queue", "Approved", "Returned", "Declined", "Total Value"];
+  return labels.map((label) => ({
+    name: `${label} KPI or dashboard loading/error state`,
+    locator: page.getByText(label, { exact: true })
+      .or(page.getByText("Loading dashboard…", { exact: true }))
+      .or(page.getByRole("alert")),
+  }));
+}
+
+function dashboardInsightsComponent(page: Page, isAdmin: boolean): WholePageComponent {
+  return {
+    name: isAdmin ? "admin tools panel or loading/error state" : "department insights panel or loading/error state",
+    locator: (isAdmin
+      ? page.getByRole("heading", { name: "Admin Tools", exact: true })
+      : page.getByRole("heading", { name: "Department Insights", exact: true }))
+      .or(page.getByText("Loading dashboard…", { exact: true }))
+      .or(page.getByRole("alert")),
+  };
+}
+
+function dashboardPanelComponents(page: Page, isAdmin: boolean): WholePageComponent[] {
+  const panels = isAdmin
+    ? ["System Overview"]
+    : ["Team Member Activity", "GHE Distribution", "Overdue 7+ Days"];
+  return panels.map((label) => ({
+    name: `${label} dashboard panel or dashboard loading/error state`,
+    locator: page.getByText(label, { exact: true })
+      .or(page.getByText("Loading dashboard…", { exact: true }))
+      .or(page.getByRole("alert")),
+  }));
+}
+
+function declarationFormComponents(page: Page): WholePageComponent[] {
+  const mobile = (page.viewportSize()?.width ?? 1280) < 768;
+  return [
+    ...(!mobile ? [{ name: "declaration section navigation", locator: page.getByRole("navigation", { name: "Declaration sections" }) }] : []),
+    { name: "team member details section", locator: page.getByRole("heading", { name: "Team Member Details", exact: true }) },
+    { name: "team member identity field", locator: page.getByLabel("Team Member Name", { exact: true }) },
+    { name: "team member code field", locator: page.getByLabel("Team Member Code", { exact: true }) },
+    { name: "company field", locator: page.getByLabel(/Company/) },
+    { name: "department field", locator: page.getByLabel(/Department/) },
+    { name: "position field", locator: page.getByLabel("Team Member Role/Position", { exact: true }) },
+    { name: "approving manager field", locator: page.getByLabel("Approving Manager Name", { exact: true }) },
+    { name: "declaration details section", locator: page.getByRole("heading", { name: "Declaration Details", exact: true }) },
+    { name: "received or given selector", locator: page.getByLabel("Did you receive or give a Gift, Hospitality or Entertainment?", { exact: true }) },
+    { name: "counterparty selector", locator: page.locator("#party-type") },
+    { name: "counterparty field", locator: page.getByLabel("Name of the Supplier, Customer, Team Member or Public Official", { exact: true }) },
+    { name: "contact person field", locator: page.getByLabel("Name of the person giving or receiving the GHE at the Supplier or Customer, or name of the Public Official", { exact: true }) },
+    { name: "contract negotiation selector", locator: page.getByLabel("Are we currently negotiating a contract with the Supplier or Customer?", { exact: true }) },
+    { name: "bidding process selector", locator: page.getByLabel("Is the Supplier or Potential Supplier involved in a bidding process with us?", { exact: true }) },
+    { name: "business relationship selector", locator: page.getByLabel("Is there an existing or imminent business relationship with the Supplier or Customer?", { exact: true }) },
+    { name: "GHE details section", locator: page.getByRole("heading", { name: "Gift, Hospitality or Entertainment Details", exact: true }) },
+    { name: "GHE category selector", locator: page.getByLabel("What category does the nature of the GHE fall into?", { exact: true }) },
+    { name: "GHE description field", locator: page.getByLabel("Please describe the nature of the GHE in detail", { exact: true }) },
+    { name: "occasion selector", locator: page.getByLabel("Reason/Occasion for the GHE", { exact: true }) },
+    { name: "GHE date field", locator: page.getByLabel("Date of GHE", { exact: true }) },
+    { name: "GHE value field", locator: page.getByLabel("Rand Value or Equivalent Rand Value (including VAT)", { exact: true }) },
+    { name: "supporting documents section", locator: page.getByRole("heading", { name: "Supporting Documents", exact: true }) },
+    { name: "supporting documents upload control", locator: page.getByRole("button", { name: "Choose supporting documents", exact: true }) },
+    { name: "declaration undertaking section", locator: page.getByRole("heading", { name: "Declaration & Undertaking", exact: true }) },
+    { name: "clear form action", locator: page.getByRole("button", { name: "Clear Form", exact: true }) },
+    { name: "save draft action", locator: page.getByRole("button", { name: "Save Draft", exact: true }) },
+    { name: "submit declaration action", locator: page.getByRole("button", { name: "Submit Declaration", exact: true }) },
+  ];
+}
+
+export async function assertWholePage(page: Page, expected: WholePageContract) {
+  // The declaration form also has a visible section-navigation <nav> on
+  // desktop. Select the navigation region that contains this role's first
+  // expected app destination so the page check cannot accidentally inspect
+  // the form's internal navigation instead of the app shell.
+  const visibleNav = page.locator("nav:visible")
+    .filter({ has: page.getByRole("button", { name: expected.navigation[0], exact: true }) })
+    .first();
+  await expect(page.getByRole("banner")).toBeVisible();
+  await expect(page.getByRole("main")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Sign out", exact: true })).toBeVisible();
+  if (expected.userName) {
+    const banner = page.getByRole("banner");
+    const fullName = banner.getByText(expected.userName, { exact: true });
+    if (await fullName.isVisible().catch(() => false)) {
+      await expect(fullName).toBeVisible();
+    } else {
+      const initials = expected.userName.split(" ").map((part) => part[0]).join("").slice(0, 2).toUpperCase();
+      await expect(banner.getByText(initials, { exact: true }), "signed-in identity initials missing from header").toBeVisible();
+    }
+  }
+  await expect(visibleNav).toBeVisible();
+  const actualNavigation = (await visibleNav.getByRole("button").allTextContents())
+    .map((label) => label.replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+  expect(actualNavigation, "visible navigation items should match the role contract").toEqual(expected.navigation);
+  for (const item of expected.navigation) {
+    await expect(visibleNav.getByRole("button", { name: item, exact: true }), `navigation item missing: ${item}`).toBeVisible();
+  }
+  for (const landmark of expected.landmarks) {
+    await expect.poll(async () => page.getByText(landmark, { exact: false }).evaluateAll((nodes) => nodes.some((node) => {
+      const element = node as HTMLElement;
+      const style = window.getComputedStyle(element);
+      return !element.closest("header, nav, aside")
+        && style.visibility !== "hidden"
+        && style.display !== "none"
+        && element.getClientRects().length > 0;
+    })), { message: `page landmark missing: ${landmark}` }).toBe(true);
+  }
+  for (const component of expected.components ?? []) {
+    await expect(component.locator, `page component missing: ${component.name}`).toBeVisible();
+  }
+  wholePageContracts.set(page, expected);
+}
+
+export async function assertCurrentWholePage(page: Page, landmarks?: string[]) {
+  const expected = wholePageContracts.get(page);
+  if (!expected) throw new Error("Whole-page contract has not been established for this browser page");
+  const contract = landmarks ? { ...expected, landmarks } : expected;
+  await assertWholePage(page, contract);
+}
+
+export async function assertSignedOutPage(page: Page) {
+  await expect(page.locator("body")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Welcome back!", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Sign in with Microsoft", exact: true })).toBeVisible();
+  await expect(page.locator("aside nav:visible, nav:visible")).toHaveCount(0);
+  await expect(page.getByRole("banner")).toHaveCount(0);
+}
 
 // Test identity minting (OpenID Phase 5 seam): the Playwright global setup
 // boots a throwaway JWKS provider; specs mint per-user RS256 tokens from it
@@ -46,6 +188,26 @@ export async function login(page: Page, email: string) {
   // latches onto the first DOM match (the hidden desktop nav on mobile)
   // and times out even though the mobile nav is showing.
   await waitForSidebar(page);
+  const navigation = user?.role === "admin"
+    ? ["Dashboard", "Approval Queue", "Users", "Workflows", "Config", "Reports", "Approval Options"]
+    : user?.role === "approver"
+      ? ["Dashboard", "New Declaration", "Approval Queue", "All Declarations", "Reports"]
+      : ["New Declaration", "My Declarations"];
+  const isTeamMember = user?.role === "teamMember";
+  const landingComponents = !isTeamMember
+    ? [
+      dashboardStateComponent(page),
+      ...dashboardKpiComponents(page, user?.role === "admin"),
+      dashboardInsightsComponent(page, user?.role === "admin"),
+      ...dashboardPanelComponents(page, user?.role === "admin"),
+    ]
+    : declarationFormComponents(page);
+  await assertWholePage(page, {
+    userName: user?.name ?? email,
+    navigation,
+    landmarks: isTeamMember ? ["New Declaration"] : [],
+    components: landingComponents,
+  });
 }
 
 /**
@@ -111,19 +273,229 @@ async function pageState(page: Page) {
   }));
 }
 
-export async function clickSidebar(page: Page, label: string) {
+async function clickSidebar(page: Page, label: string) {
   await page.locator(`aside nav button:has-text("${label}"):visible, nav button:has-text("${label}"):visible`).first().click();
 }
 
 export class AppPage {
+  private userName?: string;
+  private navigation: string[] = [];
+  private landmarks: string[] = [];
+
   constructor(public page: Page) {}
+
+  async assertCurrentPage() {
+    await this.assertWholePage({ userName: this.userName, navigation: this.navigation, landmarks: this.landmarks, components: this.components });
+  }
+
+  /** Assert the signed-in shell and the page-specific landmarks after an interaction. */
+  async assertWholePage(expected: WholePageContract) {
+    this.userName = expected.userName;
+    this.navigation = expected.navigation;
+    this.landmarks = expected.landmarks;
+    this.components = expected.components ?? this.componentsForContract(expected.landmarks) ?? this.components;
+    await assertWholePage(this.page, { ...expected, components: this.components });
+  }
 
   async login(email: string) {
     await login(this.page, email);
+    const user = Object.values(USERS).find((candidate) => candidate.email === email);
+    if (!user) throw new Error(`No E2E navigation contract for ${email}`);
+    this.userName = user.name;
+    this.navigation = user.role === "admin"
+      ? ["Dashboard", "Approval Queue", "Users", "Workflows", "Config", "Reports", "Approval Options"]
+      : user.role === "approver"
+        ? ["Dashboard", "New Declaration", "Approval Queue", "All Declarations", "Reports"]
+        : ["New Declaration", "My Declarations"];
+    this.landmarks = [user.role === "teamMember" ? "New Declaration" : "Dashboard"];
+    this.components = user.role === "teamMember" ? this.componentsFor("New Declaration") : this.componentsFor("Dashboard");
+    if (user.role !== "teamMember") this.landmarks = [];
+    await this.assertCurrentPage();
   }
 
   async sidebar(label: string) {
     await clickSidebar(this.page, label);
+    const screenLandmark: Record<string, string> = {
+      Dashboard: "Dashboard",
+      "New Declaration": "New Declaration",
+      "My Declarations": "My Declarations",
+      "All Declarations": "All Declarations",
+      "Approval Queue": "Approval Queue",
+      Reports: "Reports",
+      Users: "User Management",
+      Workflows: "Approval Workflows",
+      Config: "Configuration",
+      "Approval Options": "Approval Options",
+    };
+    this.landmarks = label === "Approval Queue" || label === "Dashboard" ? [] : [screenLandmark[label] ?? label];
+    this.components = this.componentsFor(label);
+    await this.assertCurrentPage();
+  }
+
+  private components: WholePageComponent[] = [];
+
+  private componentsFor(label: string): WholePageComponent[] {
+    const page = this.page;
+    const pages: Record<string, WholePageComponent[]> = {
+      Dashboard: [
+        dashboardStateComponent(page),
+        ...dashboardKpiComponents(page, this.navigation.includes("Users")),
+        dashboardInsightsComponent(page, this.navigation.includes("Users")),
+        ...dashboardPanelComponents(page, this.navigation.includes("Users")),
+      ],
+      "New Declaration": declarationFormComponents(page),
+      "My Declarations": [
+        { name: "declaration list page heading", locator: page.getByRole("heading", { name: /^(My|All) Declarations$/, exact: false }) },
+        { name: "clear declaration filters action", locator: page.getByRole("button", { name: "Clear Filters", exact: true }) },
+        { name: "declaration Excel export action", locator: page.getByRole("button", { name: "Export Excel", exact: true }) },
+        { name: "declaration total value KPI", locator: page.getByText("Total Value", { exact: true }) },
+        { name: "pending declaration KPI", locator: page.getByText("Pending", { exact: true }) },
+        { name: "approved declaration KPI", locator: page.getByText("Approved", { exact: true }) },
+        { name: "returned declaration KPI", locator: page.getByText("Returned", { exact: true }) },
+        { name: "declined declaration KPI", locator: page.getByText("Declined", { exact: true }) },
+        { name: "declaration search, loading, or error state", locator: page.locator('main input[placeholder*="ID,"]')
+          .or(page.getByText("Loading declarations…", { exact: true }))
+          .or(page.getByText(/Failed to load data:/)) },
+        { name: "declaration type filter", locator: page.locator("main select").nth(0) },
+        { name: "declaration status filter", locator: page.locator("main select").nth(1) },
+        { name: "declaration start date filter", locator: page.locator('main input[type="date"]').nth(0) },
+        { name: "declaration end date filter", locator: page.locator('main input[type="date"]').nth(1) },
+        { name: "declaration table, card, loading, or error state", locator: page.locator('main table:visible, main [class~="md:hidden"]:visible')
+          .or(page.getByText("Loading declarations…", { exact: true }))
+          .or(page.getByText(/Failed to load data:/)) },
+      ],
+      "All Declarations": [
+        { name: "declaration list page heading", locator: page.getByRole("heading", { name: /^(My|All) Declarations$/, exact: false }) },
+        { name: "clear declaration filters action", locator: page.getByRole("button", { name: "Clear Filters", exact: true }) },
+        { name: "declaration Excel export action", locator: page.getByRole("button", { name: "Export Excel", exact: true }) },
+        { name: "declaration total value KPI", locator: page.getByText("Total Value", { exact: true }) },
+        { name: "pending declaration KPI", locator: page.getByText("Pending", { exact: true }) },
+        { name: "approved declaration KPI", locator: page.getByText("Approved", { exact: true }) },
+        { name: "returned declaration KPI", locator: page.getByText("Returned", { exact: true }) },
+        { name: "declined declaration KPI", locator: page.getByText("Declined", { exact: true }) },
+        { name: "declaration search, loading, or error state", locator: page.locator('main input[placeholder*="ID,"]')
+          .or(page.getByText("Loading declarations…", { exact: true }))
+          .or(page.getByText(/Failed to load data:/)) },
+        { name: "declaration type filter", locator: page.locator("main select").nth(0) },
+        { name: "declaration status filter", locator: page.locator("main select").nth(1) },
+        { name: "employee filter", locator: page.locator("main select").nth(2) },
+        { name: "declaration start date filter", locator: page.locator('main input[type="date"]').nth(0) },
+        { name: "declaration end date filter", locator: page.locator('main input[type="date"]').nth(1) },
+        { name: "declaration table, card, loading, or error state", locator: page.locator('main table:visible, main [class~="md:hidden"]:visible')
+          .or(page.getByText("Loading declarations…", { exact: true }))
+          .or(page.getByText(/Failed to load data:/)) },
+      ],
+      "Approval Queue": [
+        { name: "approval queue heading", locator: page.getByRole("heading", { name: "Approval Queue", exact: true }) },
+        { name: "clear queue filters action", locator: page.getByRole("button", { name: "Clear Filters", exact: true }) },
+        { name: "queue Excel export action", locator: page.getByRole("button", { name: "Export Excel", exact: true }) },
+        { name: "queue filters, loading, or error state", locator: page.locator('main input[placeholder="ID, Employee or Counterparty"]')
+          .or(page.getByText("Loading queue…", { exact: true }))
+          .or(page.getByText(/Failed to load queue:/)) },
+        { name: "queue department filter", locator: page.locator("main select").nth(0) },
+        { name: "queue employee filter", locator: page.locator("main select").nth(1) },
+        { name: "queue status filter", locator: page.locator("main select").nth(2) },
+        { name: "queue priority filter", locator: page.locator("main select").nth(3) },
+        { name: "overdue queue toggle", locator: page.getByRole("button", { name: /^(Overdue only|Overdue: On)$/ }) },
+        { name: "queue table, card, loading, or error state", locator: page.locator('main table:visible, main [class~="md:hidden"]:visible')
+          .or(page.getByText("Loading queue…", { exact: true }))
+          .or(page.getByText(/Failed to load queue:/)) },
+      ],
+      Reports: [
+        { name: "operational reports heading", locator: page.getByRole("heading", { name: "Operational Management Reports", exact: true }) },
+        { name: "high-value report selector", locator: page.getByRole("button", { name: "High-Value Gifts Report", exact: true }) },
+        { name: "counterparty report selector", locator: page.getByRole("button", { name: "Counterparty Concentration Report", exact: true }) },
+        { name: "report start date filter", locator: page.getByLabel("Start Date", { exact: true }) },
+        { name: "report end date filter", locator: page.getByLabel("End Date", { exact: true }) },
+        { name: "report department filter", locator: page.getByLabel("Department", { exact: true }) },
+        { name: "report status filter", locator: page.getByLabel("Status", { exact: true }) },
+        { name: "generate report action", locator: page.getByRole("button", { name: /^(Generate Report|Generating\.\.\.)$/ }) },
+        { name: "status breakdown report", locator: page.getByRole("heading", { name: "Status Breakdown", exact: true }) },
+        { name: "approval SLA report", locator: page.getByRole("heading", { name: "Approval SLA", exact: true }) },
+        { name: "Excel report export action", locator: page.getByRole("button", { name: "Export Excel", exact: true }) },
+        { name: "PDF report export action", locator: page.getByRole("button", { name: "Export PDF", exact: true }) },
+      ],
+      Users: [
+        { name: "user management heading", locator: page.getByRole("heading", { name: "User Management", exact: true }) },
+        { name: "add user action", locator: page.getByRole("button", { name: "Add User", exact: true }) },
+        { name: "user search filter", locator: page.getByPlaceholder("Search by name, email, or ID...", { exact: true }) },
+        { name: "user role filter", locator: page.locator("main select").first() },
+        { name: "user table or mobile user cards", locator: page.locator('main table:visible, main [class~="md:hidden"]:visible') },
+      ],
+      Workflows: [
+        { name: "approval workflows heading", locator: page.getByRole("heading", { name: "Approval Workflows", exact: true }) },
+        { name: "new workflow action", locator: page.getByRole("button", { name: "New Workflow", exact: true }) },
+        { name: "workflow rule list or error state", locator: page.locator('main [role="region"], main [role="alert"]').first() },
+      ],
+      Config: [
+        { name: "configuration save action", locator: page.getByRole("button", { name: "Save Changes", exact: true }) },
+        { name: "compliance thresholds section", locator: page.getByRole("heading", { name: "Compliance Thresholds", exact: true }) },
+        { name: "high value threshold setting", locator: page.getByLabel("High Value Declaration Threshold (ZAR)", { exact: true }) },
+        { name: "medium priority threshold setting", locator: page.getByLabel("Medium Priority Threshold (ZAR)", { exact: true }) },
+        { name: "maximum declaration value setting", locator: page.getByLabel("Maximum Value (ZAR)", { exact: true }) },
+        { name: "SLA escalation setting", locator: page.getByLabel("SLA Escalation Time (Days)", { exact: true }) },
+        { name: "counterparty declaration limit setting", locator: page.getByLabel("Max Declarations per Counterparty (Annual)", { exact: true }) },
+        { name: "organization name field", locator: page.getByLabel("Organization name", { exact: true }) },
+        { name: "organization short code field", locator: page.getByLabel("Organization short code", { exact: true }) },
+        { name: "add organization action", locator: page.getByRole("button", { name: "Add", exact: true }) },
+        { name: "email notification templates section", locator: page.getByRole("heading", { name: "Email Notification Templates", exact: true }) },
+        { name: "organizations section", locator: page.getByRole("heading", { name: "Organizations", exact: true }) },
+      ],
+      "Approval Options": [
+        { name: "approval options configuration heading", locator: page.getByRole("heading", { name: "Approval Options Configuration", exact: true }) },
+        { name: "approval decisions section", locator: page.getByRole("heading", { name: "Approval Decisions", exact: true }) },
+        { name: "add approval option action", locator: page.getByRole("button", { name: "Add", exact: true }) },
+        { name: "approval options table or mobile cards", locator: page.locator('main table:visible, main [class~="md:hidden"]:visible') },
+      ],
+    };
+    const components = pages[label] ?? [];
+    const stateFallback = label === "Approval Queue"
+      ? page.getByText("Loading queue…", { exact: true }).or(page.getByText(/Failed to load queue:/))
+      : label === "My Declarations" || label === "All Declarations"
+        ? page.getByText("Loading declarations…", { exact: true }).or(page.getByText(/Failed to load data:/))
+        : null;
+    return stateFallback
+      ? components.map((component) => ({ ...component, locator: component.locator.or(stateFallback) }))
+      : components;
+  }
+
+  private componentsForContract(landmarks: string[]): WholePageComponent[] | undefined {
+    const includes = (text: string) => landmarks.some((landmark) => landmark.toLowerCase().includes(text.toLowerCase()));
+    if (includes("New Declaration")) return this.componentsFor("New Declaration");
+    if (includes("My Declarations")) return this.componentsFor("My Declarations");
+    if (includes("All Declarations")) return this.componentsFor("All Declarations");
+    if (includes("Approval Queue")) return this.componentsFor("Approval Queue");
+    if (includes("Dashboard")) return this.componentsFor("Dashboard");
+    if (includes("Operational Management Reports") || includes("Reports")) return this.componentsFor("Reports");
+    if (includes("User Management")) return this.componentsFor("Users");
+    if (includes("Approval Workflows")) return this.componentsFor("Workflows");
+    if (includes("System Configuration") || includes("Configuration")) return this.componentsFor("Config");
+    if (includes("Approval Options")) return this.componentsFor("Approval Options");
+    if (includes("Change history could not be loaded")) return [
+      { name: "declaration detail back action", locator: this.page.getByRole("button", { name: "Back", exact: true }) },
+      { name: "declaration details component", locator: this.page.getByRole("heading", { name: "Declaration Details", exact: true }) },
+      { name: "change history error message", locator: this.page.getByText(/Change history could not be loaded/) },
+    ];
+    if (includes("Change History")) return [
+      { name: "declaration detail back action", locator: this.page.getByRole("button", { name: "Back", exact: true }) },
+      ...(includes("Approval Workflow") ? [{ name: "approval workflow timeline", locator: this.page.getByRole("heading", { name: "Approval Workflow", exact: true }) }] : []),
+      { name: "declaration details component", locator: this.page.getByRole("heading", { name: "Declaration Details", exact: true }) },
+      { name: "change history component", locator: this.page.getByRole("heading", { name: "Change History" }) },
+    ];
+    if (includes("Supporting Documents")) return [
+      { name: "declaration detail back action", locator: this.page.getByRole("button", { name: "Back", exact: true }) },
+      { name: "approval workflow timeline", locator: this.page.getByRole("heading", { name: "Approval Workflow", exact: true }) },
+      { name: "declaration details component", locator: this.page.getByRole("heading", { name: "Declaration Details", exact: true }) },
+      { name: "change history component", locator: this.page.getByRole("heading", { name: "Change History" }) },
+      { name: "supporting documents component", locator: this.page.getByRole("heading", { name: "Supporting Documents", exact: true }) },
+    ];
+    if (includes("Approval Workflow")) return [
+      { name: "approval detail back action", locator: this.page.getByRole("button", { name: "Back", exact: true }) },
+      { name: "approval workflow timeline", locator: this.page.getByRole("heading", { name: "Approval Workflow", exact: true }) },
+      { name: "declaration details component", locator: this.page.getByRole("heading", { name: "Declaration Details", exact: true }) },
+      { name: "change history component", locator: this.page.getByRole("heading", { name: "Change History" }) },
+    ];
+    return undefined;
   }
 
   async search(id: string) {
@@ -137,17 +509,24 @@ export class AppPage {
     }
     await input.first().fill(id);
     await this.page.waitForTimeout(400);
+    await this.assertCurrentPage();
   }
 
   async clickReviewFor(id: string) {
     await this.search(id);
     const row = this.page.getByRole("row").filter({ hasText: id }).first();
     await row.getByRole("button", { name: "Review", exact: true }).click();
+    this.landmarks = ["Approval Workflow"];
+    this.components = this.componentsForContract(this.landmarks) ?? [];
+    await this.assertCurrentPage();
   }
 
   async clickEditResubmitFor(id: string) {
     await this.search(id);
     await this.page.locator(`table tr:has(td:has-text("${id}")) button:has-text('Edit & Resubmit')`).first().click();
+    this.landmarks = ["New Declaration"];
+    this.components = this.componentsForContract(this.landmarks) ?? [];
+    await this.assertCurrentPage();
   }
 
   async pickDecision(label: string) {
@@ -156,11 +535,13 @@ export class AppPage {
       .first()
       .click();
     await this.page.waitForTimeout(300);
+    await this.assertCurrentPage();
   }
 
   async submitDecision() {
     await this.page.click('button:has-text("Submit Decision")');
     await this.page.getByText("Decision submitted").waitFor({ timeout: 10000 });
+    await this.assertCurrentPage();
   }
 
   async verifyStatus(declarationId: string, status: string) {
@@ -169,19 +550,32 @@ export class AppPage {
     await this.search(declarationId);
     await expect(this.page.locator(`table td:has-text("${declarationId}")`).first()).toBeVisible({ timeout: 10000 });
     await expect(this.page.locator(`table td span:has-text("${status}")`).first()).toBeVisible({ timeout: 10000 });
+    await this.assertCurrentPage();
   }
 
   async assertVisible(selector: string, timeout: number | { timeout: number } = 10000) {
     const ms = typeof timeout === "number" ? timeout : timeout.timeout;
     await expect(this.page.locator(selector)).toBeVisible({ timeout: ms });
+    await this.assertCurrentPage();
   }
 }
 
 export class NewDeclarationPage {
   constructor(public page: Page) {}
 
+  private async assertPage(landmarks?: string[]) {
+    const contract = wholePageContracts.get(this.page);
+    if (!contract) throw new Error("Whole-page contract has not been established for this browser page");
+    await assertWholePage(this.page, {
+      ...contract,
+      landmarks: landmarks ?? contract.landmarks,
+      components: declarationFormComponents(this.page),
+    });
+  }
+
   async open() {
     await this.page.getByRole("button", { name: "New Declaration", exact: true }).first().click();
+    await this.assertPage(["New Declaration"]);
   }
 
   /** Fill the common, valid low-value gift path without submitting it. */
@@ -206,11 +600,13 @@ export class NewDeclarationPage {
     // intentionally "Approving Manager Name".
     await expect(this.page.getByLabel("Team Member Name", { exact: true })).toHaveValue(teamMember, { timeout: 10000 });
     await expect(this.page.getByLabel("Approving Manager Name", { exact: true })).toHaveValue(manager, { timeout: 10000 });
+    await this.assertPage(["New Declaration"]);
   }
 
   async receivedGiven(option: string) {
     await this.page.getByLabel("Did you receive or give a Gift, Hospitality or Entertainment?", { exact: true }).click();
     await this.page.getByRole("option", { name: option, exact: true }).click();
+    await this.assertPage(["New Declaration"]);
   }
 
   async select(label: string, option: string) {
@@ -218,37 +614,45 @@ export class NewDeclarationPage {
     await this.page.getByLabel(label, { exact: false }).click();
     await this.page.getByRole("option", { name: option, exact: true }).click();
     await this.page.waitForTimeout(150);
+    await this.assertPage(["New Declaration"]);
   }
 
   async fill(label: string, value: string) {
     await this.page.getByLabel(label, { exact: false }).fill(value);
+    await this.assertPage(["New Declaration"]);
   }
 
   async textarea(value: string) {
     await this.page.locator("textarea").fill(value);
+    await this.assertPage(["New Declaration"]);
   }
 
   async substantiation(value: string) {
     await this.page.locator('textarea[placeholder*="Substantiation"]').fill(value);
+    await this.assertPage(["New Declaration"]);
   }
 
   async date(value: string) {
     await this.page.locator('input[type="date"]').fill(value);
+    await this.assertPage(["New Declaration"]);
   }
 
   async number(label: string, value: string) {
     await this.page.getByLabel(label, { exact: false }).fill(value);
+    await this.assertPage(["New Declaration"]);
   }
 
   async submit() {
     await this.page.click('button:has-text("Submit Declaration")');
     await this.page.getByText("Declaration Submitted").waitFor({ timeout: 15000 });
+    await this.assertPage(["Declaration Submitted"]);
   }
 
   /** Draft-edit flows populate the form asynchronously — wait for the saved
       description before submitting so validation sees draft values. */
   async waitForDraftDescription(text: string) {
     await expect(this.page.locator("textarea").first()).toHaveValue(new RegExp(text), { timeout: 10000 });
+    await this.assertPage(["New Declaration"]);
   }
 
   async getId(): Promise<string> {
@@ -261,6 +665,7 @@ export class NewDeclarationPage {
     const visible = await btn.waitFor({ state: "visible", timeout: 3000 }).then(() => true).catch(() => false);
     if (visible) {
       await btn.click();
+      await this.assertPage(["New Declaration"]);
     }
   }
 }

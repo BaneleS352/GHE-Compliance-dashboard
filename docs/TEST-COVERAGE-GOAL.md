@@ -1,7 +1,7 @@
 # Test Coverage Completion Goal
 
 **Status:** Active — automated implementation gates are complete; external acceptance remains pending
-**Last updated:** 2026-12-08  
+**Last updated:** 2026-12-14
 **Scope:** Browser, frontend unit, backend API/PostgreSQL/Azurite, CI, staging, deployment, accessibility, and operational acceptance.
 
 ## Purpose
@@ -36,6 +36,26 @@ implementation evidence and links here for remaining coverage work.
 - Approval queue filters, authoritative totals, and refresh after a decision.
 - Basic dashboard/report smoke checks and one protected Excel download.
 - Mobile navigation, declaration-card search, and partial-draft continuation.
+- The reusable whole-page assertion checks the shared shell, identity, exact
+  role-specific navigation, and landing screen through the common login helper;
+  page contracts also check declaration form sections and controls, list KPIs,
+  filters, actions and responsive rows/cards, queue filters/actions, report
+  selectors/filters/exports, all dashboard KPIs and insight panels, and admin
+  configuration, user, workflow, and approval-option controls.
+  Shared visibility assertions also recheck the active whole-page contract, and
+  the page-specific form, decision, export, auth, error-recovery, and mobile
+  helpers assert after their meaningful UI transitions. The current Playwright
+  inventory discovers 77 tests across all 13 specs. A source-level AST audit
+  found a page contract in every test and checked 167 direct test interactions
+  plus 25 shared-helper interactions; the static audit found no unchecked
+  action gap. It also verifies interaction helpers contain a whole-page
+  assertion rather than trusting their names. `npm run quality` enforces those
+  checks in CI. Frontend typecheck and test discovery pass (77 tests in 13
+  specs). A full browser run
+  has not yet verified the runtime behavior of these checkpoints. Local browser
+  prerequisites are unavailable in the current shell: no E2E PostgreSQL URL,
+  Azurite connection string, or SMTP test certificate/key are configured; the
+  Docker CLI is installed but its daemon is not running.
 
 ### Implemented and verified — 2026-11-27 checkpoint
 
@@ -104,6 +124,14 @@ baseline, not permanent guarantees.
 7. CI runs isolated, deterministic database gates and retains release evidence.
 8. Staging and production-built acceptance prove the external identity and
    deployment boundaries that local tests cannot simulate.
+9. Critical UI actions also verify the whole page remains intact: expected
+   navigation items, shell components, and page-specific landmarks are still
+   present after each action, alongside the action's business outcome.
+10. Every Playwright browser test applies whole-page integrity checks at its
+    relevant starting state and after each meaningful UI action. The check
+    covers role-specific navigation, shared shell, and the current page state;
+    intentional transitions such as loading, dialogs, detail views, errors,
+    sign-out, and unauthenticated screens have explicit expected contracts.
 
 ## Priorities
 
@@ -111,7 +139,8 @@ baseline, not permanent guarantees.
 - **P1 — Critical behavior:** data integrity, authorization, files, exports, and
   core user journeys.
 - **P2 — Journey depth and resilience:** mobile parity, administration,
-  reporting, error recovery, and operational behavior.
+  reporting, whole-page integrity checks throughout browser journeys, error
+  recovery, and operational behavior.
 - **P3 — Assurance:** accessibility, telemetry, evidence retention, and broader
   environment coverage.
 
@@ -304,6 +333,13 @@ in the approved CI artifact location or release record.
 - Prefer self-contained fixtures with unique names/emails/counterparties.
 - Do not mutate shared seeded declarations in new tests.
 - Assert business outcomes and persisted state, not only headings or visibility.
+- Every Playwright browser test must assert whole-page integrity at its initial
+  state and after each meaningful UI action: signed-in header and identity,
+  exact role-specific navigation items, usable main content, and
+  page-specific components. Unauthenticated and signed-out tests must assert
+  their expected shell and navigation absence. Keep intentional loading,
+  empty, modal, detail, and error states explicit in each screen's contract.
+  Track rollout by spec and test until none remain uncovered.
 - Use accessible roles, labels, and public UI contracts for locators.
 - Release evidence uses `--retries=0`; retries may assist local diagnosis but do
   not prove stability.
@@ -325,6 +361,12 @@ This goal is complete when:
 7. Remaining P2/P3 limitations have explicit risk acceptance, owners, and dates.
 8. This document, the codebase audit, and the frontend remediation plan agree on
    current status and remaining externally blocked work.
+9. Critical browser journeys apply whole-page integrity assertions at key
+   checkpoints, so missing navigation, shell items, or page components are
+   caught while actions execute.
+10. Every Playwright browser test has whole-page integrity assertions at the
+    start and throughout meaningful actions, with no uncovered tests in the
+    Playwright inventory.
 
 ## Next Move
 
@@ -337,3 +379,8 @@ This goal is complete when:
    advisories before production sign-off.
 5. Attach CI reports, commit SHA, migration version, environment, and dated
    results to the release record.
+6. Run the full Playwright suite with the required PostgreSQL, Azurite, and SMTP
+   fixture prerequisites; review failures and audit each discovered test for
+   whole-page assertions at its initial state and meaningful action
+   checkpoints. Keep this goal active until the full inventory passes and no
+   uncovered browser tests remain.

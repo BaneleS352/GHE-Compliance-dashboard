@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { AppPage, NewDeclarationPage, USERS, apiGet, apiRequest, login, sessionToken, uniqueFixture } from "./common-helpers";
+import { AppPage, NewDeclarationPage, USERS, apiGet, apiRequest, assertWholePage, assertCurrentWholePage, login, sessionToken, uniqueFixture } from "./common-helpers";
 
 interface DeclarationApi {
   id: string;
@@ -44,6 +44,7 @@ test.describe("Adversarial flows – desktop", () => {
     await login(page, USERS.nomvula.email);
     const own = await apiRequest<DeclarationApi>(page, "/api/declarations/GHE-2025-0011");
     const foreignOwner = await apiRequest<{ error: string }>(page, "/api/declarations/GHE-NPN-0001");
+    await assertCurrentWholePage(page);
     expect(own.status).toBe(200);
     // A team member is owner-restricted before any organization check.
     expect(foreignOwner.status).toBe(403);
@@ -57,6 +58,7 @@ test.describe("Adversarial flows – desktop", () => {
 
     const foreignDraftDelete = await apiRequest<{ error: string }>(
       page, "/api/declarations/GHE-2024-0040", { method: "DELETE" });
+    await assertCurrentWholePage(page);
     expect(foreignDraftDelete.status).toBe(403);
     expect(foreignDraftDelete.body.error).toBe("Cannot delete another user's declaration");
   });
@@ -74,6 +76,7 @@ test.describe("Adversarial flows – desktop", () => {
 
     const audit = await apiGet<AuditEventApi[]>(page, `/api/declarations/${id}/audit`);
     const instance = await apiGet<WorkflowInstanceApi>(page, `/api/workflows/instances/${id}`);
+    await assertCurrentWholePage(page);
     expect(edit.status).toBe(400);
     expect(edit.body.error).toBe("Only drafts or returned declarations can be edited");
     expect(deleteAttempt.status).toBe(400);
@@ -98,12 +101,14 @@ test.describe("Adversarial flows – desktop", () => {
       }).then((response) => response.status);
       return Promise.all([approve(), approve()]);
     }, { declarationId: id, bearer: token });
+    await assertWholePage(page, { userName: USERS.sipho.name, navigation: ["Dashboard", "New Declaration", "Approval Queue", "All Declarations", "Reports"], landmarks: ["Dashboard"] });
 
     expect(statuses.filter((status) => status === 200)).toHaveLength(1);
     expect(statuses.filter((status) => status !== 200)).toHaveLength(1);
     expect(statuses.every((status) => status === 200 || [401, 403, 409].includes(status))).toBe(true);
 
     const instance = await apiGet<WorkflowInstanceApi>(page, `/api/workflows/instances/${id}`);
+    await assertCurrentWholePage(page);
     expect(instance.steps.filter((step) => step.status === "approved")).toHaveLength(1);
   });
 
@@ -134,15 +139,20 @@ test.describe("Adversarial flows – desktop", () => {
     // Clear the formatted value first and type like a user, then read it back.
     const valueInput = page.locator("#value");
     await valueInput.click();
+    await app.assertCurrentPage();
     await valueInput.press("ControlOrMeta+a");
+    await app.assertCurrentPage();
     await valueInput.press("Delete");
+    await app.assertCurrentPage();
     await valueInput.pressSequentially("1500", { delay: 30 });
+    await app.assertCurrentPage();
     const valueAfterTyping = await valueInput.inputValue();
     expect(valueAfterTyping, `value field after typing: ${valueAfterTyping}`).toMatch(/^1[\s.,]*500/);
     await declaration.substantiation("Higher-value substantiation for the escalation journey");
     const pageErrors: string[] = [];
     page.on("pageerror", (error) => pageErrors.push(error.message));
     await page.click('button:has-text("Submit Declaration")');
+    await app.assertCurrentPage();
     // Capture whichever outcome appears first so a failure reports the real
     // message instead of a bare timeout.
     const success = page.getByText("Declaration Submitted");
@@ -174,6 +184,7 @@ test.describe("Adversarial flows – desktop", () => {
         `toasts=${JSON.stringify(await toast.allInnerTexts())} ` +
         `pageErrors=${JSON.stringify(pageErrors)}`);
     }
+    await app.assertWholePage({ userName: USERS.nomvula.name, navigation: ["New Declaration", "My Declarations"], landmarks: ["Declaration Submitted"] });
     await declaration.closeModal();
 
     const instance = await apiGet<WorkflowInstanceApi>(page, `/api/workflows/instances/${id}`);
@@ -194,6 +205,7 @@ test.describe("Adversarial flows – desktop", () => {
     await declaration.submit();
     const id = await declaration.getId();
     await page.getByRole("button", { name: "View Declaration", exact: true }).click();
+    await assertWholePage(page, { userName: USERS.nomvula.name, navigation: ["New Declaration", "My Declarations"], landmarks: ["Approval Workflow"] });
 
     const injected = await page.evaluate(() => ({
       flag: (window as unknown as { __xss?: number }).__xss ?? null,
@@ -214,6 +226,7 @@ test.describe("Adversarial flows – desktop", () => {
       page, "/api/reports/list?startDate=2026-07-16&endDate=2026-07-15");
     const invalid = await apiRequest<{ error: string }>(
       page, "/api/reports/list?startDate=not-a-date");
+    await assertCurrentWholePage(page);
 
     expect(reversed.status).toBe(400);
     expect(reversed.body.error).toBe("Report startDate must not be later than endDate.");
@@ -227,6 +240,7 @@ test.describe("Adversarial flows – desktop", () => {
       page, "/api/declarations/GHE-2025-0011/status", { method: "PATCH", body: { status: "Draft" } });
     const toPending = await apiRequest<{ error: string }>(
       page, "/api/declarations/GHE-2024-0040/status", { method: "PATCH", body: { status: "Pending" } });
+    await assertCurrentWholePage(page);
 
     expect(toDraft.status).toBe(400);
     expect(toDraft.body.error).toContain("Cannot reset a declaration with workflow history to Draft");
@@ -239,6 +253,7 @@ test.describe("Adversarial flows – desktop", () => {
     const huge = await apiGet<DeclarationApi[]>(page, "/api/declarations?limit=1000&offset=-5");
     const hostile = await apiGet<DeclarationApi[]>(
       page, `/api/declarations?search=${encodeURIComponent("%_' OR 1=1 --")}`);
+    await assertCurrentWholePage(page);
     expect(huge.length).toBeLessThanOrEqual(100);
     expect(Array.isArray(hostile)).toBe(true);
   });

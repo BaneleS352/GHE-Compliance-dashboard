@@ -23,6 +23,8 @@ test.describe("Declaration form interactions", () => {
 
     await app.login(USERS.nomvula.email);
     await app.sidebar("New Declaration");
+    const pageContract = { userName: USERS.nomvula.name, navigation: ["New Declaration", "My Declarations"], landmarks: ["New Declaration"] };
+    await app.assertWholePage(pageContract);
     await declaration.autoFilled(USERS.nomvula.name, USERS.sipho.name);
     await declaration.completeLowValueGift(counterparty, `High value gift from ${counterparty}`, "1500");
 
@@ -30,6 +32,7 @@ test.describe("Declaration form interactions", () => {
     await expect(substantiation).toBeVisible();
 
     await page.getByRole("button", { name: "Submit Declaration", exact: true }).click();
+    await app.assertWholePage(pageContract);
     await expect(substantiation).toHaveClass(/border-red-400/);
     await expect(page.getByRole("heading", { name: "Declaration Submitted!" })).toHaveCount(0);
     expect(declarationPosts).toHaveLength(0);
@@ -39,16 +42,19 @@ test.describe("Declaration form interactions", () => {
 
     await declaration.substantiation(`Approved business rationale for ${counterparty}`);
     await declaration.submit();
+    await app.assertWholePage({ ...pageContract, landmarks: ["Declaration Submitted!"] });
     expect(declarationPosts).toHaveLength(1);
     const id = await declaration.getId();
     expect(id).toMatch(/^GHE-/);
 
     // The read-only submitted view exposes a Back button that returns to a fresh form.
     await page.getByRole("button", { name: "View Declaration", exact: true }).click();
+    await app.assertWholePage({ ...pageContract, landmarks: ["Change History"] });
     await expect(page.getByRole("heading", { name: "Change History" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Submit Decision", exact: true })).toHaveCount(0);
 
     await page.getByRole("button", { name: "Back", exact: true }).click();
+    await app.assertWholePage(pageContract);
     await expect(page.getByRole("heading", { name: "New Declaration", exact: true })).toBeVisible();
     await expect(page.getByLabel("Name of the Supplier, Customer, Team Member or Public Official", { exact: true })).toHaveValue("");
   });
@@ -61,6 +67,8 @@ test.describe("Declaration form interactions", () => {
 
     await app.login(USERS.nomvula.email);
     await app.sidebar("New Declaration");
+    const pageContract = { userName: USERS.nomvula.name, navigation: ["New Declaration", "My Declarations"], landmarks: ["New Declaration"] };
+    await app.assertWholePage(pageContract);
     await declaration.autoFilled(USERS.nomvula.name, USERS.sipho.name);
     await declaration.completeLowValueGift(counterparty, description);
 
@@ -68,15 +76,19 @@ test.describe("Declaration form interactions", () => {
     await expect(supplier).toHaveValue(counterparty);
 
     await page.getByRole("button", { name: "Clear Form", exact: true }).click();
+    await app.assertWholePage({ ...pageContract, landmarks: ["Clear form?"] });
     const confirmCard = page.getByText("Clear form?", { exact: true }).locator("..");
     await expect(confirmCard.getByText("All entered data including uploaded files will be lost.")).toBeVisible();
 
     await confirmCard.getByRole("button", { name: "Cancel", exact: true }).click();
+    await app.assertWholePage(pageContract);
     await expect(page.getByText("Clear form?", { exact: true })).toHaveCount(0);
     await expect(supplier).toHaveValue(counterparty);
 
     await page.getByRole("button", { name: "Clear Form", exact: true }).click();
+    await app.assertWholePage({ ...pageContract, landmarks: ["Clear form?"] });
     await page.getByText("Clear form?", { exact: true }).locator("..").getByRole("button", { name: "Clear", exact: true }).click();
+    await app.assertWholePage(pageContract);
 
     await expect(supplier).toHaveValue("");
     await expect(page.locator("textarea").first()).toHaveValue("");
