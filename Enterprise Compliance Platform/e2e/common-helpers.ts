@@ -8,15 +8,24 @@ export const USERS = {
 };
 
 type WholePageComponent = { name: string; locator: Locator };
-type WholePageContract = { userName?: string; navigation: string[]; landmarks: string[]; components?: WholePageComponent[] };
+type WholePageAlternative = { name: string; components: WholePageComponent[] };
+type WholePageContract = {
+  userName?: string;
+  navigation: string[];
+  landmarks: string[];
+  components?: WholePageComponent[];
+  componentAlternatives?: WholePageAlternative[];
+};
 const wholePageContracts = new WeakMap<Page, WholePageContract>();
+
+function sameStrings(left: string[], right: string[]): boolean {
+  return left.length === right.length && left.every((value, index) => value === right[index]);
+}
 
 function dashboardStateComponent(page: Page): WholePageComponent {
   return {
-    name: "dashboard heading or loading state",
-    locator: page.getByRole("heading", { name: /Dashboard/, exact: false })
-      .or(page.getByText("Loading dashboard…", { exact: true }))
-      .or(page.getByRole("alert")),
+    name: "dashboard heading",
+    locator: page.getByRole("heading", { name: /Dashboard/, exact: false }),
   };
 }
 
@@ -25,21 +34,17 @@ function dashboardKpiComponents(page: Page, isAdmin: boolean): WholePageComponen
     ? ["Total Users", "Active Workflows", "Declarations", "Value Threshold"]
     : ["Pending Queue", "Approved", "Returned", "Declined", "Total Value"];
   return labels.map((label) => ({
-    name: `${label} KPI or dashboard loading/error state`,
-    locator: page.getByText(label, { exact: true })
-      .or(page.getByText("Loading dashboard…", { exact: true }))
-      .or(page.getByRole("alert")),
+    name: `${label} KPI`,
+    locator: page.getByText(label, { exact: true }),
   }));
 }
 
 function dashboardInsightsComponent(page: Page, isAdmin: boolean): WholePageComponent {
   return {
-    name: isAdmin ? "admin tools panel or loading/error state" : "department insights panel or loading/error state",
+    name: isAdmin ? "admin tools panel" : "department insights panel",
     locator: (isAdmin
       ? page.getByRole("heading", { name: "Admin Tools", exact: true })
-      : page.getByRole("heading", { name: "Department Insights", exact: true }))
-      .or(page.getByText("Loading dashboard…", { exact: true }))
-      .or(page.getByRole("alert")),
+      : page.getByRole("heading", { name: "Department Insights", exact: true })),
   };
 }
 
@@ -48,11 +53,42 @@ function dashboardPanelComponents(page: Page, isAdmin: boolean): WholePageCompon
     ? ["System Overview"]
     : ["Team Member Activity", "GHE Distribution", "Overdue 7+ Days"];
   return panels.map((label) => ({
-    name: `${label} dashboard panel or dashboard loading/error state`,
-    locator: page.getByText(label, { exact: true })
-      .or(page.getByText("Loading dashboard…", { exact: true }))
-      .or(page.getByRole("alert")),
+    name: `${label} dashboard panel`,
+    locator: page.getByText(label, { exact: true }),
   }));
+}
+
+function dashboardAlternatives(page: Page, isAdmin: boolean): WholePageAlternative[] {
+  const loaded = [
+    dashboardStateComponent(page),
+    ...dashboardKpiComponents(page, isAdmin),
+    dashboardInsightsComponent(page, isAdmin),
+    ...dashboardPanelComponents(page, isAdmin),
+  ];
+  return [
+    { name: "loaded dashboard", components: loaded },
+    { name: "dashboard loading", components: [{ name: "dashboard loading state", locator: page.getByText("Loading dashboard…", { exact: true }) }] },
+    ...(!isAdmin ? [{ name: "dashboard error", components: [{ name: "dashboard error state", locator: page.getByText(/Failed to load dashboard:/) }] }] : []),
+  ];
+}
+
+async function assertOneComponentAlternative(page: Page, alternatives: WholePageAlternative[]) {
+  let activeAlternative: WholePageAlternative | undefined;
+  await expect.poll(async () => {
+    for (const alternative of alternatives) {
+      const visible = await Promise.all(alternative.components.map((component) =>
+        component.locator.isVisible().catch(() => false)));
+      if (visible.every(Boolean)) {
+        activeAlternative = alternative;
+        return alternative.name;
+      }
+    }
+    return "";
+  }, { message: "page did not match any complete component-state contract" }).not.toBe("");
+  expect(activeAlternative, "no complete page component state matched").toBeDefined();
+  for (const component of activeAlternative!.components) {
+    await expect(component.locator, `page component missing: ${component.name}`).toBeVisible();
+  }
 }
 
 function declarationFormComponents(page: Page): WholePageComponent[] {
@@ -90,6 +126,19 @@ function declarationFormComponents(page: Page): WholePageComponent[] {
 }
 
 export async function assertWholePage(page: Page, expected: WholePageContract) {
+  if (expected.components === undefined && expected.componentAlternatives === undefined) {
+    const contractBuilder = new AppPage(page);
+    const alternatives = contractBuilder.alternativesForContract(expected.landmarks, expected.navigation);
+    const components = contractBuilder.componentsForContract(expected.landmarks, expected.navigation);
+    expected = {
+      ...expected,
+      components: alternatives.length ? [] : components,
+      componentAlternatives: alternatives,
+    };
+  }
+  if (!expected.components?.length && !expected.componentAlternatives?.length) {
+    throw new Error(`Whole-page contract has no screen-component checks for landmarks: ${expected.landmarks.join(", ") || "(none)"}`);
+  }
   // The declaration form also has a visible section-navigation <nav> on
   // desktop. Select the navigation region that contains this role's first
   // expected app destination so the page check cannot accidentally inspect
@@ -130,6 +179,9 @@ export async function assertWholePage(page: Page, expected: WholePageContract) {
   }
   for (const component of expected.components ?? []) {
     await expect(component.locator, `page component missing: ${component.name}`).toBeVisible();
+  }
+  if (expected.componentAlternatives?.length) {
+    await assertOneComponentAlternative(page, expected.componentAlternatives);
   }
   wholePageContracts.set(page, expected);
 }
@@ -206,7 +258,8 @@ export async function login(page: Page, email: string) {
     userName: user?.name ?? email,
     navigation,
     landmarks: isTeamMember ? ["New Declaration"] : [],
-    components: landingComponents,
+    components: isTeamMember ? landingComponents : [],
+    componentAlternatives: isTeamMember ? undefined : dashboardAlternatives(page, user?.role === "admin"),
   });
 }
 
@@ -285,16 +338,29 @@ export class AppPage {
   constructor(public page: Page) {}
 
   async assertCurrentPage() {
-    await this.assertWholePage({ userName: this.userName, navigation: this.navigation, landmarks: this.landmarks, components: this.components });
+    await this.assertWholePage({
+      userName: this.userName,
+      navigation: this.navigation,
+      landmarks: this.landmarks,
+      components: this.componentAlternatives.length ? [] : this.components,
+      componentAlternatives: this.componentAlternatives,
+    });
   }
 
   /** Assert the signed-in shell and the page-specific landmarks after an interaction. */
   async assertWholePage(expected: WholePageContract) {
+    const previousLandmarks = this.landmarks;
     this.userName = expected.userName;
     this.navigation = expected.navigation;
     this.landmarks = expected.landmarks;
-    this.components = expected.components ?? this.componentsForContract(expected.landmarks) ?? this.components;
-    await assertWholePage(this.page, { ...expected, components: this.components });
+    const inferredAlternatives = this.alternativesForContract(expected.landmarks);
+    this.componentAlternatives = expected.componentAlternatives
+      ?? (inferredAlternatives.length
+        ? inferredAlternatives
+        : sameStrings(previousLandmarks, expected.landmarks) ? this.componentAlternatives : []);
+    this.components = expected.components
+      ?? (this.componentAlternatives.length ? [] : this.componentsForContract(expected.landmarks) ?? this.components);
+    await assertWholePage(this.page, { ...expected, components: this.components, componentAlternatives: this.componentAlternatives });
   }
 
   async login(email: string) {
@@ -309,6 +375,7 @@ export class AppPage {
         : ["New Declaration", "My Declarations"];
     this.landmarks = [user.role === "teamMember" ? "New Declaration" : "Dashboard"];
     this.components = user.role === "teamMember" ? this.componentsFor("New Declaration") : this.componentsFor("Dashboard");
+    this.componentAlternatives = user.role === "teamMember" ? [] : dashboardAlternatives(this.page, user.role === "admin");
     if (user.role !== "teamMember") this.landmarks = [];
     await this.assertCurrentPage();
   }
@@ -329,20 +396,23 @@ export class AppPage {
     };
     this.landmarks = label === "Approval Queue" || label === "Dashboard" ? [] : [screenLandmark[label] ?? label];
     this.components = this.componentsFor(label);
+    this.componentAlternatives = label === "Dashboard"
+      ? dashboardAlternatives(this.page, this.navigation.includes("Users"))
+      : label === "Approval Queue"
+        ? this.screenStateAlternatives(label, "Loading queue…", /Failed to load queue:/)
+        : label === "My Declarations" || label === "All Declarations"
+          ? this.screenStateAlternatives(label, "Loading declarations…", /Failed to load data:/)
+          : [];
     await this.assertCurrentPage();
   }
 
   private components: WholePageComponent[] = [];
+  private componentAlternatives: WholePageAlternative[] = [];
 
   private componentsFor(label: string): WholePageComponent[] {
     const page = this.page;
     const pages: Record<string, WholePageComponent[]> = {
-      Dashboard: [
-        dashboardStateComponent(page),
-        ...dashboardKpiComponents(page, this.navigation.includes("Users")),
-        dashboardInsightsComponent(page, this.navigation.includes("Users")),
-        ...dashboardPanelComponents(page, this.navigation.includes("Users")),
-      ],
+      Dashboard: [],
       "New Declaration": declarationFormComponents(page),
       "My Declarations": [
         { name: "declaration list page heading", locator: page.getByRole("heading", { name: /^(My|All) Declarations$/, exact: false }) },
@@ -353,16 +423,12 @@ export class AppPage {
         { name: "approved declaration KPI", locator: page.getByText("Approved", { exact: true }) },
         { name: "returned declaration KPI", locator: page.getByText("Returned", { exact: true }) },
         { name: "declined declaration KPI", locator: page.getByText("Declined", { exact: true }) },
-        { name: "declaration search, loading, or error state", locator: page.locator('main input[placeholder*="ID,"]')
-          .or(page.getByText("Loading declarations…", { exact: true }))
-          .or(page.getByText(/Failed to load data:/)) },
+        { name: "declaration search", locator: page.locator('main input[placeholder*="ID,"]') },
         { name: "declaration type filter", locator: page.locator("main select").nth(0) },
         { name: "declaration status filter", locator: page.locator("main select").nth(1) },
         { name: "declaration start date filter", locator: page.locator('main input[type="date"]').nth(0) },
         { name: "declaration end date filter", locator: page.locator('main input[type="date"]').nth(1) },
-        { name: "declaration table, card, loading, or error state", locator: page.locator('main table:visible, main [class~="md:hidden"]:visible')
-          .or(page.getByText("Loading declarations…", { exact: true }))
-          .or(page.getByText(/Failed to load data:/)) },
+        { name: "declaration table or cards", locator: page.locator('main table:visible, main [class~="md:hidden"]:visible') },
       ],
       "All Declarations": [
         { name: "declaration list page heading", locator: page.getByRole("heading", { name: /^(My|All) Declarations$/, exact: false }) },
@@ -373,33 +439,25 @@ export class AppPage {
         { name: "approved declaration KPI", locator: page.getByText("Approved", { exact: true }) },
         { name: "returned declaration KPI", locator: page.getByText("Returned", { exact: true }) },
         { name: "declined declaration KPI", locator: page.getByText("Declined", { exact: true }) },
-        { name: "declaration search, loading, or error state", locator: page.locator('main input[placeholder*="ID,"]')
-          .or(page.getByText("Loading declarations…", { exact: true }))
-          .or(page.getByText(/Failed to load data:/)) },
+        { name: "declaration search", locator: page.locator('main input[placeholder*="ID,"]') },
         { name: "declaration type filter", locator: page.locator("main select").nth(0) },
         { name: "declaration status filter", locator: page.locator("main select").nth(1) },
         { name: "employee filter", locator: page.locator("main select").nth(2) },
         { name: "declaration start date filter", locator: page.locator('main input[type="date"]').nth(0) },
         { name: "declaration end date filter", locator: page.locator('main input[type="date"]').nth(1) },
-        { name: "declaration table, card, loading, or error state", locator: page.locator('main table:visible, main [class~="md:hidden"]:visible')
-          .or(page.getByText("Loading declarations…", { exact: true }))
-          .or(page.getByText(/Failed to load data:/)) },
+        { name: "declaration table or cards", locator: page.locator('main table:visible, main [class~="md:hidden"]:visible') },
       ],
       "Approval Queue": [
         { name: "approval queue heading", locator: page.getByRole("heading", { name: "Approval Queue", exact: true }) },
         { name: "clear queue filters action", locator: page.getByRole("button", { name: "Clear Filters", exact: true }) },
         { name: "queue Excel export action", locator: page.getByRole("button", { name: "Export Excel", exact: true }) },
-        { name: "queue filters, loading, or error state", locator: page.locator('main input[placeholder="ID, Employee or Counterparty"]')
-          .or(page.getByText("Loading queue…", { exact: true }))
-          .or(page.getByText(/Failed to load queue:/)) },
+        { name: "queue search filter", locator: page.locator('main input[placeholder="ID, Employee or Counterparty"]') },
         { name: "queue department filter", locator: page.locator("main select").nth(0) },
         { name: "queue employee filter", locator: page.locator("main select").nth(1) },
         { name: "queue status filter", locator: page.locator("main select").nth(2) },
         { name: "queue priority filter", locator: page.locator("main select").nth(3) },
         { name: "overdue queue toggle", locator: page.getByRole("button", { name: /^(Overdue only|Overdue: On)$/ }) },
-        { name: "queue table, card, loading, or error state", locator: page.locator('main table:visible, main [class~="md:hidden"]:visible')
-          .or(page.getByText("Loading queue…", { exact: true }))
-          .or(page.getByText(/Failed to load queue:/)) },
+        { name: "queue table or cards", locator: page.locator('main table:visible, main [class~="md:hidden"]:visible') },
       ],
       Reports: [
         { name: "operational reports heading", locator: page.getByRole("heading", { name: "Operational Management Reports", exact: true }) },
@@ -449,17 +507,10 @@ export class AppPage {
       ],
     };
     const components = pages[label] ?? [];
-    const stateFallback = label === "Approval Queue"
-      ? page.getByText("Loading queue…", { exact: true }).or(page.getByText(/Failed to load queue:/))
-      : label === "My Declarations" || label === "All Declarations"
-        ? page.getByText("Loading declarations…", { exact: true }).or(page.getByText(/Failed to load data:/))
-        : null;
-    return stateFallback
-      ? components.map((component) => ({ ...component, locator: component.locator.or(stateFallback) }))
-      : components;
+    return components;
   }
 
-  private componentsForContract(landmarks: string[]): WholePageComponent[] | undefined {
+  componentsForContract(landmarks: string[], navigation = this.navigation): WholePageComponent[] | undefined {
     const includes = (text: string) => landmarks.some((landmark) => landmark.toLowerCase().includes(text.toLowerCase()));
     if (includes("New Declaration")) return this.componentsFor("New Declaration");
     if (includes("My Declarations")) return this.componentsFor("My Declarations");
@@ -498,6 +549,30 @@ export class AppPage {
     return undefined;
   }
 
+  alternativesForContract(landmarks: string[], navigation = this.navigation): WholePageAlternative[] {
+    if (landmarks.some((landmark) => landmark.toLowerCase().includes("dashboard"))) {
+      return dashboardAlternatives(this.page, navigation.includes("Users"));
+    }
+    if (landmarks.some((landmark) => landmark.toLowerCase().includes("Approval Queue"))) {
+      return this.screenStateAlternatives("Approval Queue", "Loading queue…", /Failed to load queue:/);
+    }
+    if (landmarks.some((landmark) => landmark.toLowerCase().includes("Declarations"))) {
+      const screen = landmarks.find((landmark) => landmark.toLowerCase().includes("All Declarations"))
+        ? "All Declarations"
+        : "My Declarations";
+      return this.screenStateAlternatives(screen, "Loading declarations…", /Failed to load data:/);
+    }
+    return [];
+  }
+
+  private screenStateAlternatives(label: string, loadingLabel: string, errorText: RegExp): WholePageAlternative[] {
+    return [
+      { name: `${label} loaded`, components: this.componentsFor(label) },
+      { name: `${label} loading`, components: [{ name: `${label} loading state`, locator: this.page.getByText(loadingLabel, { exact: true }) }] },
+      { name: `${label} error`, components: [{ name: `${label} error state`, locator: this.page.getByText(errorText) }] },
+    ];
+  }
+
   async search(id: string) {
     // List screens always render a search box — wait for it instead of
     // silently skipping, so a missing box fails loudly at the right step.
@@ -518,6 +593,7 @@ export class AppPage {
     await row.getByRole("button", { name: "Review", exact: true }).click();
     this.landmarks = ["Approval Workflow"];
     this.components = this.componentsForContract(this.landmarks) ?? [];
+    this.componentAlternatives = [];
     await this.assertCurrentPage();
   }
 
@@ -526,6 +602,7 @@ export class AppPage {
     await this.page.locator(`table tr:has(td:has-text("${id}")) button:has-text('Edit & Resubmit')`).first().click();
     this.landmarks = ["New Declaration"];
     this.components = this.componentsForContract(this.landmarks) ?? [];
+    this.componentAlternatives = [];
     await this.assertCurrentPage();
   }
 

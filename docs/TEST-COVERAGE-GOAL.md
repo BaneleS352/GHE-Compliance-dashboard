@@ -42,16 +42,24 @@ implementation evidence and links here for remaining coverage work.
   filters, actions and responsive rows/cards, queue filters/actions, report
   selectors/filters/exports, all dashboard KPIs and insight panels, and admin
   configuration, user, workflow, and approval-option controls.
-  Shared visibility assertions also recheck the active whole-page contract, and
-  the page-specific form, decision, export, auth, error-recovery, and mobile
-  helpers assert after their meaningful UI transitions. The current Playwright
-  inventory discovers 77 tests across all 13 specs. A source-level AST audit
-  found a page contract in every test and checked 167 direct test interactions
-  plus 25 shared-helper interactions; the static audit found no unchecked
-  action gap. It also verifies interaction helpers contain a whole-page
-  assertion rather than trusting their names. `npm run quality` enforces those
-  checks in CI. Frontend typecheck and test discovery pass (77 tests in 13
-  specs). A full browser run
+  Direct shared assertions infer page components from their role and screen
+  landmark and fail fast when no component contract is available. Dashboard,
+  declaration-list, and approval-queue checks require one coherent loaded,
+  loading, or error state, so a generic alert cannot stand in for missing
+  loaded-page components. Shared visibility assertions also
+  recheck the active whole-page contract, and the page-specific form, decision,
+  export, auth, error-recovery, and mobile helpers assert after meaningful UI
+  transitions. The current Playwright
+  inventory discovers 77 tests across all 13 specs. A recursive source-level
+  AST audit covers Playwright `spec` and `test` files under `e2e/` (including
+  nested files and supported TS/JS extensions), found a page contract in every
+  test, and checked 232 direct test interactions,
+  including form entries and keyboard actions, plus 30 shared-helper
+  interactions; the static audit found no unchecked action gap. It verifies
+  interaction helpers contain a whole-page assertion rather than trusting
+  their names, and recognizes locator, page, keyboard, mouse, and touch action
+  methods. `npm run quality` enforces those checks in CI. Frontend typecheck
+  and test discovery pass (77 tests in 13 specs). A full browser run
   has not yet verified the runtime behavior of these checkpoints. Local browser
   prerequisites are unavailable in the current shell: no E2E PostgreSQL URL,
   Azurite connection string, or SMTP test certificate/key are configured; the

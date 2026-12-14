@@ -4,16 +4,23 @@ import ts from "typescript";
 
 const root = process.cwd();
 const e2eRoot = path.join(root, "e2e");
-const specFiles = fs.readdirSync(e2eRoot)
-  .filter((file) => file.endsWith(".spec.ts"))
-  .sort()
-  .map((file) => path.join(e2eRoot, file));
-const analysisFiles = [...specFiles, path.join(e2eRoot, "common-helpers.ts")];
+function walk(directory) {
+  return fs.readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+    const file = path.join(directory, entry.name);
+    return entry.isDirectory() ? walk(file) : [file];
+  });
+}
+const e2eFiles = walk(e2eRoot).filter((file) => /\.(?:[cm]?[jt]sx?)$/i.test(file));
+const specFiles = e2eFiles.filter((file) => /\.(?:spec|test)\.(?:[cm]?[jt]sx?)$/i.test(file)).sort();
+const specFileSet = new Set(specFiles);
+const analysisFiles = e2eFiles.sort();
 
 const actionMethods = new Set([
   "click", "fill", "selectOption", "setInputFiles", "press", "pressSequentially",
-  "check", "uncheck", "hover", "focus", "goto", "reload", "dispatchEvent",
-  "tap", "dblclick", "dragTo", "clear", "type",
+  "check", "setChecked", "uncheck", "hover", "focus", "blur", "goto", "reload",
+  "goBack", "goForward", "setContent", "setViewportSize", "dispatchEvent",
+  "tap", "dblclick", "dragTo", "dragAndDrop", "clear", "type", "selectText",
+  "move", "wheel", "down", "up", "insertText", "scrollIntoViewIfNeeded",
 ]);
 const wholePageChecks = new Set([
   "assertWholePage", "assertCurrentWholePage", "assertCurrentPage", "assertSignedOutPage",
@@ -64,9 +71,7 @@ function collectDirectActions(node, sourceFile, actions = []) {
     const apiOrEvaluation = receiver.startsWith("page.request") || receiver === "page.evaluate";
     const wrappedPageObjectAction = ["this", "app", "decl", "declaration"].includes(receiver)
       && pageObjectInteractionMethods.has(method);
-    if (actionMethods.has(method) && !apiOrEvaluation
-      && !wrappedPageObjectAction
-      && !["type", "clear", "focus", "hover"].includes(method)) actions.push(node);
+    if (actionMethods.has(method) && !apiOrEvaluation && !wrappedPageObjectAction) actions.push(node);
   }
   ts.forEachChild(node, (child) => { collectDirectActions(child, sourceFile, actions); });
   return actions;
@@ -115,13 +120,38 @@ function auditActionBody(body, sourceFile, file, label, { navigationSequence = f
   }
 }
 
-function isTestDeclaration(call) {
-  if (!ts.isPropertyAccessExpression(call.expression)) {
-    return ts.isIdentifier(call.expression) && call.expression.text === "test";
+function testBindings(sourceFile) {
+  const identifiers = new Set(["test"]);
+  const namespaces = new Set();
+  for (const statement of sourceFile.statements) {
+    if (!ts.isImportDeclaration(statement)
+      || !ts.isStringLiteral(statement.moduleSpecifier)
+      || statement.moduleSpecifier.text !== "@playwright/test"
+      || !statement.importClause?.namedBindings) continue;
+    const bindings = statement.importClause.namedBindings;
+    if (ts.isNamespaceImport(bindings)) namespaces.add(bindings.name.text);
+    if (ts.isNamedImports(bindings)) {
+      for (const element of bindings.elements) {
+        if ((element.propertyName?.text ?? element.name.text) === "test") identifiers.add(element.name.text);
+      }
+    }
   }
-  return ts.isIdentifier(call.expression.expression)
-    && call.expression.expression.text === "test"
-    && ["test", "only"].includes(call.expression.name.text);
+  return { identifiers, namespaces };
+}
+
+function isTestDeclaration(call, bindings) {
+  const expression = call.expression;
+  if (ts.isIdentifier(expression)) return bindings.identifiers.has(expression.text);
+  if (!ts.isPropertyAccessExpression(expression)) return false;
+  if (bindings.identifiers.has(expression.expression.getText())
+    && ["test", "only"].includes(expression.name.text)) return true;
+  if (expression.name.text === "test" && ts.isIdentifier(expression.expression)
+    && bindings.namespaces.has(expression.expression.text)) return true;
+  return expression.name.text === "only"
+    && ts.isPropertyAccessExpression(expression.expression)
+    && expression.expression.name.text === "test"
+    && ts.isIdentifier(expression.expression.expression)
+    && bindings.namespaces.has(expression.expression.expression.text);
 }
 
 const violations = [];
@@ -131,12 +161,18 @@ let helperActionCount = 0;
 
 for (const file of analysisFiles) {
   const text = fs.readFileSync(file, "utf8");
-  const sourceFile = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const extension = path.extname(file).toLowerCase();
+  const scriptKind = extension === ".tsx" ? ts.ScriptKind.TSX
+    : extension === ".jsx" ? ts.ScriptKind.JSX
+      : [".js", ".mjs", ".cjs"].includes(extension) ? ts.ScriptKind.JS
+        : ts.ScriptKind.TS;
+  const sourceFile = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, scriptKind);
+  const bindings = testBindings(sourceFile);
   function auditHelperFunctions(node) {
     if (ts.isFunctionDeclaration(node) && node.body && node.name) {
       const name = node.name.text;
       if (name !== "clickSidebar" && name !== "waitForSidebar" && name !== "pageState" && name !== "apiRequest" && name !== "sessionToken" && name !== "login") {
-        auditActionBody(node.body, sourceFile, file, `helper ${name}`);
+        auditActionBody(node.body, sourceFile, file, `${helperInteractionFunctions.has(name) ? "interaction helper" : "helper"} ${name}`);
       }
     }
     if (ts.isMethodDeclaration(node) && node.body && helperInteractionFunctions.has(node.name.getText(sourceFile))) {
@@ -144,10 +180,6 @@ for (const file of analysisFiles) {
       auditActionBody(node.body, sourceFile, file, `page-object method ${name}`, {
         compoundSelection: name === "select" || name === "receivedGiven",
       });
-    }
-    if (ts.isFunctionDeclaration(node) && node.body && helperInteractionFunctions.has(node.name?.text ?? "") && node.name?.text !== "login") {
-      const name = node.name.text;
-      auditActionBody(node.body, sourceFile, file, `interaction helper ${name}`);
     }
     if (ts.isMethodDeclaration(node) && node.body && pageContractHelpers.has(node.name.getText(sourceFile))) {
       const calls = collectCalls(node.body, sourceFile);
@@ -167,9 +199,9 @@ for (const file of analysisFiles) {
   }
   auditHelperFunctions(sourceFile);
 
-  if (!file.endsWith(".spec.ts")) continue;
+  if (!specFileSet.has(file)) continue;
   for (const call of collectCalls(sourceFile, sourceFile)) {
-    if (!isTestDeclaration(call)) continue;
+    if (!isTestDeclaration(call, bindings)) continue;
     const title = call.arguments[0];
     const callback = call.arguments.find((argument) => ts.isArrowFunction(argument) || ts.isFunctionExpression(argument));
     if (!callback || !title) continue;
@@ -215,7 +247,7 @@ for (const file of analysisFiles) {
   }
 }
 
-if (testCount === 0) violations.push("No Playwright test declarations were found in e2e/*.spec.ts");
+if (testCount === 0) violations.push("No Playwright test declarations were found under e2e/");
 
 if (violations.length > 0) {
   console.error("Whole-page E2E coverage gate failed:");
