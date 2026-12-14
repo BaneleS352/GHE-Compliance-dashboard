@@ -2,6 +2,7 @@ using Backend.Contracts;
 using Backend.Database;
 using Backend.Security;
 using Backend.Services;
+using Microsoft.Extensions.Configuration;
 using Npgsql;
 using Tests.Support;
 
@@ -86,6 +87,9 @@ public sealed class DeclarationLifecycleTests : PostgresFixture
             DELETE FROM "EmailOutbox";
             DELETE FROM "AttachmentCleanupOutbox";
             DELETE FROM "UploadedFile";
+            UPDATE "User" SET name = 'Lifecycle Manager', email = 'lifecycle.manager@verify.test',
+                "teamMemberNumber" = 'LC-2', position = 'Line Manager' WHERE id = 95202;
+            UPDATE "SystemConfig" SET "notificationTemplates" = '{}' WHERE id = 'default';
             """, connection);
         await command.ExecuteNonQueryAsync();
     }
@@ -159,6 +163,48 @@ public sealed class DeclarationLifecycleTests : PostgresFixture
             Assert.That(created.Status, Is.EqualTo("Draft"));
             Assert.That(created.Priority, Is.EqualTo("High"));
             Assert.That(created.Id, Does.StartWith("GHE-"));
+        });
+    }
+
+    [Test]
+    public async Task Salary_manager_receives_the_pending_approval_email()
+    {
+        await ExecuteAsync("""
+            UPDATE "User" SET name = 'Michael Collins', email = 'michael@verify.test',
+                "teamMemberNumber" = '2951', position = 'Salary Manager'
+            WHERE id = 95202;
+            UPDATE "SystemConfig" SET "notificationTemplates" =
+                '{"managerApproval":{"subject":"Approval [Declaration ID]","body":"Hello [Approving Manager Name]"}}'
+            WHERE id = 'default';
+            """);
+
+        var dataSource = DataSource;
+        var notifications = new NotificationService(new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["EMAIL_DELIVERY_ENABLED"] = "true",
+            })
+            .Build());
+        var declarations = new DeclarationService(dataSource, new WorkflowService(dataSource), notifications);
+        var draft = await declarations.CreateAsync(Declarer(), Request(), CancellationToken.None);
+        await declarations.SubmitAsync(Declarer(), draft.Id, CancellationToken.None);
+
+        await using var connection = await dataSource.OpenConnectionAsync();
+        await using var command = new NpgsqlCommand(
+            """
+            SELECT d."currentApproverUserId", o.event, o."recipientEmail"
+            FROM "Declaration" d
+            JOIN "EmailOutbox" o ON o."declarationId" = d.id
+            WHERE d.id = $1
+            """, connection);
+        command.Parameters.AddWithValue(draft.Id);
+        await using var reader = await command.ExecuteReaderAsync();
+        Assert.That(await reader.ReadAsync(), Is.True, "submission queues the approval email");
+        Assert.Multiple(() =>
+        {
+            Assert.That(reader.GetInt64(0), Is.EqualTo(ManagerId));
+            Assert.That(reader.GetString(1), Is.EqualTo("managerApproval"));
+            Assert.That(reader.GetString(2), Is.EqualTo("michael@verify.test"));
         });
     }
 

@@ -46,7 +46,7 @@ public sealed class AuthController(
             provisionedNow = true;
         }
 
-        if (!provisionedNow && !string.IsNullOrWhiteSpace(graphToken))
+        if (!provisionedNow)
         {
             await staffSync.SyncAsync(user.Id, objectId, graphToken, cancellationToken);
         }

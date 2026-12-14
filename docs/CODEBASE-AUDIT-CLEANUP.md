@@ -37,13 +37,13 @@ reports are historical evidence, not live checklists.
 
 ## Source review finding
 
-- `StaffProfileSyncService` currently returns without writing HIS profile
-  fields; after finding a matching local employee record, it updates only
-  `staffProfileSyncedAt`. Earlier HIS and migration notes described broader
-  Entra profile provisioning/refresh. `HIS-PROFILE-SYNC.md` now documents the
-  observed ASP.NET behavior. Decide whether profile-field synchronization is
-  still required and track any implementation change separately from this
-  documentation update.
+- HIS reconciliation now runs from `/api/auth/me` for linked OIDC users using
+  the stored employee code when no Graph token is provided. Local-auth continues
+  to reconcile on every start, and an existing manager record is refreshed from
+  HIS during that lookup. First-login OIDC still depends on Graph because the
+  validated token employee-code claim is not mapped. The HIS SalaryManager
+  entity code also needs confirmation before it can safely identify the approval
+  recipient; see `HIS-PROFILE-SYNC.md`.
 
 ## Remaining audit and acceptance work
 

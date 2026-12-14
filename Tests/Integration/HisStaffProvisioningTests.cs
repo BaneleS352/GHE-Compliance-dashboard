@@ -32,7 +32,9 @@ public sealed class HisStaffProvisioningTests : Tests.Support.PostgresFixture
             INSERT INTO "User" (id, name, email, role, "teamMemberNumber", position,
                                 "organizationId", "departmentId", "isActive", "updatedAt")
             VALUES (98201, 'HIS Manager', 'his.manager@verify.test', 'approver', 'HB-10001',
-                    'Line Manager', 98001, 98101, true, now());
+                    'Line Manager', 98001, 98101, true, now()),
+                   (98202, 'Old Salary Manager', 'old.salary.manager@verify.test', 'approver', '2951',
+                    'Finance Manager', 98001, 98101, true, now());
             """);
     }
 
@@ -40,8 +42,9 @@ public sealed class HisStaffProvisioningTests : Tests.Support.PostgresFixture
     public async Task ResetProvisionedUsersAsync()
     {
         await ExecuteAsync("""
-            DELETE FROM "User" WHERE id <> 98201;
+            DELETE FROM "User" WHERE id NOT IN (98201, 98202);
             UPDATE "User" SET "isActive" = true WHERE id = 98201;
+            UPDATE "User" SET "isActive" = true WHERE id = 98202;
             """);
     }
 
@@ -61,7 +64,8 @@ public sealed class HisStaffProvisioningTests : Tests.Support.PostgresFixture
     [Test]
     public async Task Verified_record_creates_a_local_account_with_department_and_manager()
     {
-        var provisioned = await Provisioning().ProvisionAsync("HB-204478", CancellationToken.None);
+        var provisioned = await Provisioning(StaffResponse(SalaryManagerCode: "2951"))
+            .ProvisionAsync("HB-204478", CancellationToken.None);
 
         Assert.Multiple(() =>
         {
@@ -84,9 +88,11 @@ public sealed class HisStaffProvisioningTests : Tests.Support.PostgresFixture
         {
             Assert.That(reader.GetInt64(0), Is.EqualTo(OrgId));
             Assert.That(reader.GetInt64(1), Is.EqualTo(DepartmentId));
-            Assert.That(reader.GetInt64(2), Is.EqualTo(98201L), "the verified manager is linked");
+            Assert.That(reader.GetInt64(2), Is.EqualTo(98202L), "the SalaryManager is linked");
             Assert.That(reader.GetString(3), Is.EqualTo("HOLLYWOODBETS"));
         });
+        Assert.That(await CountAsync("""SELECT count(*) FROM "User" WHERE id = 98202 AND name = 'Michael Collins' AND email = 'michael@hb.co.za'"""),
+            Is.EqualTo(1), "the existing SalaryManager profile is refreshed from HIS");
     }
 
     [Test]
@@ -96,6 +102,30 @@ public sealed class HisStaffProvisioningTests : Tests.Support.PostgresFixture
         var second = await Provisioning().ProvisionAsync("HB-204478", CancellationToken.None);
         Assert.That(second.Id, Is.EqualTo(first.Id));
         Assert.That(await CountAsync("""SELECT count(*) FROM "User" WHERE "teamMemberNumber" = 'HB-204478'"""),
+            Is.EqualTo(1));
+    }
+
+    [Test]
+    public async Task Existing_employee_is_reconciled_when_his_branch_changes()
+    {
+        await ExecuteAsync("""
+            INSERT INTO "Organization" (id, name, "shortCode", "updatedAt")
+            VALUES (98002, 'Previous Org', 'OS', now());
+            INSERT INTO "Department" (id, "organizationId", name, "updatedAt")
+            VALUES (98102, 98002, 'Marketing', now());
+            INSERT INTO "User" (id, name, email, role, "teamMemberNumber", position,
+                                 "organizationId", "departmentId", "updatedAt")
+            VALUES (98301, 'Old Profile', 'old.profile@verify.test', 'teamMember', 'HB-204478',
+                    'Analyst', 98002, 98102, now());
+            """);
+
+        var provisioned = await Provisioning(StaffResponse(SalaryManagerCode: "2951"))
+            .ProvisionAsync("HB-204478", CancellationToken.None);
+
+        Assert.That(provisioned.Id, Is.EqualTo(98301L));
+        Assert.That(await CountAsync("""SELECT count(*) FROM "User" WHERE lower("teamMemberNumber") = 'hb-204478'"""),
+            Is.EqualTo(1));
+        Assert.That(await CountAsync("""SELECT count(*) FROM "User" WHERE id = 98301 AND "organizationId" = 98001"""),
             Is.EqualTo(1));
     }
 
@@ -154,7 +184,7 @@ public sealed class HisStaffProvisioningTests : Tests.Support.PostgresFixture
 
     private static HttpResponseMessage StaffResponse(
         string EmployeeCode = "HB-204478", string Branch = "HOLLYWOODBETS",
-        string Email = "nomvula@hb.co.za") => new(HttpStatusCode.OK)
+        string Email = "nomvula@hb.co.za", string? SalaryManagerCode = null) => new(HttpStatusCode.OK)
     {
         Content = new StringContent(
             System.Text.Json.JsonSerializer.Serialize(new
@@ -171,6 +201,7 @@ public sealed class HisStaffProvisioningTests : Tests.Support.PostgresFixture
                         jobTitle = "Senior Brand Manager",
                         branchName = Branch,
                         managerEmployeeCode = "HB-10001",
+                        salaryManagerEntityCode = SalaryManagerCode,
                         employmentStatus = "Active",
                         employmentType = "Permanent",
                     },
@@ -201,6 +232,22 @@ public sealed class HisStaffProvisioningTests : Tests.Support.PostgresFixture
             var code = query.TryGetValue("employeeId", out var employeeId) ? employeeId.ToString()
                 : query.TryGetValue("employeeCode", out var employeeCodeValue) ? employeeCodeValue.ToString()
                 : "";
+            if (code == "2951")
+            {
+                return Envelope(new
+                {
+                    employeeCode = "2951",
+                    fullName = "Michael Collins",
+                    email = "michael@hb.co.za",
+                    departmentName = "Marketing",
+                    jobTitle = "Salary Manager",
+                    branchName = "HOLLYWOODBETS",
+                    managerEmployeeCode = "",
+                    employmentStatus = "Active",
+                    employmentType = "Permanent",
+                });
+            }
+
             if (code == "HB-10001")
             {
                 return Envelope(new

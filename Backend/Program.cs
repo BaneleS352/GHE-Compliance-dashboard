@@ -65,11 +65,10 @@ if (migrationJobRequested)
 // Malformed branch mappings are always rejected; an enabled HIS integration
 // requires at least one mapping. Implicit SMTP TLS is retired (STARTTLS only).
 var staffBranchMap = StaffOrganizationMap.Parse(builder.Configuration[StaffOrganizationMap.SettingName]);
-if (string.Equals(builder.Configuration[AppSettings.StaffProfileSyncEnabled], "true", StringComparison.OrdinalIgnoreCase) &&
-    staffBranchMap.Count == 0)
+if (!string.IsNullOrWhiteSpace(builder.Configuration[AppSettings.HisBaseUrl]) && staffBranchMap.Count == 0)
 {
     throw new InvalidOperationException(
-        "STAFF_BRANCH_ORG_MAP is required when STAFF_PROFILE_SYNC_ENABLED is true.");
+        "STAFF_BRANCH_ORG_MAP is required when HIS_BASE_URL is configured.");
 }
 
 SmtpConfiguration.Validate(builder.Configuration);

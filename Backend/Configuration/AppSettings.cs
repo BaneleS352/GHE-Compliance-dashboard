@@ -22,7 +22,6 @@ public static class AppSettings
     public const string StaffApiEndpoint = "STAFF_API_ENDPOINT";
     public const string StaffApiAllowedHosts = "STAFF_API_ALLOWED_HOSTS";
     public const string AuthToken = "AUTH_TOKEN";
-    public const string StaffProfileSyncEnabled = "STAFF_PROFILE_SYNC_ENABLED";
     public const string StaffBranchOrgMap = "STAFF_BRANCH_ORG_MAP";
 
     public const string SmtpHost = "SMTP_HOST";

@@ -111,12 +111,11 @@ public sealed class HisStaffProvisioningService(
         await using (var matches = new NpgsqlCommand(
             """
             SELECT id, email, "isActive" FROM "User"
-            WHERE lower("teamMemberNumber") = lower($1) AND "organizationId" = $2
+            WHERE lower(trim("teamMemberNumber")) = lower($1)
             LIMIT 2
             """, connection))
         {
             matches.Parameters.AddWithValue(employeeCode);
-            matches.Parameters.AddWithValue(organizationId);
             await using var reader = await matches.ExecuteReaderAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken))
             {
@@ -147,7 +146,8 @@ public sealed class HisStaffProvisioningService(
             }
         }
 
-        var managerCode = StaffField(record, "managerEmployeeCode");
+        var managerCode = StaffField(record,
+            "salaryManagerEntityCode", "salaryManagerEmployeeCode", "salaryManagerEmployeeId", "managerEmployeeCode");
         var managerId = managerCode.Length > 0
             ? await ResolveManagerAsync(connection, hisUri, hisToken, managerCode, organizationId, cancellationToken)
             : null;
@@ -179,7 +179,15 @@ public sealed class HisStaffProvisioningService(
                     "localAuthEnabled" = true,
                     "updatedAt" = now(),
                     "passwordEnrollmentRequired" = CASE WHEN "passwordHash" IS NULL THEN true ELSE "passwordEnrollmentRequired" END
-                WHERE id = $12
+                WHERE id = $12 AND (
+                    name IS DISTINCT FROM $1 OR email IS DISTINCT FROM $2 OR
+                    "teamMemberNumber" IS DISTINCT FROM $3 OR "departmentId" IS DISTINCT FROM $4 OR
+                    position IS DISTINCT FROM $5 OR "organizationId" IS DISTINCT FROM $6 OR
+                    "staffBranchCode" IS DISTINCT FROM $7 OR "staffEmploymentStatus" IS DISTINCT FROM $8 OR
+                    "staffEmploymentType" IS DISTINCT FROM $9 OR "staffTerminationDate" IS DISTINCT FROM $10 OR
+                    "managerId" IS DISTINCT FROM $11 OR "localAuthEnabled" IS DISTINCT FROM true OR
+                    ("passwordHash" IS NULL AND "passwordEnrollmentRequired" IS DISTINCT FROM true)
+                )
                 RETURNING id, email, name, role, "localAuthEnabled", "isActive",
                           "passwordHash", "passwordEnrollmentRequired"
                 """, connection))
@@ -187,7 +195,8 @@ public sealed class HisStaffProvisioningService(
                 FillProfileParameters(update, name, email, employeeCode, departmentId, position,
                     organizationId, branchName, employmentStatus, employmentType, terminationDate, managerId);
                 update.Parameters.AddWithValue(existingId.Value);
-                return await ReadProvisionedAsync(update, connection, cancellationToken);
+                return await ReadProvisionedAsync(update, connection, cancellationToken)
+                    ?? await ReadProvisionedByIdAsync(connection, existingId.Value, cancellationToken);
             }
         }
 
@@ -207,7 +216,8 @@ public sealed class HisStaffProvisioningService(
                 organizationId, branchName, employmentStatus, employmentType, terminationDate, managerId);
             try
             {
-                return await ReadProvisionedAsync(create, connection, cancellationToken);
+                return await ReadProvisionedAsync(create, connection, cancellationToken)
+                    ?? throw new StaffProvisioningException(ReasonInvalidResponse);
             }
             catch (PostgresException exception) when (exception.SqlState == PostgresErrorCodes.UniqueViolation)
             {
@@ -234,13 +244,13 @@ public sealed class HisStaffProvisioningService(
         command.Parameters.AddWithValue(Db.BigInt(managerId));
     }
 
-    private static async Task<ProvisionedUser> ReadProvisionedAsync(
+    private static async Task<ProvisionedUser?> ReadProvisionedAsync(
         NpgsqlCommand command, NpgsqlConnection connection, CancellationToken cancellationToken)
     {
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         if (!await reader.ReadAsync(cancellationToken))
         {
-            throw new StaffProvisioningException(ReasonInvalidResponse);
+            return null;
         }
 
         // The local-auth flag is enabled by the provisioning write itself; the
@@ -259,6 +269,27 @@ public sealed class HisStaffProvisioningService(
             reader.GetBoolean(5),
             Db.GetNullableString(reader, 6),
             reader.GetBoolean(7));
+    }
+
+    private static async Task<ProvisionedUser> ReadProvisionedByIdAsync(
+        NpgsqlConnection connection, long userId, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(
+            """
+            SELECT id, email, name, role, "localAuthEnabled", "isActive",
+                   "passwordHash", "passwordEnrollmentRequired"
+            FROM "User" WHERE id = $1
+            """, connection);
+        command.Parameters.AddWithValue(userId);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken) || !reader.GetBoolean(4))
+        {
+            throw new StaffProvisioningException(ReasonIdentityMismatch);
+        }
+
+        return new ProvisionedUser(
+            reader.GetInt64(0), reader.GetString(1), reader.GetString(2), reader.GetString(3),
+            reader.GetBoolean(4), reader.GetBoolean(5), Db.GetNullableString(reader, 6), reader.GetBoolean(7));
     }
 
     private async Task<long> ResolveOrganizationAsync(
@@ -370,6 +401,55 @@ public sealed class HisStaffProvisioningService(
             if (StaffField(managerRecord, "employeeCode").Length == 0)
             {
                 return null;
+            }
+
+            var managerName = StaffField(managerRecord, "fullName", "fUllName");
+            var managerEmail = ValidEmail(StaffField(managerRecord, "email"));
+            var managerDepartmentName = StaffField(managerRecord, "departmentName");
+            var managerPosition = StaffField(managerRecord, "jobTitle");
+            var managerBranch = StaffField(managerRecord, "branchName");
+            if (managerName.Length == 0 || managerEmail.Length == 0 ||
+                managerDepartmentName.Length == 0 || managerPosition.Length == 0 || managerBranch.Length == 0 ||
+                await ResolveOrganizationAsync(connection, managerBranch, cancellationToken) != organizationId)
+            {
+                return null;
+            }
+
+            var managerDepartmentId = await ResolveDepartmentIdAsync(
+                connection, managerDepartmentName, organizationId, cancellationToken);
+            if (managerDepartmentId is null)
+            {
+                return null;
+            }
+
+            if (uniqueId is not null)
+            {
+                await using var update = new NpgsqlCommand(
+                    """
+                    UPDATE "User" SET name = $1, email = $2, "departmentId" = $3,
+                        position = $4, "staffBranchCode" = $5,
+                        "staffEmploymentStatus" = $6, "staffEmploymentType" = $7,
+                        "staffTerminationDate" = $8, "staffProfileSyncedAt" = now(),
+                        "updatedAt" = now()
+                    WHERE id = $9 AND "isActive" = true
+                      AND (name IS DISTINCT FROM $1 OR email IS DISTINCT FROM $2 OR
+                           "departmentId" IS DISTINCT FROM $3 OR position IS DISTINCT FROM $4 OR
+                           "staffBranchCode" IS DISTINCT FROM $5 OR
+                           "staffEmploymentStatus" IS DISTINCT FROM $6 OR
+                           "staffEmploymentType" IS DISTINCT FROM $7 OR
+                           "staffTerminationDate" IS DISTINCT FROM $8)
+                      AND NOT EXISTS (SELECT 1 FROM "User" owner WHERE lower(owner.email) = lower($2) AND owner.id <> $9)
+                    """, connection);
+                update.Parameters.AddWithValue(managerName);
+                update.Parameters.AddWithValue(managerEmail);
+                update.Parameters.AddWithValue(managerDepartmentId.Value);
+                update.Parameters.AddWithValue(managerPosition);
+                update.Parameters.AddWithValue(managerBranch);
+                update.Parameters.AddWithValue(Db.Text(NullIfEmpty(StaffField(managerRecord, "employmentStatus"))));
+                update.Parameters.AddWithValue(Db.Text(NullIfEmpty(StaffField(managerRecord, "employmentType"))));
+                update.Parameters.AddWithValue(Db.Timestamp(ParseTerminationDate(StaffField(managerRecord, "terminationDate"))));
+                update.Parameters.AddWithValue(uniqueId.Value);
+                await update.ExecuteNonQueryAsync(cancellationToken);
             }
         }
         catch (StaffProvisioningException)
@@ -541,6 +621,24 @@ public sealed class HisStaffProvisioningService(
         }
 
         return "";
+    }
+
+    private static string? NullIfEmpty(string value) =>
+        string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private static DateTime? ParseTerminationDate(string value)
+    {
+        if (string.IsNullOrWhiteSpace(value) || System.Text.RegularExpressions.Regex.IsMatch(
+                value, "^0001-01-01(?:T00:00:00(?:\\.0+)?)?Z?$",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+        {
+            return null;
+        }
+
+        return DateTime.TryParse(
+            value, System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal,
+            out var parsed) ? parsed : null;
     }
 
     private static string ValidEmail(string candidate) =>

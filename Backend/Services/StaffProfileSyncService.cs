@@ -38,22 +38,20 @@ public sealed class StaffProfileSyncService(
     private void LogOutcome(string outcome, string reason) =>
         logger?.LogInformation("Staff sync {Outcome} {Reason}", outcome, reason);
 
-    private bool Enabled =>
-        string.Equals(configuration[AppSettings.StaffProfileSyncEnabled], "true", StringComparison.OrdinalIgnoreCase);
-
     public async Task SyncAsync(
         long localUserId,
         string validatedObjectId,
         string? graphToken,
         CancellationToken cancellationToken)
     {
-        if (!Enabled || IsLoopbackTestIssuer || string.IsNullOrWhiteSpace(graphToken))
+        if (IsLoopbackTestIssuer)
         {
             return;
         }
 
-        var graphEmployeeId = await GetGraphEmployeeIdentifierAsync(
-            validatedObjectId, graphToken, cancellationToken);
+        var graphEmployeeId = string.IsNullOrWhiteSpace(graphToken)
+            ? await FindStoredEmployeeCodeAsync(localUserId, cancellationToken)
+            : await GetGraphEmployeeIdentifierAsync(validatedObjectId, graphToken, cancellationToken);
         if (graphEmployeeId is null)
         {
             LogOutcome("skipped", "graph_profile_unavailable");
@@ -116,7 +114,10 @@ public sealed class StaffProfileSyncService(
             return;
         }
 
-        var managerCode = StaffField(staff, "managerEmployeeCode");
+        // GHE approval is assigned to the SalaryManager. HIS uses the entity
+        // code as the staff-search key for this relationship.
+        var managerCode = StaffField(staff,
+            "salaryManagerEntityCode", "salaryManagerEmployeeCode", "salaryManagerEmployeeId", "managerEmployeeCode");
         var terminationDate = ParseTerminationDate(StaffField(staff, "terminationDate"));
         var employmentStatus = NullIfEmpty(StaffField(staff, "employmentStatus"));
         var employmentType = NullIfEmpty(StaffField(staff, "employmentType"));
@@ -129,6 +130,16 @@ public sealed class StaffProfileSyncService(
             localUserId, employeeCode, name, email, departmentId.Value,
             position, organizationId.Value, branchName, employmentStatus, employmentType,
             terminationDate, managerCode, managerId, cancellationToken);
+    }
+
+    private async Task<string?> FindStoredEmployeeCodeAsync(
+        long localUserId, CancellationToken cancellationToken)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var command = new NpgsqlCommand(
+            "SELECT NULLIF(btrim(\"teamMemberNumber\"), '') FROM \"User\" WHERE id = $1", connection);
+        command.Parameters.AddWithValue(localUserId);
+        return await command.ExecuteScalarAsync(cancellationToken) as string;
     }
 
     private async Task<string?> GetGraphEmployeeIdentifierAsync(
@@ -479,6 +490,27 @@ public sealed class StaffProfileSyncService(
         return matches;
     }
 
+    private static async Task<List<(long Id, bool Active)>> ReadEmployeeMatchesAsync(
+        NpgsqlConnection connection, NpgsqlTransaction transaction,
+        string employeeCode, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(
+            """
+            SELECT id, "isActive" FROM "User"
+            WHERE lower(trim("teamMemberNumber")) = lower($1)
+            LIMIT 2
+            """, connection, transaction);
+        command.Parameters.AddWithValue(employeeCode);
+        var matches = new List<(long Id, bool Active)>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            matches.Add((reader.GetInt64(0), reader.GetBoolean(1)));
+        }
+
+        return matches;
+    }
+
     private async Task<long?> UpsertManagerAccountAsync(
         string managerCode, string name, string email, long departmentId, string position,
         long organizationId, string branchName, CancellationToken cancellationToken)
@@ -666,7 +698,14 @@ public sealed class StaffProfileSyncService(
                 "staffBranchCode" = $7, "staffEmploymentStatus" = $8, "staffEmploymentType" = $9,
                 "staffTerminationDate" = $10, "staffProfileSyncedAt" = now(),
                 "managerId" = $11, "updatedAt" = now()
-            WHERE id = $12
+            WHERE id = $12 AND (
+                name IS DISTINCT FROM $1 OR email IS DISTINCT FROM $2 OR
+                "teamMemberNumber" IS DISTINCT FROM $3 OR "departmentId" IS DISTINCT FROM $4 OR
+                position IS DISTINCT FROM $5 OR "organizationId" IS DISTINCT FROM $6 OR
+                "staffBranchCode" IS DISTINCT FROM $7 OR "staffEmploymentStatus" IS DISTINCT FROM $8 OR
+                "staffEmploymentType" IS DISTINCT FROM $9 OR "staffTerminationDate" IS DISTINCT FROM $10 OR
+                "managerId" IS DISTINCT FROM $11
+            )
             """, connection, transaction))
         {
             update.Parameters.AddWithValue(name);
@@ -683,7 +722,13 @@ public sealed class StaffProfileSyncService(
             update.Parameters.AddWithValue(localUserId);
             try
             {
-                await update.ExecuteNonQueryAsync(cancellationToken);
+            var changed = await update.ExecuteNonQueryAsync(cancellationToken);
+            if (changed == 0)
+            {
+                await transaction.CommitAsync(cancellationToken);
+                LogOutcome("skipped", "profile_current");
+                return;
+            }
             }
             catch (PostgresException exception) when (exception.SqlState == "23505")
             {
@@ -709,13 +754,13 @@ public sealed class StaffProfileSyncService(
     public async Task<long?> ProvisionAsync(
         string validatedObjectId, string? graphToken, CancellationToken cancellationToken)
     {
-        if (!Enabled || IsLoopbackTestIssuer || string.IsNullOrWhiteSpace(graphToken))
+        if (IsLoopbackTestIssuer || string.IsNullOrWhiteSpace(graphToken))
         {
             return null;
         }
 
         var graphEmployeeId = await GetGraphEmployeeIdentifierAsync(
-            validatedObjectId, graphToken, cancellationToken);
+            validatedObjectId, graphToken!, cancellationToken);
         if (graphEmployeeId is null)
         {
             return null;
@@ -764,7 +809,8 @@ public sealed class StaffProfileSyncService(
             return null;
         }
 
-        var managerCode = StaffField(staff, "managerEmployeeCode");
+        var managerCode = StaffField(staff,
+            "salaryManagerEntityCode", "salaryManagerEmployeeCode", "salaryManagerEmployeeId", "managerEmployeeCode");
         var managerId = await ResolveOrProvisionManagerAsync(managerCode, organizationId.Value, cancellationToken);
 
         return await LinkOrCreateAsync(
@@ -798,8 +844,8 @@ public sealed class StaffProfileSyncService(
             return existingBySubject;
         }
 
-        var matches = await ReadManagerMatchesAsync(
-            connection, transaction, employeeCode, organizationId, cancellationToken);
+        var matches = await ReadEmployeeMatchesAsync(
+            connection, transaction, employeeCode, cancellationToken);
         if (matches.Count > 1)
         {
             LogOutcome("blocked", "identity_ambiguous");

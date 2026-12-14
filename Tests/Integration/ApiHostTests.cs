@@ -411,7 +411,6 @@ public sealed class ApiHostTests
             builder.UseSetting("OIDC_AUDIENCE", "ghe-test-api-audience");
             builder.UseSetting("OIDC_ALLOWED_CLIENT_IDS", "test-spa-client-id");
             builder.UseSetting("OIDC_REQUIRED_SCOPE", "access_as_user");
-            builder.UseSetting("STAFF_PROFILE_SYNC_ENABLED", "true");
             builder.UseSetting("HIS_BASE_URL", "https://his.test/staff");
             builder.UseSetting("HIS_ALLOWED_HOSTS", "his.test");
             builder.UseSetting("STAFF_BRANCH_ORG_MAP", """{"HOLLYWOODBETS":"HB"}""");

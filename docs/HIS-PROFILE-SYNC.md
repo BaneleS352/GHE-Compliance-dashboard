@@ -2,40 +2,48 @@
 
 ## Current implementation
 
-There are two separate HIS flows in the ASP.NET API:
+There are two HIS sign-in paths in the ASP.NET API:
 
-- **Entra sign-in:** `GET /api/auth/me` may send the Graph access token to the
-  optional `StaffProfileSyncService` when `STAFF_PROFILE_SYNC_ENABLED=true`.
-  The service validates the Graph object ID against the authenticated `oid`,
-  reads the Graph employee ID, and requests the corresponding HIS record from
-  the configured `HIS_BASE_URL` (`employeeId`, then `employeeCode`). For a
+- **Entra sign-in:** `GET /api/auth/me` runs `StaffProfileSyncService` for
+  every existing linked account. With a Graph access token, the service
+  validates the Graph object ID against the authenticated `oid` and uses the
+  Graph employee ID. Without one, it uses the employee code already linked to
+  the local account. It requests the corresponding HIS record from the
+  configured `HIS_BASE_URL` (`employeeId`, then `employeeCode`). For a
   unique, complete record it applies the HIS-owned fields in one short
   transaction after all upstream calls finish: name, employee code, department,
   position, organization (from `STAFF_BRANCH_ORG_MAP`), branch code,
   employment status/type, termination date, resolved manager, and
-  `staffProfileSyncedAt`. Role, `isActive`, identity links, team membership,
+  `staffProfileSyncedAt` when HIS-owned fields differ. A matching profile is
+  read without a write. Role, `isActive`, identity links, team membership,
   workflow data, and declarations are never written by the sync. Missing
   configuration, HIS no-match, incomplete upstream data, and upstream failures
   are optional enrichment (the verified Graph employee code is still persisted
   when possible); Graph/HIS employee-code/email identity conflicts block the
   request with a 403. The sync does not create a missing Entra user.
-- **Local employee authentication:** `HisStaffProvisioningService` provisions
-  an employee record from HIS only when the nonproduction local-auth flow is
-  enabled. It requires a valid HTTPS endpoint and an explicit branch-to-org
-  mapping, validates the returned employee record, resolves the department
-  and manager, and never grants an application role or reactivates a disabled
-  account based on HIS data.
+- **Local employee authentication:** `HisStaffProvisioningService` looks up
+  the entered employee code on every sign-in attempt and creates or reconciles
+  the profile before OTP is issued. It requires a valid HTTPS endpoint and an
+  explicit branch-to-org mapping, validates the returned employee record,
+  resolves the department and manager, and never grants an application role or
+  reactivates a disabled account based on HIS data. A matched manager profile
+  is refreshed from their own verified HIS record while preserving local role
+  and active status.
 
 The local PostgreSQL user row remains authoritative for role, active status,
 organization/department links, manager relationship, workflow permissions,
 and declaration history. Production identity is Entra/OIDC; the local-auth
 provisioning flow is not a production login path.
 
-The older sections of this document described a Node implementation that
-created Entra profiles and refreshed HIS-owned fields during `/me`. Those
-claims do not describe the current ASP.NET code and are intentionally not
-carried forward. Full Graph/HIS staging behavior and field synchronization
-remain acceptance work; see [TEST-COVERAGE-GOAL.md](TEST-COVERAGE-GOAL.md).
+The current OIDC first-login path uses the existing Graph-to-HIS identity
+flow to obtain an employee code before it can link or create a profile. For
+declaration routing, the confirmed SalaryManager identifier is
+`salaryManagerEntityCode`; the separate `managerEmployeeCode` identifies the
+line manager and is a fallback for older HIS responses. Pending declaration
+notifications go to the linked SalaryManager through the existing workflow
+notification path.
+Staging acceptance remains required; see
+[TEST-COVERAGE-GOAL.md](TEST-COVERAGE-GOAL.md).
 
 ## Security boundaries
 
@@ -45,13 +53,14 @@ remain acceptance work; see [TEST-COVERAGE-GOAL.md](TEST-COVERAGE-GOAL.md).
   match `HIS_ALLOWED_HOSTS` when an allow-list is configured.
 - HIS employee codes are not used as application role or authorization claims.
 - Manager links use the local `User.managerId` foreign key; names are not
-  account-link identifiers.
+  account-link identifiers. The SalaryManager entity code is queried through
+  the configured HIS employee search endpoint and validated against its
+  returned employee code.
 - Do not log bearer tokens, raw Graph/HIS responses, or credentials.
 
 ## Configuration
 
 ```dotenv
-STAFF_PROFILE_SYNC_ENABLED=false
 STAFF_API_ENDPOINT=https://approved-his-host.example/api/Staff/SearchEmployees
 STAFF_API_ALLOWED_HOSTS=approved-his-host.example
 AUTH_TOKEN=

@@ -98,7 +98,7 @@ public sealed class StaffProfileSyncTests
             -- fixture organizations before recreating the fixture rows.
             DELETE FROM "User" WHERE "organizationId" IN (97001, 97002)
                OR id IN (97201, 97202, 97203, 97204);
-            DELETE FROM "Department" WHERE id = 97101;
+            DELETE FROM "Department" WHERE id IN (97101, 97102);
             DELETE FROM "Organization" WHERE id IN (97001, 97002);
 
             INSERT INTO "Organization" (id, name, "shortCode", "updatedAt")
@@ -142,13 +142,114 @@ public sealed class StaffProfileSyncTests
     }
 
     [Test]
+    public async Task Existing_openid_user_is_reconciled_by_stored_employee_code_without_graph_token()
+    {
+        var service = Service(_ => StaffResponse());
+        await service.SyncAsync(LocalUserId, ObjectId, null, CancellationToken.None);
+
+        var profile = await ReadProfileAsync(LocalUserId);
+        Assert.Multiple(() =>
+        {
+            Assert.That(profile.Name, Is.EqualTo("Nomvula Dlamini"));
+            Assert.That(profile.Position, Is.EqualTo("Senior Brand Manager"));
+            Assert.That(profile.SyncedAt, Is.Not.Null);
+        });
+    }
+
+    [Test]
+    public async Task Salary_manager_entity_code_takes_precedence_over_line_manager_code()
+    {
+        await ExecuteAsync("""
+            INSERT INTO "User" (id, name, email, role, "teamMemberNumber", position,
+                                 "organizationId", "departmentId", "updatedAt")
+            VALUES (97204, 'Old Salary Manager', 'old.salary@verify.test', 'approver', '2951',
+                    'Finance Manager', 97001, 97101, now());
+            """);
+        var service = Service(request =>
+        {
+            var query = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(request.RequestUri!.Query);
+            var code = query.TryGetValue("employeeId", out var employeeId) ? employeeId.ToString() : "";
+            return code == "2951"
+                ? Json(new
+                {
+                    success = true,
+                    data = new[]
+                    {
+                        new
+                        {
+                            employeeCode = "2951",
+                            fullName = "Michael Collins",
+                            email = "michael@verify.test",
+                            departmentName = "Marketing",
+                            jobTitle = "Salary Manager",
+                            branchName = "HOLLYWOODBETS",
+                        },
+                    },
+                })
+                : StaffResponse(SalaryManagerCode: "2951");
+        });
+
+        await service.SyncAsync(LocalUserId, ObjectId, "graph-token", CancellationToken.None);
+
+        var profile = await ReadProfileAsync(LocalUserId);
+        Assert.That(profile.ManagerId, Is.EqualTo(97204L));
+        Assert.That(await ReadScalarIntAsync(
+            """SELECT count(*) FROM "User" WHERE id = 97204 AND name = 'Old Salary Manager'"""), Is.EqualTo(1),
+            "approver details are refreshed when that manager signs in");
+    }
+
+    [Test]
+    public async Task Salary_manager_profile_is_reconciled_when_the_manager_signs_in()
+    {
+        await ExecuteAsync("""
+            INSERT INTO "User" (id, name, email, role, "teamMemberNumber", position,
+                                 "organizationId", "departmentId", "updatedAt")
+            VALUES (97204, 'Old Salary Manager', 'old.salary@verify.test', 'approver', '2951',
+                    'Finance Manager', 97001, 97101, now());
+            """);
+        var service = Service(request =>
+        {
+            var query = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(request.RequestUri!.Query);
+            var code = query.TryGetValue("employeeId", out var employeeId) ? employeeId.ToString() : "";
+            return code == "2951"
+                ? Json(new
+                {
+                    success = true,
+                    data = new[]
+                    {
+                        new
+                        {
+                            employeeCode = "2951",
+                            fullName = "Michael Collins",
+                            email = "michael@verify.test",
+                            departmentName = "Marketing",
+                            jobTitle = "Salary Manager",
+                            branchName = "HOLLYWOODBETS",
+                            managerEmployeeCode = "",
+                        },
+                    },
+                })
+                : StaffResponse(EmployeeCode: null);
+        });
+
+        await service.SyncAsync(97204, "salary-manager-oid", null, CancellationToken.None);
+
+        Assert.That(await ReadScalarIntAsync(
+            """SELECT count(*) FROM "User" WHERE id = 97204 AND name = 'Michael Collins' AND email = 'michael@verify.test'"""),
+            Is.EqualTo(1));
+    }
+
+    [Test]
     public async Task Repeated_sync_is_idempotent()
     {
         var service = Service(_ => StaffResponse());
         await service.SyncAsync(LocalUserId, ObjectId, "graph-token", CancellationToken.None);
         var first = await ReadProfileAsync(LocalUserId);
+        var updatedAt = await ReadScalarDateTimeAsync("""SELECT "updatedAt" FROM "User" WHERE id = 97201""");
         await service.SyncAsync(LocalUserId, ObjectId, "graph-token", CancellationToken.None);
         var second = await ReadProfileAsync(LocalUserId);
+        var updatedAtAfterReconcile = await ReadScalarDateTimeAsync(
+            """SELECT "updatedAt" FROM "User" WHERE id = 97201""");
 
         Assert.Multiple(() =>
         {
@@ -159,6 +260,8 @@ public sealed class StaffProfileSyncTests
             Assert.That(second.SyncedAt, Is.Not.Null);
             Assert.That(second.SyncedAt!.Value,
                 Is.GreaterThanOrEqualTo(first.SyncedAt ?? DateTime.MinValue));
+            Assert.That(updatedAtAfterReconcile, Is.EqualTo(updatedAt),
+                "an up-to-date HIS profile does not trigger a database update");
         });
     }
 
@@ -329,6 +432,34 @@ public sealed class StaffProfileSyncTests
             Assert.That(profile.DepartmentId, Is.EqualTo(DepartmentId));
             Assert.That(profile.OrganizationId, Is.EqualTo(OrgId));
         });
+    }
+
+    [Test]
+    public async Task Openid_onboarding_reconciles_existing_employee_across_branch_change()
+    {
+        await ExecuteAsync("""
+            INSERT INTO "Department" (id, "organizationId", name, "updatedAt")
+            VALUES (97102, 97002, 'Marketing', now());
+            INSERT INTO "User" (id, name, email, role, "teamMemberNumber", position,
+                                 "organizationId", "departmentId", "updatedAt")
+            VALUES (97203, 'Old Profile', 'old.profile@verify.test', 'approver', 'HB-99999',
+                    'Analyst', 97002, 97102, now());
+            """);
+
+        var service = Service(
+            _ => StaffResponse(EmployeeCode: "HB-99999", ManagerCode: ""),
+            GraphResponder("HB-99999"));
+        var id = await service.ProvisionAsync(ObjectId, "graph-token", CancellationToken.None);
+
+        Assert.That(id, Is.EqualTo(97203L));
+        var profile = await ReadProfileAsync(97203);
+        Assert.Multiple(() =>
+        {
+            Assert.That(profile.OrganizationId, Is.EqualTo(OrgId));
+            Assert.That(profile.Role, Is.EqualTo("approver"), "HIS does not replace the local role");
+        });
+        Assert.That(await ReadScalarIntAsync(
+            """SELECT count(*) FROM "User" WHERE lower("teamMemberNumber") = 'hb-99999'"""), Is.EqualTo(1));
     }
 
     [Test]
@@ -569,7 +700,6 @@ public sealed class StaffProfileSyncTests
             Source(),
             new StaticConfiguration(new Dictionary<string, string?>
             {
-                ["STAFF_PROFILE_SYNC_ENABLED"] = "true",
                 ["HIS_BASE_URL"] = "https://his.test/staff",
                 ["HIS_ALLOWED_HOSTS"] = "his.test",
                 ["HIS_TOKEN"] = "test-his-token",
@@ -581,19 +711,21 @@ public sealed class StaffProfileSyncTests
 
     private static HttpResponseMessage StaffResponse(
         string? EmployeeCode = "HB-204478", string ManagerCode = "HB-10001",
-        string Email = "nomvula@hb.co.za", string Branch = "HOLLYWOODBETS")
+        string Email = "nomvula@hb.co.za", string Branch = "HOLLYWOODBETS",
+        string? SalaryManagerCode = null)
     {
         if (EmployeeCode is null)
         {
             return Json(new { success = false, data = Array.Empty<object>() });
         }
 
-        return Json(new { success = true, data = new[] { StaffRecord(EmployeeCode, ManagerCode, Email, Branch) } });
+        return Json(new { success = true, data = new[] { StaffRecord(EmployeeCode, ManagerCode, Email, Branch, SalaryManagerCode) } });
     }
 
     private static object StaffRecord(
         string EmployeeCode, string ManagerCode = "HB-10001",
-        string Email = "nomvula@hb.co.za", string Branch = "HOLLYWOODBETS") => new
+        string Email = "nomvula@hb.co.za", string Branch = "HOLLYWOODBETS",
+        string? SalaryManagerCode = null) => new
     {
         employeeCode = EmployeeCode,
         fullName = "Nomvula Dlamini",
@@ -602,6 +734,7 @@ public sealed class StaffProfileSyncTests
         jobTitle = "Senior Brand Manager",
         branchName = Branch,
         managerEmployeeCode = ManagerCode,
+        salaryManagerEntityCode = SalaryManagerCode,
         employmentStatus = "Active",
         employmentType = "Permanent",
         terminationDate = "0001-01-01T00:00:00Z",
@@ -673,6 +806,20 @@ public sealed class StaffProfileSyncTests
         await using var connection = await Source().OpenConnectionAsync();
         await using var command = new NpgsqlCommand(sql, connection);
         await command.ExecuteNonQueryAsync();
+    }
+
+    private static async Task<int> ReadScalarIntAsync(string sql)
+    {
+        await using var connection = await Source().OpenConnectionAsync();
+        await using var command = new NpgsqlCommand(sql, connection);
+        return Convert.ToInt32(await command.ExecuteScalarAsync());
+    }
+
+    private static async Task<DateTime> ReadScalarDateTimeAsync(string sql)
+    {
+        await using var connection = await Source().OpenConnectionAsync();
+        await using var command = new NpgsqlCommand(sql, connection);
+        return (DateTime)(await command.ExecuteScalarAsync())!;
     }
 
     private static NpgsqlDataSource Source()
