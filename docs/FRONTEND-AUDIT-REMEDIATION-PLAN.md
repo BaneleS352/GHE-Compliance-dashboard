@@ -1,9 +1,9 @@
 # GHE Frontend Audit Remediation Plan
 
-**Current status (2026-12-08):** the planned frontend remediation and local
-automated implementation gates are complete. The ASP.NET browser suite reached
-66/66 in CI run `47795135916`. Remaining browser, staging, deployment,
-accessibility, email, and telemetry acceptance is tracked in
+**Current status (2026-12-14):** local frontend automated gates pass, and the
+current 77-test ASP.NET Playwright suite passes with whole-page integrity checks
+in every test. CI for the current worktree and remaining staging, deployment,
+accessibility, email, and telemetry acceptance are tracked in
 [`TEST-COVERAGE-GOAL.md`](TEST-COVERAGE-GOAL.md). The dated sections below are
 implementation history; older Node commands and counts are not current gates.
 

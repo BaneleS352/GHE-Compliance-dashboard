@@ -241,17 +241,17 @@ export async function login(page: Page, email: string) {
   // The app shell and auth readiness are asserted below. Waiting for DOMContentLoaded
   // here can hang on the SPA's external resources during a long serial E2E run.
   await page.reload({ waitUntil: "commit" });
-  // Desktop renders the sidebar inside <aside>; mobile renders the compact
-  // navigation as a top-level <nav>. The hidden breakpoint twin is always
-  // present in the DOM, so qualify with :visible — a bare waitForSelector
-  // latches onto the first DOM match (the hidden desktop nav on mobile)
-  // and times out even though the mobile nav is showing.
-  await waitForSidebar(page);
   const navigation = user?.role === "admin"
     ? ["Dashboard", "Approval Queue", "Users", "Workflows", "Config", "Reports", "Approval Options"]
     : user?.role === "approver"
       ? ["Dashboard", "New Declaration", "Approval Queue", "All Declarations", "Reports"]
       : ["New Declaration", "My Declarations"];
+  // Desktop renders the sidebar inside <aside>; mobile renders the compact
+  // navigation as a top-level <nav>. The hidden breakpoint twin is always
+  // present in the DOM, so qualify with :visible — a bare waitForSelector
+  // latches onto the first DOM match (the hidden desktop nav on mobile)
+  // and times out even though the mobile nav is showing.
+  await waitForSidebar(page, navigation[0]);
   const isTeamMember = user?.role === "teamMember";
   const landingComponents = !isTeamMember
     ? [
@@ -275,11 +275,14 @@ export async function login(page: Page, email: string) {
  * timeout hides the only evidence anyone can read. Capture what the app
  * actually shows and what /api/auth/me returns before rethrowing.
  */
-async function waitForSidebar(page: Page) {
+async function waitForSidebar(page: Page, firstDestination: string) {
   try {
-    await page.locator("aside nav:visible, nav:visible").first().waitFor({ timeout: 15000 });
+    const navigation = page.getByRole("navigation")
+      .filter({ has: page.getByRole("button", { name: firstDestination, exact: true }) })
+      .first();
+    await navigation.waitFor({ state: "visible", timeout: 20000 });
   } catch (error) {
-    const state = await page.evaluate(async () => {
+    const state = await page.evaluate(async (jwksUrl) => {
       const token = sessionStorage.getItem("e2e.auth.token");
       // Probe three things at once: /me tells us whether identity resolved,
       // /api/health tells us whether the backend is even up, and the rate
@@ -307,7 +310,7 @@ async function waitForSidebar(page: Page) {
       try {
         // The provider is spawned by global-setup; if it died mid-run every
         // later token fails validation and the whole suite fails identically.
-        await fetch("http://127.0.0.1:55439/discovery/v2.0/keys", { mode: "no-cors" });
+        await fetch(`${jwksUrl}/discovery/v2.0/keys`, { mode: "no-cors" });
         jwks = "reachable";
       } catch (err) {
         jwks = `unreachable ${(err as Error).message}`;
@@ -320,7 +323,7 @@ async function waitForSidebar(page: Page) {
         hasToken: Boolean(token),
         bodyText: (document.body?.innerText || "").replace(/\s+/g, " ").slice(0, 250),
       };
-    });
+    }, process.env.E2E_JWKS_URL || "http://127.0.0.1:55439");
     throw new Error(`sidebar never rendered ${JSON.stringify(state)} :: ${(error as Error).message}`);
   }
 }

@@ -1,7 +1,7 @@
 # Codebase Audit and Cleanup Tracker
 
 **Status:** Active; source behavior still requires periodic review.
-**Updated:** 2026-12-08
+**Updated:** 2026-12-14
 
 This tracker records current audit work. For release readiness, use
 [TEST-COVERAGE-GOAL.md](TEST-COVERAGE-GOAL.md). Migration plans and dated audit
@@ -27,6 +27,11 @@ reports are historical evidence, not live checklists.
 - Local Compose defaults the API to Development to match its bundled non-TLS
   PostgreSQL service. Production deployments must explicitly select Production
   and provide verified-TLS database URLs.
+- Whole-page E2E contracts now cover all 77 discovered Playwright tests and
+  their meaningful direct and helper interactions. The static quality gate
+  passes; a clean local browser run passed 77/77 against disposable PostgreSQL.
+  Current-worktree CI and production-like browser acceptance remain open in the
+  coverage goal.
 - `dev.bat` now starts pinned Azurite through `npx` and no longer checks for or
   invokes Docker. Local Azurite data is stored under the user's LocalAppData.
 

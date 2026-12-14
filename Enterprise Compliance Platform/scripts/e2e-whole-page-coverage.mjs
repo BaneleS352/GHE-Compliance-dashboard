@@ -20,11 +20,14 @@ const actionMethods = new Set([
   "check", "setChecked", "uncheck", "hover", "focus", "blur", "goto", "reload",
   "goBack", "goForward", "setContent", "setViewportSize", "dispatchEvent",
   "tap", "dblclick", "dragTo", "dragAndDrop", "clear", "type", "selectText",
-  "move", "wheel", "down", "up", "insertText", "scrollIntoViewIfNeeded",
+  "move", "wheel", "down", "up", "insertText", "scrollIntoViewIfNeeded", "evaluate",
 ]);
 const wholePageChecks = new Set([
   "assertWholePage", "assertCurrentWholePage", "assertCurrentPage", "assertSignedOutPage",
 ]);
+// These low-level UI actions are intentionally checked by their composite
+// page-object method, which installs the destination contract before asserting.
+const delegatedActionHelpers = new Set(["clickSidebar"]);
 const purePageChecks = new Set([
   "assertWholePage", "assertCurrentWholePage", "assertCurrentPage", "assertSignedOutPage", "assertVisible", "assertPage",
 ]);
@@ -64,11 +67,73 @@ function collectCalls(node, sourceFile, calls = []) {
   return calls;
 }
 
+function evaluationPerformsMutation(call, sourceFile) {
+  if (!ts.isCallExpression(call) || callName(call) !== "evaluate") return false;
+  const callback = call.arguments[0];
+  // An opaque callback cannot be proven read-only, so require its caller to
+  // recheck the page just as for a callback with a visible mutation.
+  if (!callback || (!ts.isArrowFunction(callback) && !ts.isFunctionExpression(callback))) return true;
+
+  const mutatingBrowserMethods = new Set([
+    "setItem", "removeItem", "clear", "click", "focus", "blur", "select", "reset", "submit",
+    "requestSubmit", "setAttribute", "removeAttribute", "toggleAttribute", "append",
+    "prepend", "appendChild", "insertAdjacentHTML", "insertAdjacentElement",
+    "replaceChildren", "replaceWith", "replaceChild", "remove", "dispatchEvent",
+    "scrollIntoView", "scrollTo", "scrollBy", "setRangeText", "setSelectionRange",
+    "reload", "assign", "replace", "pushState", "replaceState",
+  ]);
+  if (collectCalls(callback, sourceFile).some((candidate) =>
+    ts.isPropertyAccessExpression(candidate.expression)
+      && mutatingBrowserMethods.has(candidate.expression.name.text))) return true;
+
+  const assignmentOperators = new Set([
+    ts.SyntaxKind.EqualsToken, ts.SyntaxKind.PlusEqualsToken, ts.SyntaxKind.MinusEqualsToken,
+    ts.SyntaxKind.AsteriskEqualsToken, ts.SyntaxKind.AsteriskAsteriskEqualsToken,
+    ts.SyntaxKind.SlashEqualsToken, ts.SyntaxKind.PercentEqualsToken, ts.SyntaxKind.AmpersandEqualsToken,
+    ts.SyntaxKind.BarEqualsToken, ts.SyntaxKind.CaretEqualsToken, ts.SyntaxKind.LessThanLessThanEqualsToken,
+    ts.SyntaxKind.GreaterThanGreaterThanEqualsToken, ts.SyntaxKind.GreaterThanGreaterThanGreaterThanEqualsToken,
+  ]);
+  let propertyAssignment = false;
+  const findPropertyAssignments = (node) => {
+    if (ts.isBinaryExpression(node) && assignmentOperators.has(node.operatorToken.kind)
+      && ts.isPropertyAccessExpression(node.left)) propertyAssignment = true;
+    if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) {
+      if ((node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken)
+        && ts.isPropertyAccessExpression(node.operand)) propertyAssignment = true;
+    }
+    ts.forEachChild(node, findPropertyAssignments);
+  };
+  findPropertyAssignments(callback.body);
+  if (propertyAssignment) return true;
+
+  return collectCalls(callback, sourceFile).some((candidate) => {
+    if (!ts.isCallExpression(candidate) || !ts.isIdentifier(candidate.expression)
+      || candidate.expression.text !== "fetch") return false;
+    const init = candidate.arguments[1];
+    if (!init) return false; // fetch defaults to GET
+    if (!ts.isObjectLiteralExpression(init)) return true;
+    if (init.properties.some((property) => ts.isSpreadAssignment(property))) return true;
+    const method = init.properties.find((property) => {
+      if (!ts.isPropertyAssignment(property)) return false;
+      const name = property.name;
+      return (ts.isIdentifier(name) || ts.isStringLiteral(name)) && name.text === "method";
+    });
+    if (!method) return init.properties.some((property) =>
+      ts.isPropertyAssignment(property)
+      && (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name))
+      && property.name.text === "body");
+    if (!ts.isPropertyAssignment(method)) return true;
+    return !ts.isStringLiteral(method.initializer)
+      || !/^(GET|HEAD)$/i.test(method.initializer.text);
+  });
+}
+
 function collectDirectActions(node, sourceFile, actions = []) {
   if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
     const method = node.expression.name.text;
     const receiver = node.expression.expression.getText(sourceFile).replace(/\s+/g, "");
-    const apiOrEvaluation = receiver.startsWith("page.request") || receiver === "page.evaluate";
+    const isMutatingEvaluation = method === "evaluate" && evaluationPerformsMutation(node, sourceFile);
+    const apiOrEvaluation = receiver.startsWith("page.request") || (method === "evaluate" && !isMutatingEvaluation);
     const wrappedPageObjectAction = ["this", "app", "decl", "declaration"].includes(receiver)
       && pageObjectInteractionMethods.has(method);
     if (actionMethods.has(method) && !apiOrEvaluation && !wrappedPageObjectAction) actions.push(node);
@@ -87,7 +152,10 @@ function isPageObjectInteraction(call, sourceFile) {
 }
 
 function auditActionBody(body, sourceFile, file, label, { navigationSequence = false, compoundSelection = false } = {}) {
-  const actions = collectDirectActions(body, sourceFile)
+  const actions = [
+    ...collectDirectActions(body, sourceFile),
+    ...collectCalls(body, sourceFile).filter((call) => delegatedActionHelpers.has(callName(call))),
+  ]
     .sort((a, b) => a.getStart(sourceFile) - b.getStart(sourceFile));
   if (actions.length === 0) return;
   helperActionCount += actions.length;
@@ -171,27 +239,38 @@ for (const file of analysisFiles) {
   function auditHelperFunctions(node) {
     if (ts.isFunctionDeclaration(node) && node.body && node.name) {
       const name = node.name.text;
-      if (name !== "clickSidebar" && name !== "waitForSidebar" && name !== "pageState" && name !== "apiRequest" && name !== "sessionToken" && name !== "login") {
-        auditActionBody(node.body, sourceFile, file, `${helperInteractionFunctions.has(name) ? "interaction helper" : "helper"} ${name}`);
+      if (name !== "clickSidebar" && name !== "waitForSidebar" && name !== "pageState" && name !== "apiRequest" && name !== "sessionToken") {
+        auditActionBody(node.body, sourceFile, file, `${helperInteractionFunctions.has(name) ? "interaction helper" : "helper"} ${name}`, {
+          navigationSequence: name === "login",
+        });
       }
     }
-    if (ts.isMethodDeclaration(node) && node.body && helperInteractionFunctions.has(node.name.getText(sourceFile))) {
+    if (ts.isMethodDeclaration(node) && node.body) {
       const name = node.name.getText(sourceFile);
-      auditActionBody(node.body, sourceFile, file, `page-object method ${name}`, {
-        compoundSelection: name === "select" || name === "receivedGiven",
-      });
+      const calls = collectCalls(node.body, sourceFile);
+      const hasDirectActions = collectDirectActions(node.body, sourceFile).length > 0;
+      const hasDelegatedActions = calls.some((item) => delegatedActionHelpers.has(callName(item)));
+      if (hasDirectActions || hasDelegatedActions) {
+        auditActionBody(node.body, sourceFile, file, `browser method ${name}`, {
+          compoundSelection: name === "select" || name === "receivedGiven",
+        });
+      }
     }
     if (ts.isMethodDeclaration(node) && node.body && pageContractHelpers.has(node.name.getText(sourceFile))) {
       const calls = collectCalls(node.body, sourceFile);
       const actions = collectDirectActions(node.body, sourceFile);
-      if (actions.length && !calls.some((item) => purePageChecks.has(callName(item)))) {
+      const hasInteraction = actions.length > 0 || calls.some((item) =>
+        delegatedActionHelpers.has(callName(item)));
+      if (hasInteraction && !calls.some((item) => purePageChecks.has(callName(item)))) {
         violations.push(`${path.relative(root, file)} page-contract helper ${node.name.getText(sourceFile)} has browser actions but no whole-page assertion`);
       }
     }
     if (ts.isFunctionDeclaration(node) && node.body && pageContractHelpers.has(node.name?.text ?? "")) {
       const calls = collectCalls(node.body, sourceFile);
       const actions = collectDirectActions(node.body, sourceFile);
-      if (actions.length && !calls.some((item) => purePageChecks.has(callName(item)))) {
+      const hasInteraction = actions.length > 0 || calls.some((item) =>
+        delegatedActionHelpers.has(callName(item)));
+      if (hasInteraction && !calls.some((item) => purePageChecks.has(callName(item)))) {
         violations.push(`${path.relative(root, file)} page-contract helper ${node.name.text} has browser actions but no whole-page assertion`);
       }
     }

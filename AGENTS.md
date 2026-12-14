@@ -30,7 +30,7 @@ migration. Git history retains the Node source.
 | `Enterprise Compliance Platform/src/app/pages/` | React page components |
 | `Enterprise Compliance Platform/src/services/api.ts` | API client + `toApiDeclaration`/`mapDeclaration` mappers |
 | `Enterprise Compliance Platform/src/types/declaration.ts` | `Declaration` interface (single source of truth) |
-| `Enterprise Compliance Platform/e2e/` | Playwright browser journeys (66 tests) |
+| `Enterprise Compliance Platform/e2e/` | Playwright browser journeys (77 tests) |
 | `docs/ASP.NET-MIGRATION-PLAN.md` | Historical migration plan and retirement record |
 | `docs/CODEBASE-AUDIT-CLEANUP.md` | Current source audit and cleanup tracker |
 
@@ -87,7 +87,9 @@ smoke-tests the Nginx-to-API health route.
 ### Completed
 - ASP.NET API parity across auth/local auth, declarations, workflow, files,
   reports/exports/document protection, admin configuration, email outbox, HIS.
-- Playwright suite green against ASP.NET: 66/66 (CI run 47795135916).
+- Playwright suite green against ASP.NET: 66/66 in CI run `47795135916`;
+  current local whole-page suite passes 77/77 (2026-12-14). Current changes
+  still need CI evidence.
 - Node retirement: e2e fixtures, seed, OIDC provider, SMTP inbox, HIS stub,
   and the legacy attachment migration now run from `Tools/GheFixtures`; the
   Node backend, its CI jobs, and its dependency audit were removed.

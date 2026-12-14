@@ -1,6 +1,6 @@
 # Test Coverage Completion Goal
 
-**Status:** Active — whole-page checks cover all 77 browser tests; the full suite needs a clean rerun after the login reload fix, and external acceptance remains pending
+**Status:** Active — all 77 browser tests pass with whole-page coverage; external CI and acceptance evidence remains pending
 **Last updated:** 2026-12-14
 **Scope:** Browser, frontend unit, backend API/PostgreSQL/Azurite, CI, staging, deployment, accessibility, and operational acceptance.
 
@@ -55,21 +55,24 @@ implementation evidence and links here for remaining coverage work.
   inventory discovers 77 tests across all 13 specs. A recursive source-level
   AST audit covers Playwright `spec` and `test` files under `e2e/` (including
   nested files and supported TS/JS extensions), found a page contract in every
-  test, and checked 232 direct test interactions,
-  including form entries and keyboard actions, plus 30 shared-helper
+  test, and checked 233 direct test interactions,
+  including form entries and keyboard actions, plus 34 shared-helper
   interactions; the static audit found no unchecked action gap. It verifies
   interaction helpers contain a whole-page assertion rather than trusting
-  their names, and recognizes locator, page, keyboard, mouse, and touch action
-  methods. `npm run quality` enforces those checks in CI. Frontend typecheck,
+  their names, including login and delegated sidebar navigation. It recognizes
+  locator, page, keyboard, mouse, and touch actions plus mutating fetch calls
+  and DOM/storage writes inside `page.evaluate`; opaque evaluate callbacks also
+  require a page check. Negative probes confirmed it rejects an uncovered
+  `page.evaluate` POST and a click in an unregistered page-object method.
+  `npm run quality` enforces these checks in CI. Frontend typecheck,
   Vitest (325/325), production build, and test discovery pass (77 tests in 13
-  specs). On 2026-12-14, a clean browser run against a new isolated PostgreSQL
-  database completed **76/77** with retries disabled. It covered desktop,
-  mobile, loading/error states, protected exports, and approval journeys. The
-  one failure was a 45-second `page.reload()` wait for `DOMContentLoaded` in a
-  serial run. Login now waits for the navigation commit and then asserts the
-  authenticated shell and whole-page contract. The affected export journey
-  passed on rerun (1/1); rerun that journey or the full suite after this change
-  before treating the browser gate as fully green.
+  specs). On 2026-12-14, the full suite passed **77/77** with retries disabled
+  against a fresh isolated PostgreSQL database. It covered desktop, mobile,
+  loading/error states, protected exports, and approval journeys. Long serial
+  runs exposed intermittent login readiness waits; login now waits for the
+  role-specific visible navigation after the document commits, then checks the
+  authenticated shell and whole-page contract. A final clean run passed all
+  tests, including the concurrent approval race and the mobile workflow.
 
   SDK 11.0.101 builds the `net10.0` backend and fixtures. The full .NET suite
   passed **360/360** against local PostgreSQL with Azurite enabled and no skips.
@@ -77,7 +80,7 @@ implementation evidence and links here for remaining coverage work.
   uses a Windows user key container, and the OIDC unreachable-provider test
   signs its token for the dead authority so the test reaches the provider
   availability path. Frontend Vitest passed **325/325**, `npm run quality`
-  checked all 77 tests, 232 direct interactions, and 30 shared-helper
+  checked all 77 tests, 233 direct interactions, and 34 shared-helper
   interactions, `npm run typecheck` passed, and `npm run build` produced the
   production frontend. The .NET 10 runtime and transitive
   `Microsoft.Bcl.Cryptography` dependency are both at patched version 10.0.16;
@@ -97,25 +100,29 @@ implementation evidence and links here for remaining coverage work.
 
 ### Local verification evidence — 2026-12-14
 
-- **Source state:** working tree based on `2f2612b8270d76982b67a56ff0141bb227bcf1c6`,
+- **Source state:** working tree based on `d27147000199b495a508ed66a42944e51fc8780a`,
   with uncommitted changes. This is local evidence, not a CI run for a finalized
   commit.
 - **Environment:** Windows; .NET SDK 11.0.101, .NET 10 runtime 10.0.16, PostgreSQL
   18.6, Azurite 3.38.0, Playwright 1.61.1 with Chromium revision 1228, and the
   .NET fixture host for test OIDC, SMTP capture, and HIS. Docker Desktop's
-  daemon was unavailable.
+  Linux daemon and the GitHub CLI were unavailable, so current-worktree Docker
+  and GitHub Actions runs could not be started from this environment.
 - **Database state:** Playwright used a fresh isolated PostgreSQL database with
   migration and fixture seed. Backend integration tests used a PostgreSQL
   cluster connection with per-fixture disposable databases. The startup
   compatibility check copied only the configured database's migration ledger;
   it did not copy application data.
-- **Commands and results:** `npm run quality` (77 tests, 232 direct actions,
-  30 helper actions audited), `npm run typecheck`, `npm test` (325/325),
-  `npm run build`, `npx playwright test --retries=0` (76/77 before a login
-  reload wait fix; the one affected test passed on rerun),
+- **Commands and results:** `npm run quality` (77 tests, 233 direct actions,
+  34 helper actions audited), `npm run typecheck`, `npm test` (325/325),
+  `npm run build`, `npx playwright test --retries=0` (77/77 on a fresh DB after
+  the login readiness fix),
   `dotnet test Tests/Tests.csproj -c Release --no-restore --nologo` (360/360,
   no skips), and `dotnet list Tests/Tests.csproj package --vulnerable
-  --include-transitive --no-restore` (no vulnerable packages).
+  --include-transitive --no-restore` (no vulnerable packages), plus
+  `docker compose --profile schema-migrate --profile attachment-migration
+  config --quiet` (configuration valid; the unavailable daemon prevented a
+  runtime image smoke test).
 - **Environment variable names used:** Playwright `E2E_PG_DATABASE_URL`,
   `E2E_JWKS_URL`, `E2E_EMAIL_CAPTURE_URL`, `E2E_HIS_HOST`, `E2E_HIS_PORT`,
   `E2E_SMTP_PORT`, `E2E_API_PORT`, `E2E_WEB_PORT`, `AZURITE_CONNECTION_STRING`,
@@ -126,9 +133,6 @@ implementation evidence and links here for remaining coverage work.
   `test-results/` directories. The configured database, PostgreSQL credentials,
   SMTP certificate, and Azurite data were not committed. Current-worktree CI,
   Docker image acceptance, and staging/production evidence remain outstanding.
-  The Playwright run preceded the `Microsoft.Bcl.Cryptography` package pin; the
-  complete backend suite and NuGet vulnerability audit were rerun after that
-  dependency update. No browser source changed in the package-only update.
 
 ### Implemented and verified — 2026-11-27 checkpoint
 
