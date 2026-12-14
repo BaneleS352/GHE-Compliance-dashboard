@@ -77,7 +77,9 @@ test.describe("Declaration contracts", () => {
 
     for (const persona of personas) {
       await app.login(persona.user.email);
-      const navigation = page.locator("aside nav:visible");
+      const navigation = page.locator("nav:visible")
+        .filter({ has: page.getByRole("button", { name: persona.links[0], exact: true }) })
+        .first();
       await expect(navigation.getByRole("button")).toHaveText(persona.links);
       await app.assertCurrentPage();
       for (const label of persona.hidden) {

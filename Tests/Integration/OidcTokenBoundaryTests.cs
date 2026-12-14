@@ -154,7 +154,8 @@ public sealed class OidcTokenBoundaryTests
         using var factory = new GheFactory(Authority);
         using var client = factory.CreateClient();
         using var response = await client.SendAsync(WithToken(MintToken(scenario)));
-        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized), scenario);
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized), $"{scenario}: {body}");
     }
 
     [Test]
@@ -163,8 +164,9 @@ public sealed class OidcTokenBoundaryTests
         var deadAuthority = $"http://127.0.0.1:{FreePort()}";
         using var factory = new GheFactory(deadAuthority);
         using var client = factory.CreateClient();
-        using var response = await client.SendAsync(WithToken(MintToken()));
-        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
+        using var response = await client.SendAsync(WithToken(MintToken(issuer: deadAuthority)));
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable), body);
     }
 
     private static HttpRequestMessage WithToken(string token)
@@ -174,7 +176,7 @@ public sealed class OidcTokenBoundaryTests
         return request;
     }
 
-    private static string MintToken(string scenario = "valid", TestKey? signingKey = null)
+    private static string MintToken(string scenario = "valid", TestKey? signingKey = null, string? issuer = null)
     {
         var key = signingKey ?? MintKey;
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
@@ -186,7 +188,7 @@ public sealed class OidcTokenBoundaryTests
         };
         var payload = new Dictionary<string, object>
         {
-            ["iss"] = scenario == "wrong-issuer" ? "https://wrong.example.test" : Authority,
+            ["iss"] = scenario == "wrong-issuer" ? "https://wrong.example.test" : issuer ?? Authority,
             ["aud"] = scenario == "wrong-audience" ? "wrong-audience" : Audience,
             ["exp"] = scenario == "expired" ? now - 600 : now + 3600,
             ["azp"] = scenario == "untrusted-client" ? "untrusted-client" : ClientId,

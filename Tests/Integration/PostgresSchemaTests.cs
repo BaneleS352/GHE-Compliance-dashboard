@@ -166,7 +166,7 @@ public sealed class PostgresSchemaTests
             ("ledger rows are complete",
                 "SELECT COUNT(*) FROM public.\"_prisma_migrations\" WHERE \"finished_at\" IS NOT NULL AND \"rolled_back_at\" IS NULL"),
             ("ledger records the latest migration",
-                "SELECT COUNT(*) FROM public.\"_prisma_migrations\" WHERE \"migration_name\" = '0027_organization_integrity' AND \"finished_at\" IS NOT NULL"),
+                "SELECT COUNT(*) FROM public.\"_prisma_migrations\" WHERE \"migration_name\" = (SELECT \"migration_name\" FROM public.\"_prisma_migrations\" ORDER BY \"migration_name\" DESC LIMIT 1) AND \"finished_at\" IS NOT NULL"),
             ("User table exists", "SELECT to_regclass('public.\"User\"') IS NOT NULL"),
             ("Declaration table exists", "SELECT to_regclass('public.\"Declaration\"') IS NOT NULL"),
             ("EmailOutbox table exists", "SELECT to_regclass('public.\"EmailOutbox\"') IS NOT NULL"),
@@ -240,7 +240,10 @@ public sealed class PostgresSchemaTests
         await using var latest = new NpgsqlCommand(
             """
             SELECT COUNT(*) FROM public."_prisma_migrations"
-            WHERE "migration_name" = '0027_organization_integrity' AND "finished_at" IS NOT NULL
+            WHERE "migration_name" = (
+                SELECT "migration_name" FROM public."_prisma_migrations"
+                ORDER BY "migration_name" DESC LIMIT 1
+            ) AND "finished_at" IS NOT NULL
             """, connection);
         Assert.That(await latest.ExecuteScalarAsync(), Is.EqualTo(1L));
     }
@@ -439,6 +442,23 @@ public sealed class PostgresSchemaTests
             """, connection))
         {
             await fixture.ExecuteNonQueryAsync();
+        }
+
+        // The self-referencing FK validates existence at statement end, so a
+        // manager inserted later in this same multi-row statement is valid.
+        await using (var managerInsertedLater = new NpgsqlCommand("""
+            INSERT INTO "User" (id, name, email, role, "teamMemberNumber", position, "organizationId", "departmentId", "managerId", "updatedAt")
+            VALUES (99206, 'Integrity Managed User', 'integrity.managed@verify.test', 'teamMember', 'IM-6', 'Analyst', 99001, 99101, 99207, now()),
+                   (99207, 'Integrity Later Manager', 'integrity.manager@verify.test', 'approver', 'IM-7', 'Manager', 99001, 99101, NULL, now())
+            """, connection))
+        {
+            Assert.That(await managerInsertedLater.ExecuteNonQueryAsync(), Is.EqualTo(2));
+        }
+
+        await using (var managerLink = new NpgsqlCommand(
+            """SELECT "managerId" FROM "User" WHERE id = 99206""", connection))
+        {
+            Assert.That(await managerLink.ExecuteScalarAsync(), Is.EqualTo(99207L));
         }
 
         // Department must belong to the user's organization.

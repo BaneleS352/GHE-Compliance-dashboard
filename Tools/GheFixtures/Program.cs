@@ -150,8 +150,13 @@ internal static class FixtureHost
 
         var pem = X509Certificate2.CreateFromPemFile(certPath, keyPath);
         // Re-import through PKCS#12 so SslStream/Kestrel get a usable key on
-        // every platform (ephemeral PEM keys are not accepted everywhere).
-        return X509CertificateLoader.LoadPkcs12(pem.Export(X509ContentType.Pkcs12), password: null);
+        // every platform. Windows Schannel needs a user key container for a
+        // server certificate; omit PersistKeySet so disposal removes it.
+        return X509CertificateLoader.LoadPkcs12(
+            pem.Export(X509ContentType.Pkcs12), password: null,
+            keyStorageFlags: OperatingSystem.IsWindows()
+                ? X509KeyStorageFlags.UserKeySet
+                : X509KeyStorageFlags.EphemeralKeySet);
     }
 }
 

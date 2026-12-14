@@ -113,8 +113,8 @@ test.describe("Phase 2 desktop journey breadth", () => {
       await mediumValue.fill("100");
       await app.assertCurrentPage();
       await save.click();
+      await expect(page.getByRole("status").filter({ hasText: "Configuration saved successfully." })).toHaveText("Configuration saved successfully.");
       await app.assertCurrentPage();
-      await expect(page.locator("main").getByRole("status").filter({ hasText: "Configuration saved successfully." })).toHaveText("Configuration saved successfully.");
       expect(configPuts).toBe(1);
 
       await page.reload({ waitUntil: "domcontentloaded" });

@@ -173,11 +173,13 @@ public sealed class LocalAuthDatabaseTests
     {
         SkipIfUnavailable();
         var challengeId = await InsertChallengeAsync("login");
+        var expiredAt = DateTime.SpecifyKind(DateTime.UtcNow.AddMinutes(-1), DateTimeKind.Unspecified);
         await using (var connection = await _dataSource!.OpenConnectionAsync())
         await using (var expire = new NpgsqlCommand(
-            """UPDATE "LocalAuthChallenge" SET "expiresAt" = now() - interval '1 minute' WHERE id = $1""",
+            """UPDATE "LocalAuthChallenge" SET "expiresAt" = $1 WHERE id = $2""",
             connection))
         {
+            expire.Parameters.AddWithValue(expiredAt);
             expire.Parameters.AddWithValue(challengeId);
             await expire.ExecuteNonQueryAsync();
         }
@@ -287,16 +289,18 @@ public sealed class LocalAuthDatabaseTests
     {
         var id = Guid.NewGuid().ToString("N");
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(code))).ToLowerInvariant();
+        var expiresAt = DateTime.SpecifyKind(DateTime.UtcNow.AddMinutes(5), DateTimeKind.Unspecified);
         await using var connection = await _dataSource!.OpenConnectionAsync();
         await using var insert = new NpgsqlCommand(
             """
             INSERT INTO "LocalAuthChallenge" (id, "userId", "otpHash", purpose, "expiresAt")
-            VALUES ($1, $2, $3, $4, now() + interval '5 minutes')
+            VALUES ($1, $2, $3, $4, $5)
             """, connection);
         insert.Parameters.AddWithValue(id);
         insert.Parameters.AddWithValue(UserId);
         insert.Parameters.AddWithValue(hash);
         insert.Parameters.AddWithValue(purpose);
+        insert.Parameters.AddWithValue(expiresAt);
         await insert.ExecuteNonQueryAsync();
         return id;
     }

@@ -95,7 +95,10 @@ test.describe("Approval Workflow — Full Flow", () => {
     await app.clickReviewFor(declId);
     await app.pickDecision("Accept");
     await app.submitDecision();
-    await app.assertWholePage(approverContract);
+    await app.assertWholePage({
+      ...approverContract,
+      landmarks: ["Declaration Details", "Approval Workflow", "Change History"],
+    });
 
     await app.login(USERS.lindiwe.email);
     await app.sidebar("Approval Queue");
@@ -295,10 +298,21 @@ test.describe("Reports", () => {
     await app.sidebar("Reports");
     const adminContract = { userName: USERS.admin.name, navigation: ["Dashboard", "Approval Queue", "Users", "Workflows", "Config", "Reports", "Approval Options"], landmarks: ["Reports"] };
     await app.assertWholePage(adminContract);
+    await expect(page.getByRole("row").filter({ hasText: USERS.nomvula.name })).toBeVisible();
 
+    const exportDialog = page.getByRole("dialog", { name: "Protect export" });
+    let exportNotice = "";
     await page.getByRole("button", { name: "Export Excel", exact: true }).click();
+    try {
+      await expect.poll(async () => {
+        if (await exportDialog.isVisible().catch(() => false)) return "dialog";
+        exportNotice = await page.getByRole("region", { name: /Notifications/ }).innerText().catch(() => "");
+        return "waiting";
+      }, { timeout: 5000, message: "Excel export should open the password dialog" }).toBe("dialog");
+    } catch (error) {
+      throw new Error(`Excel export dialog did not open; notification=${exportNotice || "none"}. ${(error as Error).message}`);
+    }
     await app.assertWholePage({ ...adminContract, landmarks: ["Reports", "Protect export"] });
-    await expect(page.getByRole("dialog", { name: "Protect export" })).toBeVisible();
     const passwordInputs = await page.getByLabel(/password/i).all();
     await passwordInputs[0].fill("s3cret-download-pw");
     await app.assertCurrentPage();
@@ -307,7 +321,7 @@ test.describe("Reports", () => {
     const downloadPromise = page.waitForEvent("download", { timeout: 30000 });
     await page.getByRole("button", { name: "Protect & Download", exact: true }).click();
     const download = await downloadPromise;
-    await app.assertCurrentPage();
+    await app.assertWholePage(adminContract);
     await expect(page.getByRole("dialog", { name: "Protect export" })).toHaveCount(0);
     expect(download.suggestedFilename()).toMatch(/^protected-.*\.xlsx$/);
     const path = await download.path();

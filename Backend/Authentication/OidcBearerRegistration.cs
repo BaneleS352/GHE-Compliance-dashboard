@@ -177,6 +177,7 @@ public static partial class OidcBearerRegistration
             ValidateLifetime = true,
             RequireExpirationTime = true,
             RequireSignedTokens = true,
+            TryAllIssuerSigningKeys = false,
             ValidAlgorithms = [SecurityAlgorithms.RsaSha256],
             ClockSkew = TimeSpan.Zero,
         };
@@ -221,6 +222,13 @@ public static partial class OidcBearerRegistration
                 context.HandleResponse();
                 var failure = context.AuthenticateFailure;
                 var transient = HasTransientProviderFailure(failure);
+                if (!transient && HasUnknownSigningKey(failure))
+                {
+                    transient = await ProviderHasNoSigningKeysAsync(
+                        context.Options.ConfigurationManager,
+                        context.HttpContext.RequestAborted);
+                }
+
                 var reason = transient
                     ? "provider_unavailable"
                     : failure?.Message switch
@@ -408,6 +416,28 @@ public static partial class OidcBearerRegistration
         }
 
         return false;
+    }
+
+    private static async Task<bool> ProviderHasNoSigningKeysAsync<TConfiguration>(
+        Microsoft.IdentityModel.Protocols.IConfigurationManager<TConfiguration>? configurationManager,
+        CancellationToken cancellationToken)
+        where TConfiguration : class
+    {
+        if (configurationManager is null)
+        {
+            return false;
+        }
+
+        try
+        {
+            var configuration = await configurationManager.GetConfigurationAsync(cancellationToken);
+            return configuration is Microsoft.IdentityModel.Protocols.OpenIdConnect.OpenIdConnectConfiguration
+                { SigningKeys.Count: 0 };
+        }
+        catch (Exception exception) when (HasTransientProviderFailure(exception))
+        {
+            return true;
+        }
     }
 
     /// <summary>Fixed reason vocabulary for token validation failures; no

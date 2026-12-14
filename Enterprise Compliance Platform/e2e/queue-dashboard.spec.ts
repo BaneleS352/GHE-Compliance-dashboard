@@ -65,8 +65,9 @@ test.describe("Queue and dashboard interactions", () => {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => { release = resolve; });
     await page.route("**/api/workflows/queue", async (route) => {
+      const response = await route.fetch();
       await gate;
-      await route.continue();
+      await route.fulfill({ response });
     });
     try {
       await app.sidebar("Approval Queue");

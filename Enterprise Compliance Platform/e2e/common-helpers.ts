@@ -4,7 +4,7 @@ export const USERS = {
   nomvula:  { email: "nomvula@hb.co.za",  role: "teamMember", name: "Nomvula Dlamini" },
   sipho:    { email: "sipho@hb.co.za",    role: "approver",   name: "Sipho Nkosi" },
   lindiwe:  { email: "lindiwe@hb.co.za",  role: "approver",   name: "Lindiwe Zulu" },
-  admin:    { email: "admin@hb.co.za",    role: "admin",      name: "Admin User" },
+  admin:    { email: "admin@hb.co.za",    role: "admin",      name: "System Admin" },
 };
 
 type WholePageComponent = { name: string; locator: Locator };
@@ -35,7 +35,9 @@ function dashboardKpiComponents(page: Page, isAdmin: boolean): WholePageComponen
     : ["Pending Queue", "Approved", "Returned", "Declined", "Total Value"];
   return labels.map((label) => ({
     name: `${label} KPI`,
-    locator: page.getByText(label, { exact: true }),
+    locator: label === "Value Threshold" || label === "Total Value"
+      ? page.getByText(label, { exact: true }).first()
+      : page.getByRole("button", { name: `Filter by ${label}`, exact: true }),
   }));
 }
 
@@ -54,7 +56,7 @@ function dashboardPanelComponents(page: Page, isAdmin: boolean): WholePageCompon
     : ["Team Member Activity", "GHE Distribution", "Overdue 7+ Days"];
   return panels.map((label) => ({
     name: `${label} dashboard panel`,
-    locator: page.getByText(label, { exact: true }),
+    locator: page.getByText(label, { exact: true }).first(),
   }));
 }
 
@@ -76,19 +78,21 @@ async function assertOneComponentAlternative(page: Page, alternatives: WholePage
   let activeAlternative: WholePageAlternative | undefined;
   await expect.poll(async () => {
     for (const alternative of alternatives) {
-      const visible = await Promise.all(alternative.components.map((component) =>
-        component.locator.isVisible().catch(() => false)));
-      if (visible.every(Boolean)) {
+      const missing = await Promise.all(alternative.components.map(async (component) =>
+        await component.locator.isVisible().catch(() => false) ? undefined : component.name));
+      if (missing.every((name) => name === undefined)) {
         activeAlternative = alternative;
-        return alternative.name;
+        return `${alternative.name}: complete`;
       }
     }
-    return "";
-  }, { message: "page did not match any complete component-state contract" }).not.toBe("");
+    const missingByState = await Promise.all(alternatives.map(async (alternative) => {
+      const missing = await Promise.all(alternative.components.map(async (component) =>
+        await component.locator.isVisible().catch(() => false) ? undefined : component.name));
+      return `${alternative.name} missing: ${missing.filter(Boolean).join(", ") || "(none)"}`;
+    }));
+    return missingByState.join("; ");
+  }, { message: "page did not match any complete component-state contract" }).toMatch(/: complete$/);
   expect(activeAlternative, "no complete page component state matched").toBeDefined();
-  for (const component of activeAlternative!.components) {
-    await expect(component.locator, `page component missing: ${component.name}`).toBeVisible();
-  }
 }
 
 function declarationFormComponents(page: Page): WholePageComponent[] {
@@ -148,6 +152,7 @@ export async function assertWholePage(page: Page, expected: WholePageContract) {
     .first();
   await expect(page.getByRole("banner")).toBeVisible();
   await expect(page.getByRole("main")).toBeVisible();
+  await expect(page.getByRole("main"), "page content must not render missing or nonnumeric values").not.toContainText(/\bundefined\b|\bNaN\b|\[object Object\]/i);
   await expect(page.getByRole("button", { name: "Sign out", exact: true })).toBeVisible();
   if (expected.userName) {
     const banner = page.getByRole("banner");
@@ -233,7 +238,9 @@ export async function login(page: Page, email: string) {
   // of unrelated external resources to finish loading.
   await page.goto("/", { waitUntil: "domcontentloaded" });
   await page.evaluate((t) => sessionStorage.setItem("e2e.auth.token", t), token);
-  await page.reload({ waitUntil: "domcontentloaded" });
+  // The app shell and auth readiness are asserted below. Waiting for DOMContentLoaded
+  // here can hang on the SPA's external resources during a long serial E2E run.
+  await page.reload({ waitUntil: "commit" });
   // Desktop renders the sidebar inside <aside>; mobile renders the compact
   // navigation as a top-level <nav>. The hidden breakpoint twin is always
   // present in the DOM, so qualify with :visible — a bare waitForSelector
@@ -418,11 +425,11 @@ export class AppPage {
         { name: "declaration list page heading", locator: page.getByRole("heading", { name: /^(My|All) Declarations$/, exact: false }) },
         { name: "clear declaration filters action", locator: page.getByRole("button", { name: "Clear Filters", exact: true }) },
         { name: "declaration Excel export action", locator: page.getByRole("button", { name: "Export Excel", exact: true }) },
-        { name: "declaration total value KPI", locator: page.getByText("Total Value", { exact: true }) },
-        { name: "pending declaration KPI", locator: page.getByText("Pending", { exact: true }) },
-        { name: "approved declaration KPI", locator: page.getByText("Approved", { exact: true }) },
-        { name: "returned declaration KPI", locator: page.getByText("Returned", { exact: true }) },
-        { name: "declined declaration KPI", locator: page.getByText("Declined", { exact: true }) },
+        { name: "declaration total value KPI", locator: page.getByRole("button", { name: "Filter by Total Value", exact: true }) },
+        { name: "pending declaration KPI", locator: page.getByRole("button", { name: "Filter by Pending", exact: true }) },
+        { name: "approved declaration KPI", locator: page.getByRole("button", { name: "Filter by Approved", exact: true }) },
+        { name: "returned declaration KPI", locator: page.getByRole("button", { name: "Filter by Returned", exact: true }) },
+        { name: "declined declaration KPI", locator: page.getByRole("button", { name: "Filter by Declined", exact: true }) },
         { name: "declaration search", locator: page.locator('main input[placeholder*="ID,"]') },
         { name: "declaration type filter", locator: page.locator("main select").nth(0) },
         { name: "declaration status filter", locator: page.locator("main select").nth(1) },
@@ -434,11 +441,11 @@ export class AppPage {
         { name: "declaration list page heading", locator: page.getByRole("heading", { name: /^(My|All) Declarations$/, exact: false }) },
         { name: "clear declaration filters action", locator: page.getByRole("button", { name: "Clear Filters", exact: true }) },
         { name: "declaration Excel export action", locator: page.getByRole("button", { name: "Export Excel", exact: true }) },
-        { name: "declaration total value KPI", locator: page.getByText("Total Value", { exact: true }) },
-        { name: "pending declaration KPI", locator: page.getByText("Pending", { exact: true }) },
-        { name: "approved declaration KPI", locator: page.getByText("Approved", { exact: true }) },
-        { name: "returned declaration KPI", locator: page.getByText("Returned", { exact: true }) },
-        { name: "declined declaration KPI", locator: page.getByText("Declined", { exact: true }) },
+        { name: "declaration total value KPI", locator: page.getByRole("button", { name: "Filter by Total Value", exact: true }) },
+        { name: "pending declaration KPI", locator: page.getByRole("button", { name: "Filter by Pending", exact: true }) },
+        { name: "approved declaration KPI", locator: page.getByRole("button", { name: "Filter by Approved", exact: true }) },
+        { name: "returned declaration KPI", locator: page.getByRole("button", { name: "Filter by Returned", exact: true }) },
+        { name: "declined declaration KPI", locator: page.getByRole("button", { name: "Filter by Declined", exact: true }) },
         { name: "declaration search", locator: page.locator('main input[placeholder*="ID,"]') },
         { name: "declaration type filter", locator: page.locator("main select").nth(0) },
         { name: "declaration status filter", locator: page.locator("main select").nth(1) },
@@ -553,7 +560,7 @@ export class AppPage {
     if (landmarks.some((landmark) => landmark.toLowerCase().includes("dashboard"))) {
       return dashboardAlternatives(this.page, navigation.includes("Users"));
     }
-    if (landmarks.some((landmark) => landmark.toLowerCase().includes("Approval Queue"))) {
+    if (landmarks.some((landmark) => /approval queue|loading queue|failed to load queue/i.test(landmark))) {
       return this.screenStateAlternatives("Approval Queue", "Loading queue…", /Failed to load queue:/);
     }
     if (landmarks.some((landmark) => landmark.toLowerCase().includes("Declarations"))) {

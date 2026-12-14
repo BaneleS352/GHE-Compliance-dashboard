@@ -11,6 +11,7 @@ const WEB_PORT = process.env.E2E_WEB_PORT || "5173";
 const API_URL = `http://127.0.0.1:${API_PORT}`;
 const WEB_URL = `http://localhost:${WEB_PORT}`;
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const BACKEND_DLL = resolve(REPO_ROOT, "Backend/bin/Release/net10.0/Backend.dll");
 
 export default defineConfig({
   testDir: "./e2e",
@@ -47,7 +48,7 @@ export default defineConfig({
   ],
   webServer: [
     {
-      command: `dotnet run --no-launch-profile --project "${resolve(REPO_ROOT, "Backend/Backend.csproj")}" --configuration Release --no-build`,
+      command: `dotnet "${BACKEND_DLL}"`,
       cwd: REPO_ROOT,
       port: Number(API_PORT),
       timeout: 30000,

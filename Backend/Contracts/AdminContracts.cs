@@ -3,10 +3,10 @@ namespace Backend.Contracts;
 // ---------- Admin dashboard ----------
 
 public sealed record AdminDashboardResponse(
-    long TotalUsers,
-    long TotalDeclarations,
-    long TotalWorkflowRules,
-    decimal HighValueThreshold);
+    long Users,
+    long Declarations,
+    long Workflows,
+    decimal Threshold);
 
 // ---------- System configuration ----------
 

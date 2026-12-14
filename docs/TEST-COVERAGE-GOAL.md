@@ -1,6 +1,6 @@
 # Test Coverage Completion Goal
 
-**Status:** Active — automated implementation gates are complete; external acceptance remains pending
+**Status:** Active — whole-page checks cover all 77 browser tests; the full suite needs a clean rerun after the login reload fix, and external acceptance remains pending
 **Last updated:** 2026-12-14
 **Scope:** Browser, frontend unit, backend API/PostgreSQL/Azurite, CI, staging, deployment, accessibility, and operational acceptance.
 
@@ -34,8 +34,10 @@ implementation evidence and links here for remaining coverage work.
 - Admin API authorization and admin user create/edit/disable/enable/delete.
 - Declaration search, date filters, and empty states.
 - Approval queue filters, authoritative totals, and refresh after a decision.
-- Basic dashboard/report smoke checks and one protected Excel download.
-- Mobile navigation, declaration-card search, and partial-draft continuation.
+- Dashboard/report totals reconcile with API data; protected Excel/PDF exports
+  cover filtered, empty, wrong-password, missing-password, and fallback paths.
+- Mobile navigation, declaration-card search, partial drafts, and complete
+  submit/return/resubmit/approval journeys.
 - The reusable whole-page assertion checks the shared shell, identity, exact
   role-specific navigation, and landing screen through the common login helper;
   page contracts also check declaration form sections and controls, list KPIs,
@@ -58,12 +60,75 @@ implementation evidence and links here for remaining coverage work.
   interactions; the static audit found no unchecked action gap. It verifies
   interaction helpers contain a whole-page assertion rather than trusting
   their names, and recognizes locator, page, keyboard, mouse, and touch action
-  methods. `npm run quality` enforces those checks in CI. Frontend typecheck
-  and test discovery pass (77 tests in 13 specs). A full browser run
-  has not yet verified the runtime behavior of these checkpoints. Local browser
-  prerequisites are unavailable in the current shell: no E2E PostgreSQL URL,
-  Azurite connection string, or SMTP test certificate/key are configured; the
-  Docker CLI is installed but its daemon is not running.
+  methods. `npm run quality` enforces those checks in CI. Frontend typecheck,
+  Vitest (325/325), production build, and test discovery pass (77 tests in 13
+  specs). On 2026-12-14, a clean browser run against a new isolated PostgreSQL
+  database completed **76/77** with retries disabled. It covered desktop,
+  mobile, loading/error states, protected exports, and approval journeys. The
+  one failure was a 45-second `page.reload()` wait for `DOMContentLoaded` in a
+  serial run. Login now waits for the navigation commit and then asserts the
+  authenticated shell and whole-page contract. The affected export journey
+  passed on rerun (1/1); rerun that journey or the full suite after this change
+  before treating the browser gate as fully green.
+
+  SDK 11.0.101 builds the `net10.0` backend and fixtures. The full .NET suite
+  passed **360/360** against local PostgreSQL with Azurite enabled and no skips.
+  The rerun also fixed two backend test findings: the SMTP TLS test fixture now
+  uses a Windows user key container, and the OIDC unreachable-provider test
+  signs its token for the dead authority so the test reaches the provider
+  availability path. Frontend Vitest passed **325/325**, `npm run quality`
+  checked all 77 tests, 232 direct interactions, and 30 shared-helper
+  interactions, `npm run typecheck` passed, and `npm run build` produced the
+  production frontend. The .NET 10 runtime and transitive
+  `Microsoft.Bcl.Cryptography` dependency are both at patched version 10.0.16;
+  the refreshed NuGet audit reports no vulnerable packages. These local checks
+  do not replace external staging acceptance. Local startup had been blocked
+  because migration `0027` was edited after deployment. Its original contents are
+  restored with the exact checksum recorded in the configured database; the
+  manager-trigger correction now lives in forward migration `0028`. The `0028`
+  migration and complete ledger passed on clean PostgreSQL test databases. A
+  copy of only the configured database's migration ledger was also migrated in
+  a disposable database: the runner accepted all 31 existing entries, applied
+  `0028`, and reported 32 complete migrations. The configured
+  `ghe_compliance` database was inspected read-only and not modified during
+  verification. A separate disposable startup smoke applied all 28 migrations,
+  launched the backend, and received HTTP 200 from `/api/health`; its database
+  and process were removed afterward.
+
+### Local verification evidence — 2026-12-14
+
+- **Source state:** working tree based on `2f2612b8270d76982b67a56ff0141bb227bcf1c6`,
+  with uncommitted changes. This is local evidence, not a CI run for a finalized
+  commit.
+- **Environment:** Windows; .NET SDK 11.0.101, .NET 10 runtime 10.0.16, PostgreSQL
+  18.6, Azurite 3.38.0, Playwright 1.61.1 with Chromium revision 1228, and the
+  .NET fixture host for test OIDC, SMTP capture, and HIS. Docker Desktop's
+  daemon was unavailable.
+- **Database state:** Playwright used a fresh isolated PostgreSQL database with
+  migration and fixture seed. Backend integration tests used a PostgreSQL
+  cluster connection with per-fixture disposable databases. The startup
+  compatibility check copied only the configured database's migration ledger;
+  it did not copy application data.
+- **Commands and results:** `npm run quality` (77 tests, 232 direct actions,
+  30 helper actions audited), `npm run typecheck`, `npm test` (325/325),
+  `npm run build`, `npx playwright test --retries=0` (76/77 before a login
+  reload wait fix; the one affected test passed on rerun),
+  `dotnet test Tests/Tests.csproj -c Release --no-restore --nologo` (360/360,
+  no skips), and `dotnet list Tests/Tests.csproj package --vulnerable
+  --include-transitive --no-restore` (no vulnerable packages).
+- **Environment variable names used:** Playwright `E2E_PG_DATABASE_URL`,
+  `E2E_JWKS_URL`, `E2E_EMAIL_CAPTURE_URL`, `E2E_HIS_HOST`, `E2E_HIS_PORT`,
+  `E2E_SMTP_PORT`, `E2E_API_PORT`, `E2E_WEB_PORT`, `AZURITE_CONNECTION_STRING`,
+  `GHE_E2E_SMTP_CERT`, and `GHE_E2E_SMTP_KEY`; backend
+  `TEST_DATABASE_URL`, `AZURITE_CONNECTION_STRING`, and `AZURITE_CONTAINER`.
+- **Artifacts and limits:** Playwright HTML report and test results are present
+  in the ignored `Enterprise Compliance Platform/playwright-report/` and
+  `test-results/` directories. The configured database, PostgreSQL credentials,
+  SMTP certificate, and Azurite data were not committed. Current-worktree CI,
+  Docker image acceptance, and staging/production evidence remain outstanding.
+  The Playwright run preceded the `Microsoft.Bcl.Cryptography` package pin; the
+  complete backend suite and NuGet vulnerability audit were rerun after that
+  dependency update. No browser source changed in the package-only update.
 
 ### Implemented and verified — 2026-11-27 checkpoint
 
@@ -383,12 +448,8 @@ This goal is complete when:
 2. Schedule staging Entra/Graph/HIS, live email-provider/TLS delivery, and manual
    screen-reader acceptance with the release owner.
 3. Approve a telemetry collector/retention policy and cleanup alert routing.
-4. Resolve or explicitly accept the remaining backend development-dependency
-   advisories before production sign-off.
-5. Attach CI reports, commit SHA, migration version, environment, and dated
-   results to the release record.
-6. Run the full Playwright suite with the required PostgreSQL, Azurite, and SMTP
-   fixture prerequisites; review failures and audit each discovered test for
-   whole-page assertions at its initial state and meaningful action
-   checkpoints. Keep this goal active until the full inventory passes and no
-   uncovered browser tests remain.
+4. Run the full CI workflow for the finalized changes and retain its reports,
+   commit SHA, migration version, environment, and dated results in the release
+   record.
+5. Attach staging and manual acceptance records for identity, Graph/HIS,
+   production email/TLS, accessibility, telemetry, and operations.

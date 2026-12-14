@@ -56,22 +56,24 @@ async function globalSetup() {
   process.env.DATABASE_URL = pgUrl;
 
   await assertAzuriteReady();
-  const fixturesProject = resolve(repoRoot, "Tools/GheFixtures/GheFixtures.csproj");
+  const backendDll = resolve(repoRoot, "Backend/bin/Release/net10.0/Backend.dll");
+  const fixturesDll = resolve(repoRoot, "Tools/GheFixtures/bin/Release/net10.0/GheFixtures.dll");
+  if (!existsSync(backendDll) || !existsSync(fixturesDll)) {
+    throw new Error("E2E requires prebuilt Release binaries for Backend and GheFixtures; build both projects before Playwright.");
+  }
   const migrationEnv = {
     ...env,
     ASPNETCORE_ENVIRONMENT: "Development",
     DATABASE_MIGRATION_URL: pgUrl,
   };
   execFileSync("dotnet", [
-    "run", "--no-launch-profile", "--project", resolve(repoRoot, "Backend/Backend.csproj"),
-    "--configuration", "Release", "--no-build", "--", "--migrate",
+    backendDll, "--migrate",
   ], { cwd: repoRoot, stdio: "inherit", env: migrationEnv });
 
   // Deterministic browser dataset + provider identity links for the
   // throwaway test issuer, written by the .NET fixture tool.
   execFileSync("dotnet", [
-    "run", "--no-launch-profile", "--project", fixturesProject,
-    "--configuration", "Release", "--no-build", "--", "seed",
+    fixturesDll, "seed",
   ], { cwd: repoRoot, stdio: "inherit", env });
 
   const smtpCert = process.env.GHE_E2E_SMTP_CERT;
@@ -83,10 +85,7 @@ async function globalSetup() {
   // One .NET process serves the isolated OIDC/JWKS provider, the SMTP capture
   // inbox, and the HTTPS HIS staff stub. Tokens are still validated by the
   // ASP.NET backend exactly as in production.
-  const fixturesProcess = spawn("dotnet", [
-    "run", "--no-launch-profile", "--project", fixturesProject,
-    "--configuration", "Release", "--no-build", "--", "serve",
-  ], {
+  const fixturesProcess = spawn("dotnet", [fixturesDll, "serve"], {
     cwd: repoRoot,
     env: {
       ...env,

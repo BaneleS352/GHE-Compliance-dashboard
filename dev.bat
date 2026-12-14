@@ -47,6 +47,21 @@ if errorlevel 1 (
     exit /b 1
 )
 
+:: The SDK chooses the build tools; net10.0 chooses the reference APIs/runtime.
+:: SDK 11 can build this repository's net10.0 projects. Require SDK 10+ and
+:: avoid Roslyn's named-pipe compiler server in restricted Windows setups.
+for /f "tokens=1" %%V in ('dotnet --version') do set "DOTNET_SDK_VERSION=%%V"
+for /f "tokens=1 delims=." %%V in ("%DOTNET_SDK_VERSION%") do set "DOTNET_SDK_MAJOR=%%V"
+if %DOTNET_SDK_MAJOR% LSS 10 (
+    echo.
+    echo ERROR: .NET SDK 10 or later is required to build this net10.0 project.
+    echo Found SDK %DOTNET_SDK_VERSION%. Install a newer SDK and try again.
+    pause
+    exit /b 1
+)
+set "DOTNET_CLI_USE_MSBUILD_SERVER=0"
+set "MSBUILDDISABLENODEREUSE=1"
+
 where npm >nul 2>nul
 if errorlevel 1 (
     echo.
@@ -59,11 +74,11 @@ if errorlevel 1 (
 echo.
 echo [1/6] Building the ASP.NET backend (first run only)...
 cd Backend
-dotnet build -c Debug --nologo >nul 2>nul
+dotnet build -c Debug --nologo -m:1 -p:UseSharedCompilation=false
 if errorlevel 1 (
     echo.
-    echo ERROR: The ASP.NET backend could not build. Check your internet
-    echo connection and .NET SDK install, then run dev.bat again.
+    echo ERROR: The ASP.NET backend could not build. Review the compiler output
+    echo above, fix the reported issue, then run dev.bat again.
     pause
     exit /b 1
 )
@@ -138,7 +153,7 @@ if /I "%DUMMY_USERS_ENABLED%"=="true" (
 echo.
 echo [4/6] Deploying the database schema (deployment-time migration job)...
 cd Backend
-dotnet run --no-build -c Debug -- --migrate
+dotnet bin\Debug\net10.0\Backend.dll --migrate
 if errorlevel 1 (
     echo.
     echo ERROR: Database setup could not finish, so the dashboard was not started.
@@ -155,7 +170,7 @@ if /I "%DUMMY_USERS_ENABLED%"=="true" (
     echo Seeding local dummy-user accounts and test identity links...
     set "GHE_TEST_IDENTITY_SEED=true"
     set "NODE_ENV=Development"
-    dotnet run --project Tools/GheFixtures -- seed
+    dotnet run --project Tools/GheFixtures -p:UseSharedCompilation=false -- seed
     if errorlevel 1 (
         echo.
         echo ERROR: Dummy-user data could not be seeded in the local database.
@@ -193,7 +208,7 @@ echo [6/6] Starting servers...
 :: (internal hosted workers; plan §Phase 9 decision).
 :: Ignore launchSettings.json here: its http profile binds to 5175 and would
 :: override the local 3001 URL advertised to Vite above.
-start "Backend" cmd /k "cd /d "%~dp0Backend" && set ASPNETCORE_ENVIRONMENT=Development&& set ASPNETCORE_URLS=http://localhost:3001&& dotnet run --no-build -c Debug --no-launch-profile"
+start "Backend" cmd /k "cd /d "%~dp0Backend" && set ASPNETCORE_ENVIRONMENT=Development&& set ASPNETCORE_URLS=http://localhost:3001&& dotnet bin\Debug\net10.0\Backend.dll"
 
 start "Frontend" cmd /k "cd /d "%~dp0Enterprise Compliance Platform" && set GHE_BACKEND_URL=http://localhost:3001&& npx vite"
 
