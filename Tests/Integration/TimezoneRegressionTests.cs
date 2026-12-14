@@ -1,9 +1,8 @@
 using Backend.Contracts;
-using Backend.Database;
 using Backend.Security;
 using Backend.Services;
-using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
+using Tests.Support;
 
 namespace Tests.Integration;
 
@@ -16,82 +15,29 @@ namespace Tests.Integration;
 /// </summary>
 [Category("Integration")]
 [Category("Database")]
-public sealed class TimezoneRegressionTests
+public sealed class TimezoneRegressionTests : PostgresFixture
 {
-    private const string TimezoneDb = "ghe_dotnet_timezone";
+    protected override string DatabaseName => "ghe_dotnet_timezone";
+
     private const long OrgId = 93001;
     private const long DepartmentId = 93101;
     private const long DeclarerId = 93201;
     private const long ManagerId = 93202;
     private const string EventDate = "2026-11-30";
 
-    private static string? _timezoneUrl;
-    private static NpgsqlDataSource? _dataSource;
-    private static bool _clusterIgnored;
-    private static string _ignoreReason = "TEST_DATABASE_URL not configured; skipping the timezone fixture.";
+    protected override async Task ConfigureDatabaseAsync(
+        NpgsqlConnection adminConnection, string databaseName)
+    {
+        // New sessions in this database run in a negative-offset zone.
+        await using var timezone = new NpgsqlCommand(
+            $"ALTER DATABASE \"{databaseName}\" SET timezone TO 'America/New_York'", adminConnection);
+        await timezone.ExecuteNonQueryAsync();
+    }
 
     [OneTimeSetUp]
-    public async Task DeploySchemaAsync()
+    public async Task SeedAsync()
     {
-        var clusterUrl = Environment.GetEnvironmentVariable("TEST_DATABASE_URL");
-        if (string.IsNullOrWhiteSpace(clusterUrl))
-        {
-            _clusterIgnored = true;
-            return;
-        }
-
-        NpgsqlConnectionStringBuilder cluster;
-        try
-        {
-            var parsed = new NpgsqlConnectionStringBuilder(clusterUrl);
-            if (string.IsNullOrWhiteSpace(parsed.Host))
-            {
-                throw new InvalidOperationException("no host");
-            }
-
-            cluster = WithDatabase(parsed, "postgres");
-        }
-        catch (Exception exception)
-        {
-            _clusterIgnored = true;
-            _ignoreReason = $"TEST_DATABASE_URL is not a usable PostgreSQL URL ({exception.GetType().Name}).";
-            return;
-        }
-
-        try
-        {
-            await using var adminConnection = await NpgsqlDataSource
-                .Create(ToUrl(cluster))
-                .OpenConnectionAsync();
-            await using (var drop = new NpgsqlCommand(
-                $"DROP DATABASE IF EXISTS \"{TimezoneDb}\" WITH (FORCE)", adminConnection))
-            {
-                await drop.ExecuteNonQueryAsync();
-            }
-
-            await using (var create = new NpgsqlCommand(
-                $"CREATE DATABASE \"{TimezoneDb}\"", adminConnection))
-            {
-                await create.ExecuteNonQueryAsync();
-            }
-
-            // New sessions in this database run in a negative-offset zone.
-            await using var timezone = new NpgsqlCommand(
-                $"ALTER DATABASE \"{TimezoneDb}\" SET timezone TO 'America/New_York'", adminConnection);
-            await timezone.ExecuteNonQueryAsync();
-        }
-        catch (PostgresException exception) when (exception.SqlState == "42501")
-        {
-            _clusterIgnored = true;
-            _ignoreReason = "TEST_DATABASE_URL credentials cannot create disposable databases (CREATEDB required).";
-            return;
-        }
-
-        _timezoneUrl = ToUrl(WithDatabase(cluster, TimezoneDb));
-        _dataSource = NpgsqlDataSource.Create(_timezoneUrl);
-        await PostgresMigrationRunner.RunAsync(_dataSource, NullLogger.Instance, CancellationToken.None);
-
-        await using var connection = await _dataSource.OpenConnectionAsync();
+        await using var connection = await DataSource.OpenConnectionAsync();
         await using var seed = new NpgsqlCommand("""
             INSERT INTO "Organization" (id, name, "shortCode", "updatedAt")
             VALUES (93001, 'Timezone Org', 'TZ', now());
@@ -115,13 +61,13 @@ public sealed class TimezoneRegressionTests
     public async Task Declaration_date_is_stored_and_filtered_as_a_calendar_date()
     {
         var declarations = new DeclarationService(
-            Source(), new WorkflowService(Source()), new NotificationService(new EnvConfiguration()));
+            DataSource, new WorkflowService(DataSource), new NotificationService(new EnvConfiguration()));
         var created = await declarations.CreateAsync(User(DeclarerId), Request(EventDate), CancellationToken.None);
 
         Assert.That(await StoredEventDateAsync(created.Id), Is.EqualTo(EventDate),
             "a DATE column must keep the requested calendar date in any session time zone");
 
-        var reports = new ReportService(Source());
+        var reports = new ReportService(DataSource);
         var approver = User(ManagerId, "approver");
         var sameDay = await reports.GetListAsync(
             approver, EventDate, EventDate, null, null, null, 100, 0, CancellationToken.None);
@@ -134,9 +80,9 @@ public sealed class TimezoneRegressionTests
         });
     }
 
-    private static async Task<string> StoredEventDateAsync(string declarationId)
+    private async Task<string> StoredEventDateAsync(string declarationId)
     {
-        await using var connection = await Source().OpenConnectionAsync();
+        await using var connection = await DataSource.OpenConnectionAsync();
         await using var command = new NpgsqlCommand(
             """SELECT to_char("eventDate", 'YYYY-MM-DD') FROM "Declaration" WHERE id = $1""", connection);
         command.Parameters.AddWithValue(declarationId);
@@ -185,37 +131,4 @@ public sealed class TimezoneRegressionTests
         PublicOfficial: "No",
         Substantiation: null,
         OrganizationId: OrgId.ToString(System.Globalization.CultureInfo.InvariantCulture));
-
-    private static NpgsqlDataSource Source()
-    {
-        if (_clusterIgnored)
-        {
-            Assert.Ignore(_ignoreReason);
-        }
-
-        return _dataSource!;
-    }
-
-    private static NpgsqlConnectionStringBuilder WithDatabase(NpgsqlConnectionStringBuilder source, string database) =>
-        new()
-        {
-            Host = source.Host,
-            Port = source.Port,
-            Username = source.Username,
-            Password = source.Password,
-            SslMode = source.SslMode,
-            Database = database,
-        };
-
-    private static string ToUrl(NpgsqlConnectionStringBuilder builder) => builder.ConnectionString;
-
-    [OneTimeTearDown]
-    public async Task DisposeDataSourceAsync()
-    {
-        if (_dataSource is not null)
-        {
-            await _dataSource.DisposeAsync();
-            _dataSource = null;
-        }
-    }
 }

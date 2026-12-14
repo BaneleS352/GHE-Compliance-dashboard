@@ -8,7 +8,7 @@ import { DraftBanner } from "@/app/components/DraftBanner";
 import { ErrorBoundary } from "@/app/components/ErrorBoundary";
 import { Screen, Declaration } from "@/types/declaration";
 import { Toaster } from "sonner";
-import { canNavigateTo, landingScreenForUser, roleForScreen } from "@/app/screenPolicy";
+import { canNavigateTo, deniedNavigationTarget, landingScreenForUser, roleForScreen } from "@/app/screenPolicy";
 
 function AppInner() {
   const { user, logout } = useUser();
@@ -61,10 +61,23 @@ function AppInner() {
     setShowSubmittedView(false);
   }, []);
 
+  // Selection and navigation happen together: guardedNavigate cannot check
+  // selectedDecl here because the state update has not committed yet.
+  const openApprovalDetail = (declaration: Declaration) => {
+    setSelectedDecl(declaration);
+    setScreen("approval-detail");
+  };
+
   const guardedNavigate = (s: Screen) => {
     if (s === "new-declaration") setEditingDraft(null);
     if (!canNavigateTo(user, s)) {
-      setScreen("landing");
+      setScreen(deniedNavigationTarget(user));
+      return;
+    }
+    // A detail screen is only meaningful with a selected declaration; send
+    // the user back to the queue instead of rendering a blank main area.
+    if (s === "approval-detail" && !selectedDecl) {
+      setScreen("approval-queue");
       return;
     }
     setScreen(s);
@@ -93,7 +106,7 @@ function AppInner() {
           onSubmitSuccess={(data) => { setEditingDraft(null); handleSubmitSuccess(data); }}
           onDraftSaved={() => setShowDraftBanner(true)}
           onEditDraft={(declaration) => { setEditingDraft(declaration); setScreen("new-declaration"); }}
-          onReview={(declaration) => { setSelectedDecl(declaration); guardedNavigate("approval-detail"); }}
+          onReview={openApprovalDetail}
           onBackFromApproval={() => guardedNavigate("approval-queue")}
           onBackFromSubmitted={() => setShowSubmittedView(false)}
         />

@@ -1,10 +1,9 @@
-import { Gift, FileText, Home, CheckSquare, Menu, ChevronLeft, Settings, Users, Activity, BarChart3, CheckCircle2 } from "lucide-react";
-import type { ComponentType } from "react";
+import { Menu, ChevronLeft } from "lucide-react";
 import { ImageWithFallback } from "@/app/components/ImageWithFallback";
 import logoImg from "@/assets/HB-Logo-NO-BG.png";
 import { YELLOW, GRADIENT_SIDEBAR } from "@/config/theme";
 import { Role, Screen, User } from "@/types/declaration";
-import { canAccessScreen } from "@/app/auth/authService";
+import { navigationLinksFor } from "@/app/navigation";
 
 export function Sidebar({
   role,
@@ -21,33 +20,7 @@ export function Sidebar({
   onToggle: () => void;
   user?: User | null;
 }) {
-  const links =
-    role === "admin"
-      ? [
-          { screen: "admin-dashboard" as Screen, icon: Home,     label: "Dashboard" },
-          { screen: "admin-users"     as Screen, icon: Users,    label: "Users" },
-          { screen: "admin-workflows" as Screen, icon: Activity, label: "Workflows" },
-          { screen: "admin-config"    as Screen, icon: Settings, label: "Config" },
-          { screen: "admin-reports"   as Screen, icon: FileText, label: "Reports" },
-          { screen: "admin-approval-options" as Screen, icon: CheckCircle2, label: "Approval Options" },
-        ]
-      : role === "teamMember"
-      ? [
-          { screen: "new-declaration" as Screen, icon: Gift,        label: "New Declaration" },
-          { screen: "my-declarations"  as Screen, icon: FileText,   label: "My Declarations" },
-        ]
-      : (() => {
-          const base: { screen: Screen; icon: ComponentType<{ size?: number }>; label: string }[] = [
-            { screen: "approver-dashboard" as Screen, icon: Home,        label: "Dashboard" },
-            { screen: "new-declaration"    as Screen, icon: Gift,        label: "New Declaration" },
-            { screen: "approval-queue"     as Screen, icon: CheckSquare, label: "Approval Queue" },
-            { screen: "my-declarations"    as Screen, icon: FileText,    label: "All Declarations" },
-          ];
-          if (user && canAccessScreen(user, "admin-reports")) {
-            base.push({ screen: "admin-reports" as Screen, icon: BarChart3, label: "Reports" });
-          }
-          return base;
-        })();
+  const links = navigationLinksFor(role, user);
 
   return (
     <>

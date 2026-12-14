@@ -2,8 +2,8 @@ using Backend.Contracts;
 using Backend.Database;
 using Backend.Security;
 using Backend.Services;
-using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
+using Tests.Support;
 
 namespace Tests.Integration;
 
@@ -15,9 +15,10 @@ namespace Tests.Integration;
 /// </summary>
 [Category("Integration")]
 [Category("Database")]
-public sealed class DeclarationLifecycleTests
+public sealed class DeclarationLifecycleTests : PostgresFixture
 {
-    private const string LifecycleDb = "ghe_dotnet_lifecycle";
+    protected override string DatabaseName => "ghe_dotnet_lifecycle";
+
     private const long OrgId = 95001;
     private const long OtherOrgId = 95002;
     private const long MarketingId = 95101;
@@ -30,68 +31,10 @@ public sealed class DeclarationLifecycleTests
     private const long OtherOrgApproverId = 95206;
     private const long NoManagerId = 95207;
 
-    private static string? _lifecycleUrl;
-    private static NpgsqlDataSource? _dataSource;
-    private static bool _clusterIgnored;
-    private static string _ignoreReason = "TEST_DATABASE_URL not configured; skipping the lifecycle fixtures.";
-
     [OneTimeSetUp]
-    public async Task DeploySchemaAsync()
+    public async Task SeedAsync()
     {
-        var clusterUrl = Environment.GetEnvironmentVariable("TEST_DATABASE_URL");
-        if (string.IsNullOrWhiteSpace(clusterUrl))
-        {
-            _clusterIgnored = true;
-            return;
-        }
-
-        NpgsqlConnectionStringBuilder cluster;
-        try
-        {
-            var parsed = new NpgsqlConnectionStringBuilder(clusterUrl);
-            if (string.IsNullOrWhiteSpace(parsed.Host))
-            {
-                throw new InvalidOperationException("no host");
-            }
-
-            cluster = WithDatabase(parsed, "postgres");
-        }
-        catch (Exception exception)
-        {
-            _clusterIgnored = true;
-            _ignoreReason = $"TEST_DATABASE_URL is not a usable PostgreSQL URL ({exception.GetType().Name}).";
-            return;
-        }
-
-        try
-        {
-            await using var adminConnection = await NpgsqlDataSource
-                .Create(ToUrl(WithDatabase(cluster, "postgres")))
-                .OpenConnectionAsync();
-            await using (var drop = new NpgsqlCommand(
-                $"DROP DATABASE IF EXISTS \"{LifecycleDb}\" WITH (FORCE)", adminConnection))
-            {
-                await drop.ExecuteNonQueryAsync();
-            }
-
-            await using (var create = new NpgsqlCommand(
-                $"CREATE DATABASE \"{LifecycleDb}\"", adminConnection))
-            {
-                await create.ExecuteNonQueryAsync();
-            }
-        }
-        catch (PostgresException exception) when (exception.SqlState == "42501")
-        {
-            _clusterIgnored = true;
-            _ignoreReason = "TEST_DATABASE_URL credentials cannot create disposable databases (CREATEDB required).";
-            return;
-        }
-
-        _lifecycleUrl = ToUrl(WithDatabase(cluster, LifecycleDb));
-        _dataSource = NpgsqlDataSource.Create(_lifecycleUrl);
-        await PostgresMigrationRunner.RunAsync(_dataSource, NullLogger.Instance, CancellationToken.None);
-
-        await using var connection = await _dataSource.OpenConnectionAsync();
+        await using var connection = await DataSource.OpenConnectionAsync();
         await using var seed = new NpgsqlCommand("""
             INSERT INTO "Organization" (id, name, "shortCode", "updatedAt")
             VALUES (95001, 'Lifecycle Org', 'LC', now()), (95002, 'Other Lifecycle Org', 'LO2', now());
@@ -137,7 +80,7 @@ public sealed class DeclarationLifecycleTests
     [SetUp]
     public async Task ResetDeclarationsAsync()
     {
-        await using var connection = await Source().OpenConnectionAsync();
+        await using var connection = await DataSource.OpenConnectionAsync();
         await using var command = new NpgsqlCommand("""
             DELETE FROM "Declaration";
             DELETE FROM "EmailOutbox";
@@ -389,15 +332,15 @@ public sealed class DeclarationLifecycleTests
 
     // ---------- Helpers ----------
 
-    private static DeclarationService Declarations()
+    private DeclarationService Declarations()
     {
-        var dataSource = Source();
+        var dataSource = DataSource;
         return new DeclarationService(
             dataSource, new WorkflowService(dataSource),
             new NotificationService(new EnvConfiguration()));
     }
 
-    private static WorkflowService Workflows() => new(Source());
+    private WorkflowService Workflows() => new(DataSource);
 
     private static CurrentUser User(long id, string role, string? department = "Marketing", string? position = null) => new()
     {
@@ -449,14 +392,14 @@ public sealed class DeclarationLifecycleTests
         Substantiation: value >= 1000 ? "Substantiation for high value" : null,
         OrganizationId: (organizationId ?? OrgId).ToString(System.Globalization.CultureInfo.InvariantCulture));
 
-    private static async Task<string> CreateAsync(CurrentUser? caller = null, decimal value = 100)
+    private async Task<string> CreateAsync(CurrentUser? caller = null, decimal value = 100)
     {
         var created = await Declarations().CreateAsync(
             caller ?? Declarer(), Request(value: value, employeeId: caller?.Id), CancellationToken.None);
         return created.Id;
     }
 
-    private static async Task<string> CreateAndSubmitAsync(decimal value = 100, CurrentUser? caller = null)
+    private async Task<string> CreateAndSubmitAsync(decimal value = 100, CurrentUser? caller = null)
     {
         var who = caller ?? Declarer();
         var id = await CreateAsync(who, value);
@@ -464,10 +407,10 @@ public sealed class DeclarationLifecycleTests
         return id;
     }
 
-    private static async Task<List<string>> AuditActionsAsync(string declarationId)
+    private async Task<List<string>> AuditActionsAsync(string declarationId)
     {
         var actions = new List<string>();
-        await using var connection = await Source().OpenConnectionAsync();
+        await using var connection = await DataSource.OpenConnectionAsync();
         await using var command = new NpgsqlCommand(
             """
             SELECT action FROM "DeclarationAuditEvent"
@@ -483,44 +426,4 @@ public sealed class DeclarationLifecycleTests
         return actions;
     }
 
-    private static async Task ExecuteAsync(string sql, string parameter)
-    {
-        await using var connection = await Source().OpenConnectionAsync();
-        await using var command = new NpgsqlCommand(sql, connection);
-        command.Parameters.AddWithValue(parameter);
-        await command.ExecuteNonQueryAsync();
-    }
-
-    private static NpgsqlDataSource Source()
-    {
-        if (_clusterIgnored)
-        {
-            Assert.Ignore(_ignoreReason);
-        }
-
-        return _dataSource!;
-    }
-
-    private static NpgsqlConnectionStringBuilder WithDatabase(NpgsqlConnectionStringBuilder source, string database) =>
-        new()
-        {
-            Host = source.Host,
-            Port = source.Port,
-            Username = source.Username,
-            Password = source.Password,
-            SslMode = source.SslMode,
-            Database = database,
-        };
-
-    private static string ToUrl(NpgsqlConnectionStringBuilder builder) => builder.ConnectionString;
-
-    [OneTimeTearDown]
-    public async Task DisposeDataSourceAsync()
-    {
-        if (_dataSource is not null)
-        {
-            await _dataSource.DisposeAsync();
-            _dataSource = null;
-        }
-    }
 }

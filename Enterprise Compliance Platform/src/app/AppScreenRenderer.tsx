@@ -42,7 +42,11 @@ export function AppScreenRenderer({
     if (screen === "my-declarations") return <MyDeclarationsScreen onEditDraft={onEditDraft} />;
     if (screen === "approver-dashboard") return <ApproverDashboard onNavigate={onNavigate} onReview={onReview} />;
     if (screen === "approval-queue") return <ApprovalQueue onReview={onReview} />;
-    if (screen === "approval-detail" && selectedDeclaration) return <ApprovalDetail declaration={selectedDeclaration} onBack={onBackFromApproval} />;
+    if (screen === "approval-detail") {
+      return selectedDeclaration
+        ? <ApprovalDetail declaration={selectedDeclaration} onBack={onBackFromApproval} />
+        : <MissingDeclarationSelection onBack={onBackFromApproval} />;
+    }
     if (screen === "admin-dashboard") return <AdminDashboard onNavigate={onNavigate} />;
     if (screen === "admin-users") return <AdminUsers />;
     if (screen === "admin-workflows") return <AdminWorkflows />;
@@ -53,4 +57,22 @@ export function AppScreenRenderer({
   })();
 
   return <Suspense fallback={<div role="status" className="flex min-h-40 items-center justify-center text-sm text-muted-foreground">Loading page…</div>}>{content}</Suspense>;
+}
+
+function MissingDeclarationSelection({ onBack }: { onBack: () => void }) {
+  return (
+    <div className="mx-auto mt-10 max-w-md rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-sm">
+      <p className="text-sm font-semibold text-foreground">No declaration selected</p>
+      <p className="mt-1 text-sm text-muted-foreground">
+        Choose a declaration from the approval queue to review it.
+      </p>
+      <button
+        type="button"
+        onClick={onBack}
+        className="mt-4 h-9 rounded-xl border border-slate-200 bg-white px-3.5 text-sm font-semibold shadow-sm transition-colors hover:bg-muted/50"
+      >
+        Back to Approval Queue
+      </button>
+    </div>
+  );
 }

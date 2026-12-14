@@ -6,7 +6,6 @@ export type Screen =
   | "approver-dashboard"
   | "approval-queue"
   | "approval-detail"
-  | "declaration-detail"
   | "admin-dashboard"
   | "admin-users"
   | "admin-workflows"

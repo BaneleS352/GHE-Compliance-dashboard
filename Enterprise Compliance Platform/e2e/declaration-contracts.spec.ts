@@ -69,8 +69,8 @@ test.describe("Declaration contracts", () => {
       },
       {
         user: USERS.admin,
-        links: ["Dashboard", "Users", "Workflows", "Config", "Reports", "Approval Options"],
-        hidden: ["New Declaration", "My Declarations", "Approval Queue", "All Declarations"],
+        links: ["Dashboard", "Approval Queue", "Users", "Workflows", "Config", "Reports", "Approval Options"],
+        hidden: ["New Declaration", "My Declarations", "All Declarations"],
         status: 200,
       },
     ];

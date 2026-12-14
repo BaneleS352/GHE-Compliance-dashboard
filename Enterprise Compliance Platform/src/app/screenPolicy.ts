@@ -22,3 +22,11 @@ export function landingScreenForUser(user: User): Screen {
 export function canNavigateTo(user: User | null, screen: Screen): boolean {
   return canAccessScreen(user, screen);
 }
+
+/**
+ * Where a rejected navigation should go. An authenticated user belongs on
+ * their own landing screen, never back on the sign-in page.
+ */
+export function deniedNavigationTarget(user: User | null): Screen {
+  return user ? landingScreenForUser(user) : "landing";
+}

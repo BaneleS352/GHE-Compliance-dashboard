@@ -17,9 +17,9 @@ namespace Tests.Integration;
 /// </summary>
 [Category("Integration")]
 [Category("Database")]
-public sealed class AdversarialLifecycleTests
+public sealed class AdversarialLifecycleTests : Tests.Support.PostgresFixture
 {
-    private const string AdversarialDb = "ghe_dotnet_adversarial";
+    protected override string DatabaseName => "ghe_dotnet_adversarial";
     private const long OrgId = 95501;
     private const long DepartmentId = 95601;
     private const long DeclarerId = 95701;
@@ -27,68 +27,10 @@ public sealed class AdversarialLifecycleTests
     private const long HrId = 95703;
     private const long AdminId = 95704;
 
-    private static string? _adversarialUrl;
-    private static NpgsqlDataSource? _dataSource;
-    private static bool _clusterIgnored;
-    private static string _ignoreReason = "TEST_DATABASE_URL not configured; skipping the adversarial fixtures.";
-
     [OneTimeSetUp]
-    public async Task DeploySchemaAsync()
+    public async Task SeedAsync()
     {
-        var clusterUrl = Environment.GetEnvironmentVariable("TEST_DATABASE_URL");
-        if (string.IsNullOrWhiteSpace(clusterUrl))
-        {
-            _clusterIgnored = true;
-            return;
-        }
-
-        NpgsqlConnectionStringBuilder cluster;
-        try
-        {
-            var parsed = new NpgsqlConnectionStringBuilder(clusterUrl);
-            if (string.IsNullOrWhiteSpace(parsed.Host))
-            {
-                throw new InvalidOperationException("no host");
-            }
-
-            cluster = WithDatabase(parsed, "postgres");
-        }
-        catch (Exception exception)
-        {
-            _clusterIgnored = true;
-            _ignoreReason = $"TEST_DATABASE_URL is not a usable PostgreSQL URL ({exception.GetType().Name}).";
-            return;
-        }
-
-        try
-        {
-            await using var adminConnection = await NpgsqlDataSource
-                .Create(ToUrl(WithDatabase(cluster, "postgres")))
-                .OpenConnectionAsync();
-            await using (var drop = new NpgsqlCommand(
-                $"DROP DATABASE IF EXISTS \"{AdversarialDb}\" WITH (FORCE)", adminConnection))
-            {
-                await drop.ExecuteNonQueryAsync();
-            }
-
-            await using (var create = new NpgsqlCommand(
-                $"CREATE DATABASE \"{AdversarialDb}\"", adminConnection))
-            {
-                await create.ExecuteNonQueryAsync();
-            }
-        }
-        catch (PostgresException exception) when (exception.SqlState == "42501")
-        {
-            _clusterIgnored = true;
-            _ignoreReason = "TEST_DATABASE_URL credentials cannot create disposable databases (CREATEDB required).";
-            return;
-        }
-
-        _adversarialUrl = ToUrl(WithDatabase(cluster, AdversarialDb));
-        _dataSource = NpgsqlDataSource.Create(_adversarialUrl);
-        await PostgresMigrationRunner.RunAsync(_dataSource, NullLogger.Instance, CancellationToken.None);
-
-        await using var connection = await _dataSource.OpenConnectionAsync();
+        await using var connection = await DataSource.OpenConnectionAsync();
         await using var seed = new NpgsqlCommand("""
             INSERT INTO "Organization" (id, name, "shortCode", "updatedAt")
             VALUES (95501, 'Adversarial Org', 'ADV', now());
@@ -129,7 +71,7 @@ public sealed class AdversarialLifecycleTests
     [SetUp]
     public async Task ResetDeclarationsAsync()
     {
-        await using var connection = await Source().OpenConnectionAsync();
+        await using var connection = await DataSource.OpenConnectionAsync();
         await using var command = new NpgsqlCommand("""
             DELETE FROM "Declaration";
             DELETE FROM "EmailOutbox";
@@ -152,7 +94,7 @@ public sealed class AdversarialLifecycleTests
             Assert.That(error.StatusCode, Is.EqualTo(400));
         });
 
-        await using var connection = await Source().OpenConnectionAsync();
+        await using var connection = await DataSource.OpenConnectionAsync();
         await using var steps = new NpgsqlCommand("""
             SELECT COUNT(*) FROM "WorkflowInstanceStep" st
             JOIN "Declaration" d ON d."declarationPk" = st."declarationPk"
@@ -205,7 +147,7 @@ public sealed class AdversarialLifecycleTests
 
         Assert.That(outcomes.Count(outcome => outcome is null), Is.EqualTo(2),
             $"both creates must succeed: {string.Join(",", outcomes.Select(o => o?.ErrorCode ?? "ok"))}");
-        await using var connection = await Source().OpenConnectionAsync();
+        await using var connection = await DataSource.OpenConnectionAsync();
         await using var count = new NpgsqlCommand(
             """SELECT COUNT(*) FROM "Counterparty" WHERE name = $1""", connection);
         count.Parameters.AddWithValue(counterparty);
@@ -216,7 +158,7 @@ public sealed class AdversarialLifecycleTests
     [Test]
     public async Task Email_dedupe_key_prevents_duplicate_outbox_rows()
     {
-        await using var connection = await Source().OpenConnectionAsync();
+        await using var connection = await DataSource.OpenConnectionAsync();
         await using var transaction = await connection.BeginTransactionAsync();
         for (var attempt = 0; attempt < 2; attempt++)
         {
@@ -295,7 +237,7 @@ public sealed class AdversarialLifecycleTests
             Declarer(),
             Request(100, counterparty: $"Adversarial Contact {Guid.NewGuid():N}", contactPerson: new string('c', 300)),
             CancellationToken.None);
-        await using var connection = await Source().OpenConnectionAsync();
+        await using var connection = await DataSource.OpenConnectionAsync();
         await using var command = new NpgsqlCommand(
             """SELECT length("contactName") FROM "Counterparty" WHERE name = $1""", connection);
         command.Parameters.AddWithValue(created.Counterparty);
@@ -313,15 +255,15 @@ public sealed class AdversarialLifecycleTests
 
     // ---------- Helpers ----------
 
-    private static DeclarationService Declarations()
+    private DeclarationService Declarations()
     {
-        var dataSource = Source();
+        var dataSource = DataSource;
         return new DeclarationService(
             dataSource, new WorkflowService(dataSource),
             new NotificationService(new EnvConfiguration()));
     }
 
-    private static WorkflowService Workflows() => new(Source());
+    private WorkflowService Workflows() => new(DataSource);
 
     private static CurrentUser User(long id, string role, string? position = null) => new()
     {
@@ -394,10 +336,10 @@ public sealed class AdversarialLifecycleTests
         }
     }
 
-    private static async Task<List<string>> StepRolesAsync(string declarationId)
+    private async Task<List<string>> StepRolesAsync(string declarationId)
     {
         var roles = new List<string>();
-        await using var connection = await Source().OpenConnectionAsync();
+        await using var connection = await DataSource.OpenConnectionAsync();
         await using var command = new NpgsqlCommand("""
             SELECT st.role FROM "WorkflowInstanceStep" st
             JOIN "Declaration" d ON d."declarationPk" = st."declarationPk"
@@ -413,45 +355,12 @@ public sealed class AdversarialLifecycleTests
         return roles;
     }
 
-    private static async Task<string> DeclarationStatusAsync(string declarationId)
+    private async Task<string> DeclarationStatusAsync(string declarationId)
     {
-        await using var connection = await Source().OpenConnectionAsync();
+        await using var connection = await DataSource.OpenConnectionAsync();
         await using var command = new NpgsqlCommand(
             """SELECT status FROM "Declaration" WHERE id = $1""", connection);
         command.Parameters.AddWithValue(declarationId);
         return (string)(await command.ExecuteScalarAsync())!;
-    }
-
-    private static NpgsqlDataSource Source()
-    {
-        if (_clusterIgnored)
-        {
-            Assert.Ignore(_ignoreReason);
-        }
-
-        return _dataSource!;
-    }
-
-    private static NpgsqlConnectionStringBuilder WithDatabase(NpgsqlConnectionStringBuilder source, string database) =>
-        new()
-        {
-            Host = source.Host,
-            Port = source.Port,
-            Username = source.Username,
-            Password = source.Password,
-            SslMode = source.SslMode,
-            Database = database,
-        };
-
-    private static string ToUrl(NpgsqlConnectionStringBuilder builder) => builder.ConnectionString;
-
-    [OneTimeTearDown]
-    public async Task DisposeDataSourceAsync()
-    {
-        if (_dataSource is not null)
-        {
-            await _dataSource.DisposeAsync();
-            _dataSource = null;
-        }
     }
 }

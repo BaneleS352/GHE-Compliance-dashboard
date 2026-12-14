@@ -75,6 +75,8 @@ public abstract class PostgresFixture
             {
                 await create.ExecuteNonQueryAsync();
             }
+
+            await ConfigureDatabaseAsync(adminConnection, DatabaseName);
         }
         catch (PostgresException exception) when (exception.SqlState == "42501")
         {
@@ -87,6 +89,15 @@ public abstract class PostgresFixture
         await Backend.Database.PostgresMigrationRunner.RunAsync(
             _dataSource, NullLogger.Instance, CancellationToken.None);
     }
+
+    /// <summary>
+    /// Runs after the disposable database is created but before the migration
+    /// stream is deployed, so subclasses can set database-level options (for
+    /// example the session time zone) that must be in effect for the schema
+    /// and every later connection.
+    /// </summary>
+    protected virtual Task ConfigureDatabaseAsync(
+        NpgsqlConnection adminConnection, string databaseName) => Task.CompletedTask;
 
     [OneTimeTearDown]
     public async Task DisposePostgresFixtureAsync()
