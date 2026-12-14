@@ -111,6 +111,11 @@ public sealed class ApiHostTests
     [TearDown]
     public async Task CleanupCreatedRowsAsync()
     {
+        if (_clusterIgnored)
+        {
+            return;
+        }
+
         await using var connection = await ConnectionAsync();
         await using var command = new NpgsqlCommand("""
             DELETE FROM "User" WHERE "organizationId" = 94001 AND id NOT IN (94202, 94203, 94204);

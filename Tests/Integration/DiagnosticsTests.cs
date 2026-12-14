@@ -27,6 +27,7 @@ public sealed class DiagnosticsTests
     private static NpgsqlDataSource? _driftSource;
     private static bool _clusterIgnored;
     private static string _ignoreReason = "TEST_DATABASE_URL not configured; skipping the diagnostics fixtures.";
+    private readonly List<(string CertPath, string KeyPath)> _temporaryCertificates = [];
 
     [OneTimeSetUp]
     public async Task DeploySchemaAsync()
@@ -45,6 +46,17 @@ public sealed class DiagnosticsTests
             if (string.IsNullOrWhiteSpace(parsed.Host))
             {
                 throw new InvalidOperationException("no host");
+            }
+
+            // Database integration fixtures create and drop fixed disposable
+            // databases. Refuse application-shaped database URLs so an
+            // accidental TEST_DATABASE_URL copy from DATABASE_URL cannot
+            // drop a real application database with one of these names.
+            if (parsed.Database is not ("postgres" or "template0" or "template1"))
+            {
+                _clusterIgnored = true;
+                _ignoreReason = "TEST_DATABASE_URL must target a PostgreSQL maintenance database (postgres/template0/template1), not an application database.";
+                return;
             }
 
             cluster = parsed;
@@ -103,6 +115,11 @@ public sealed class DiagnosticsTests
     [Test]
     public async Task Email_database_contract_detects_schema_drift()
     {
+        if (_clusterIgnored)
+        {
+            Assert.Ignore(_ignoreReason);
+        }
+
         var report = await EmailDatabaseDiagnostic.RunAsync(_driftSource!, CancellationToken.None);
         var codes = report.Stages.ToDictionary(stage => stage.Name, stage => stage.Code);
         Assert.Multiple(() =>
@@ -330,7 +347,7 @@ public sealed class DiagnosticsTests
         return port;
     }
 
-    private static (string CertPath, string KeyPath, X509Certificate2 Certificate) CreateCertificate()
+    private (string CertPath, string KeyPath, X509Certificate2 Certificate) CreateCertificate()
     {
         using var rsa = RSA.Create(2048);
         var request = new CertificateRequest("CN=127.0.0.1", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
@@ -348,6 +365,7 @@ public sealed class DiagnosticsTests
         var keyPath = Path.Combine(Path.GetTempPath(), $"ghe-diag-{Guid.NewGuid():N}.key");
         File.WriteAllText(certPath, certificate.ExportCertificatePem());
         File.WriteAllText(keyPath, rsa.ExportPkcs8PrivateKeyPem());
+        _temporaryCertificates.Add((certPath, keyPath));
         return (certPath, keyPath, certificate);
     }
 
@@ -374,6 +392,12 @@ public sealed class DiagnosticsTests
         {
             await _driftSource.DisposeAsync();
             _driftSource = null;
+        }
+
+        foreach (var (certPath, keyPath) in _temporaryCertificates)
+        {
+            File.Delete(certPath);
+            File.Delete(keyPath);
         }
     }
 

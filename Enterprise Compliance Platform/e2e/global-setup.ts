@@ -37,6 +37,12 @@ async function assertAzuriteReady(): Promise<void> {
 // E2E_PG_DATABASE_URL (CI) or DATABASE_URL (local `docker compose up -d db`).
 async function globalSetup() {
   const repoRoot = resolve(__dirname, "../..");
+  const smtpCert = process.env.GHE_E2E_SMTP_CERT;
+  const smtpKey = process.env.GHE_E2E_SMTP_KEY;
+  if (!smtpCert || !smtpKey || !existsSync(smtpCert) || !existsSync(smtpKey)) {
+    throw new Error("E2E requires the test-only SMTP TLS certificate and key from GHE_E2E_SMTP_CERT/GHE_E2E_SMTP_KEY");
+  }
+  await assertAzuriteReady();
   const pgUrl = process.env.E2E_PG_DATABASE_URL || process.env.DATABASE_URL || "";
   if (!pgUrl.startsWith("postgres")) {
     throw new Error(
@@ -55,7 +61,6 @@ async function globalSetup() {
   };
   process.env.DATABASE_URL = pgUrl;
 
-  await assertAzuriteReady();
   const backendDll = resolve(repoRoot, "Backend/bin/Release/net10.0/Backend.dll");
   const fixturesDll = resolve(repoRoot, "Tools/GheFixtures/bin/Release/net10.0/GheFixtures.dll");
   if (!existsSync(backendDll) || !existsSync(fixturesDll)) {
@@ -75,12 +80,6 @@ async function globalSetup() {
   execFileSync("dotnet", [
     fixturesDll, "seed",
   ], { cwd: repoRoot, stdio: "inherit", env });
-
-  const smtpCert = process.env.GHE_E2E_SMTP_CERT;
-  const smtpKey = process.env.GHE_E2E_SMTP_KEY;
-  if (!smtpCert || !smtpKey || !existsSync(smtpCert) || !existsSync(smtpKey)) {
-    throw new Error("E2E requires the test-only SMTP TLS certificate and key from GHE_E2E_SMTP_CERT/GHE_E2E_SMTP_KEY");
-  }
 
   // One .NET process serves the isolated OIDC/JWKS provider, the SMTP capture
   // inbox, and the HTTPS HIS staff stub. Tokens are still validated by the
