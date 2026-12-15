@@ -35,7 +35,7 @@ npm ci
 npm run dev
 ```
 
-The migration job is the sole schema owner. The API and its hosted workers do not migrate at startup. Use a separate DDL credential for migration in shared or production environments.
+The migration job is the sole schema owner. The API and its hosted workers do not migrate at startup. Use a separate DDL credential for migration in shared or production environments. Migration checksums normalize SQL line endings to LF and accept legacy platform-specific newline checksums; SQL content changes still fail validation. Add a new migration instead of editing an applied migration.
 
 ## Local fixtures, attachments, and email
 

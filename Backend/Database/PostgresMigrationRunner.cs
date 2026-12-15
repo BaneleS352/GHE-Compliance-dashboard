@@ -82,9 +82,11 @@ internal static class PostgresMigrationRunner
             stream.CopyTo(buffer);
             var bytes = buffer.ToArray();
             var name = resourceName[MigrationResourcePrefix.Length..(resourceName.Length - ".sql".Length)];
-            var checksum = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
-            var sql = new UTF8Encoding(false, true).GetString(bytes);
-            migrations.Add(new SqlMigration(name, checksum, sql));
+            var sql = NormalizeSqlLineEndings(new UTF8Encoding(false, true).GetString(bytes));
+            var canonicalBytes = new UTF8Encoding(false).GetBytes(sql);
+            var checksum = ComputeChecksum(canonicalBytes);
+            var legacyChecksums = GetLegacyChecksums(sql, bytes);
+            migrations.Add(new SqlMigration(name, checksum, legacyChecksums, sql));
         }
 
         return migrations;
@@ -191,7 +193,7 @@ internal static class PostgresMigrationRunner
                 throw new MigrationJobException("Database migration history contains an unknown migration.");
             }
 
-            if (!string.Equals(record.Checksum, migration.Checksum, StringComparison.OrdinalIgnoreCase))
+            if (!IsChecksumMatch(record.Checksum, migration.Checksum, migration.LegacyChecksums))
             {
                 throw new MigrationJobException("A migration file differs from the checksum recorded in PostgreSQL.");
             }
@@ -235,6 +237,29 @@ internal static class PostgresMigrationRunner
 
         return pending;
     }
+
+    internal static string NormalizeSqlLineEndings(string sql) =>
+        sql.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
+
+    internal static string ComputeChecksum(byte[] bytes) =>
+        Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+
+    internal static string[] GetLegacyChecksums(string normalizedSql, byte[] originalBytes)
+    {
+        var normalized = NormalizeSqlLineEndings(normalizedSql);
+        var utf8 = new UTF8Encoding(false);
+        return
+        [
+            ComputeChecksum(originalBytes),
+            ComputeChecksum(utf8.GetBytes(normalized)),
+            ComputeChecksum(utf8.GetBytes(normalized.Replace("\n", "\r\n", StringComparison.Ordinal))),
+            ComputeChecksum(utf8.GetBytes(normalized.Replace("\n", "\r", StringComparison.Ordinal))),
+        ];
+    }
+
+    internal static bool IsChecksumMatch(string recorded, string canonical, IReadOnlyCollection<string> legacyChecksums) =>
+        string.Equals(recorded, canonical, StringComparison.OrdinalIgnoreCase) ||
+        legacyChecksums.Any(checksum => string.Equals(recorded, checksum, StringComparison.OrdinalIgnoreCase));
 
     private static async Task<bool> HasApplicationObjectsAsync(
         NpgsqlConnection connection,
@@ -305,7 +330,7 @@ internal static class PostgresMigrationRunner
         }
     }
 
-    private sealed record SqlMigration(string Name, string Checksum, string Sql);
+    private sealed record SqlMigration(string Name, string Checksum, string[] LegacyChecksums, string Sql);
     private sealed record MigrationRecord(string Name, string Checksum, bool Finished, bool RolledBack);
 }
 
