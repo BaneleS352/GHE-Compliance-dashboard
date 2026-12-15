@@ -16,15 +16,18 @@ public sealed partial class DeclarationService
     private readonly NpgsqlDataSource dataSource;
     private readonly WorkflowService workflow;
     private readonly NotificationService notifications;
+    private readonly string? hrApproverEmployeeCode;
 
     public DeclarationService(
         NpgsqlDataSource dataSource,
         WorkflowService workflow,
-        NotificationService notifications)
+        NotificationService notifications,
+        IConfiguration? configuration = null)
     {
         this.dataSource = dataSource;
         this.workflow = workflow;
         this.notifications = notifications;
+        hrApproverEmployeeCode = configuration?[Backend.Configuration.AppSettings.HrApproverEmployeeCode]?.Trim();
     }
 
     public DeclarationService(NpgsqlDataSource dataSource)
@@ -228,7 +231,9 @@ public sealed partial class DeclarationService
     /// <summary>Access checks for direct-ID reads, ported from the Node route
     /// guards: team-member ownership, organization boundary, and the
     /// snapshot-based line-manager department restriction.</summary>
-    private static void RequireReadAccess(CurrentUser caller, DeclarationRow row, string snapshotDepartment)
+    private static void RequireReadAccess(
+        CurrentUser caller, DeclarationRow row, string snapshotDepartment,
+        bool assignedConfiguredHrApprover = false)
     {
         if (UserAccessPolicy.IsTeamMember(caller) &&
             row.DeclarerUserId?.ToString(System.Globalization.CultureInfo.InvariantCulture) != caller.Id.ToString(System.Globalization.CultureInfo.InvariantCulture))
@@ -236,7 +241,8 @@ public sealed partial class DeclarationService
             throw DomainException.Forbidden("cannot_view_other_user", "Cannot view another user's declaration");
         }
 
-        if (DeclarationAccessPolicy.IsOutsideOrganizationScope(caller, row.OrganizationId))
+        if (DeclarationAccessPolicy.IsOutsideOrganizationScope(caller, row.OrganizationId) &&
+            !assignedConfiguredHrApprover)
         {
             throw DomainException.Forbidden("cannot_view_other_organization", "Cannot view declaration from another organization");
         }
@@ -583,7 +589,11 @@ public sealed partial class DeclarationService
             throw DomainException.NotFound("declaration_not_found", "Declaration not found");
         }
 
-        RequireReadAccess(caller, row, row.SnapshotDepartment ?? "");
+        var assignedConfiguredHrApprover =
+            ConfiguredHrApproverAccess.IsConfiguredApprover(caller, hrApproverEmployeeCode) &&
+            await ConfiguredHrApproverAccess.IsAssignedToHrStepAsync(
+                connection, row.Pk, caller.Id, cancellationToken);
+        RequireReadAccess(caller, row, row.SnapshotDepartment ?? "", assignedConfiguredHrApprover);
 
         var showIdentityFields = UserAccessPolicy.IsAdmin(caller) || UserAccessPolicy.IsApprover(caller);
         var steps = await LoadStepsAsync(connection, row.Pk, showIdentityFields, cancellationToken);
@@ -703,7 +713,12 @@ public sealed partial class DeclarationService
             throw DomainException.Forbidden("cannot_view_other_user", "Cannot view another user's declaration");
         }
 
-        if (DeclarationAccessPolicy.IsOutsideOrganizationScope(caller, organizationId))
+        var assignedConfiguredHrApprover = declarationPk is not null &&
+            ConfiguredHrApproverAccess.IsConfiguredApprover(caller, hrApproverEmployeeCode) &&
+            await ConfiguredHrApproverAccess.IsAssignedToHrStepAsync(
+                connection, declarationPk.Value, caller.Id, cancellationToken);
+        if (DeclarationAccessPolicy.IsOutsideOrganizationScope(caller, organizationId) &&
+            !assignedConfiguredHrApprover)
         {
             throw DomainException.Forbidden("cannot_view_other_organization", "Cannot view declaration from another organization");
         }
@@ -720,7 +735,8 @@ public sealed partial class DeclarationService
             WHERE "declarationPk" = $1
             ORDER BY "createdAt" ASC, id ASC
             """;
-        return await ReadAuditEventsAsync(connection, eventSql, false, declarationPk.Value, cancellationToken);
+        return await ReadAuditEventsAsync(
+            connection, eventSql, false, declarationPk.GetValueOrDefault(), cancellationToken);
     }
 
     private static async Task<List<DeclarationAuditEventDto>> ReadAuditEventsAsync(

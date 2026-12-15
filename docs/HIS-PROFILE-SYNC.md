@@ -45,6 +45,13 @@ search key. `salaryManagerEntityCode` is a fallback for older HIS responses, whi
 `managerEmployeeCode` identifies the separate line manager and is never used
 as the approval recipient. Pending declaration notifications go to the linked
 SalaryManager through the existing workflow notification path.
+For UAT or initial deployment, set `HR_APPROVER_EMPLOYEE_CODE=HS0350` to route
+HR steps to the configured central approver regardless of department label or
+company organization. The matching HIS-backed account must first sign in so
+its profile exists, then an administrator must assign the `approver` role. The
+account must be active and the code must match exactly one active approver; if
+not, HR-step submission fails closed instead of selecting another person. This
+deployment setting is not part of dummy fixture seed data.
 Staging acceptance remains required; see
 [TEST-COVERAGE-GOAL.md](TEST-COVERAGE-GOAL.md).
 

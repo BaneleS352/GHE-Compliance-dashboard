@@ -11,7 +11,8 @@ public sealed class UserLookupService : IUserLookup
         SELECT u.id, u.name, u.email, u.role, u."isActive",
                u."organizationId", u."managerId",
                u."localAuthEnabled", u."passwordEnrollmentRequired",
-               d.name AS departmentName, m.name AS managerName
+               d.name AS departmentName, m.name AS managerName,
+               u."teamMemberNumber"
         FROM "User" u
         LEFT JOIN "Department" d ON d.id = u."departmentId"
         LEFT JOIN "User" m ON m.id = u."managerId"
@@ -83,6 +84,7 @@ public sealed class UserLookupService : IUserLookup
             PasswordEnrollmentRequired = reader.GetBoolean(8),
             Department = Db.GetNullableString(reader, 9),
             LineManagerName = Db.GetNullableString(reader, 10),
+            TeamMemberNumber = Db.GetNullableString(reader, 11),
         };
     }
 }

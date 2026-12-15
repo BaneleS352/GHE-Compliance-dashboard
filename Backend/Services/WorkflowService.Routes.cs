@@ -88,6 +88,8 @@ public sealed partial class WorkflowService
     {
         var take = limit is > 0 ? Math.Min(limit, 100) : 100;
         var skip = Math.Max(offset, 0);
+        var isConfiguredHrApprover = ConfiguredHrApproverAccess.IsConfiguredApprover(
+            caller, hrApproverEmployeeCode);
         long? orgFilter = caller.OrganizationId is { Length: > 0 } orgText && long.TryParse(orgText, out var orgPk)
             ? orgPk
             : null;
@@ -96,7 +98,8 @@ public sealed partial class WorkflowService
             FROM "WorkflowInstanceStep" s
             JOIN "Declaration" d ON d."declarationPk" = s."declarationPk"
             WHERE s.status = 'pending' AND s."assigneeId" = $1
-              AND ($2::bigint IS NULL OR d."organizationId" IS NULL OR d."organizationId" = $2)
+              AND ($2::bigint IS NULL OR d."organizationId" IS NULL OR d."organizationId" = $2
+                   OR ($3::boolean = true AND s.role = 'hr'))
               AND NOT EXISTS (
                 SELECT 1 FROM "WorkflowInstanceStep" prior
                 WHERE prior."instanceId" = s."instanceId"
@@ -113,6 +116,7 @@ public sealed partial class WorkflowService
         {
             countCommand.Parameters.AddWithValue(caller.Id);
             countCommand.Parameters.AddWithValue(Db.BigInt(orgFilter));
+            countCommand.Parameters.AddWithValue(isConfiguredHrApprover);
             total = (long)(await countCommand.ExecuteScalarAsync(cancellationToken))!;
         }
 
@@ -122,6 +126,7 @@ public sealed partial class WorkflowService
         {
             pageCommand.Parameters.AddWithValue(caller.Id);
             pageCommand.Parameters.AddWithValue(Db.BigInt(orgFilter));
+            pageCommand.Parameters.AddWithValue(isConfiguredHrApprover);
             pageCommand.Parameters.AddWithValue(take);
             pageCommand.Parameters.AddWithValue(skip);
             await using var reader = await pageCommand.ExecuteReaderAsync(cancellationToken);
@@ -229,15 +234,18 @@ public sealed partial class WorkflowService
             throw DomainException.NotFound("workflow_not_found", "Workflow instance not found");
         }
 
-        // Scoped caller is denied cross-org before step rows load.
-        if (DeclarationAccessPolicy.IsOutsideOrganizationScope(caller, row.OrganizationId))
+        var steps = await ReadWorkflowStepRowsAsync(connection, pk.Value, cancellationToken) ?? [];
+        var isAssignee = steps.Any(step => step.Assignee == caller.Id);
+        var isOwner = row.DeclarerUserId == caller.Id;
+        var isAssignedHrApprover = ConfiguredHrApproverAccess.IsConfiguredApprover(
+                caller, hrApproverEmployeeCode) &&
+            steps.Any(step => step.Role == "hr" && step.Assignee == caller.Id);
+        if (DeclarationAccessPolicy.IsOutsideOrganizationScope(caller, row.OrganizationId) &&
+            !isAssignedHrApprover)
         {
             throw DomainException.Forbidden("cannot_view_other_organization", "Cannot view workflow from another organization");
         }
 
-        var steps = await ReadWorkflowStepRowsAsync(connection, pk.Value, cancellationToken) ?? [];
-        var isAssignee = steps.Any(step => step.Assignee == caller.Id);
-        var isOwner = row.DeclarerUserId == caller.Id;
         if (!UserAccessPolicy.IsAdmin(caller) && !isAssignee && !isOwner)
         {
             throw DomainException.Forbidden("access_denied", "Access denied");
@@ -323,7 +331,10 @@ public sealed partial class WorkflowService
                 throw DomainException.NotFound("declaration_not_found", "Declaration not found");
             }
 
-            if (DeclarationAccessPolicy.IsOutsideOrganizationScope(caller, declaration.OrganizationId))
+            if (DeclarationAccessPolicy.IsOutsideOrganizationScope(caller, declaration.OrganizationId) &&
+                (!ConfiguredHrApproverAccess.IsConfiguredApprover(caller, hrApproverEmployeeCode) ||
+                 !await ConfiguredHrApproverAccess.IsAssignedToHrStepAsync(
+                     connection, pk.Value, caller.Id, cancellationToken, transaction)))
             {
                 throw DomainException.Forbidden("cannot_approve_other_organization", "Cannot approve declaration from another organization");
             }
@@ -387,6 +398,13 @@ public sealed partial class WorkflowService
             }
 
             var (stepRowId, step) = steps[currentStepIndex];
+
+            if (DeclarationAccessPolicy.IsOutsideOrganizationScope(caller, declaration.OrganizationId) &&
+                (step.Role != "hr" || !ConfiguredHrApproverAccess.IsConfiguredApprover(
+                    caller, hrApproverEmployeeCode)))
+            {
+                throw DomainException.Forbidden("cannot_approve_other_organization", "Cannot approve declaration from another organization");
+            }
 
             // Self-approval guard.
             if (step.Assignee is not null && declaration.DeclarerUserId is not null && step.Assignee == declaration.DeclarerUserId)

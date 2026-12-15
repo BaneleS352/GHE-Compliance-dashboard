@@ -16,7 +16,8 @@ namespace Backend.Services;
 /// </summary>
 public sealed class FileService(
     NpgsqlDataSource dataSource,
-    IAttachmentStorage storage)
+    IAttachmentStorage storage,
+    IConfiguration? configuration = null)
 {
     private const long MaxBytes = 10 * 1024 * 1024;
 
@@ -293,7 +294,15 @@ public sealed class FileService(
 
         if (declarationPk is not null)
         {
-            RequireFileScope(caller, organizationId, snapshotDepartment, declarerUserId, requireOwnerOrAssignee: true, declarationPk: declarationPk);
+            var assignedHrApprover = ConfiguredHrApproverAccess.IsConfiguredApprover(
+                    caller, configuration?[Backend.Configuration.AppSettings.HrApproverEmployeeCode]) &&
+                await ConfiguredHrApproverAccess.IsAssignedToHrStepAsync(
+                    connection, declarationPk.Value, caller.Id, cancellationToken);
+            var isAssignedApprover = await IsAssignedToWorkflowStepAsync(
+                connection, declarationPk.Value, caller.Id, cancellationToken);
+            RequireFileScope(caller, organizationId, snapshotDepartment, declarerUserId,
+                requireOwnerOrAssignee: true, declarationPk: declarationPk,
+                isAssignedApprover: isAssignedApprover, allowCrossOrgHr: assignedHrApprover);
         }
 
         if (!AttachmentCleanupQueue.IsAzuriteReference(storageReference))
@@ -478,14 +487,15 @@ public sealed class FileService(
 
     private static void RequireFileScope(
         CurrentUser caller, long? organizationId, string? snapshotDepartment,
-        long? declarerUserId, bool requireOwnerOrAssignee = false, long? declarationPk = null)
+        long? declarerUserId, bool requireOwnerOrAssignee = false, long? declarationPk = null,
+        bool isAssignedApprover = false, bool allowCrossOrgHr = false)
     {
         if (UserAccessPolicy.IsAdmin(caller))
         {
             return;
         }
 
-        if (DeclarationAccessPolicy.IsOutsideOrganizationScope(caller, organizationId))
+        if (DeclarationAccessPolicy.IsOutsideOrganizationScope(caller, organizationId) && !allowCrossOrgHr)
         {
             throw DomainException.Forbidden("cannot_access_other_organization", "Access denied: declaration is outside your organization");
         }
@@ -498,11 +508,23 @@ public sealed class FileService(
         if (requireOwnerOrAssignee)
         {
             var isOwner = declarerUserId is not null && declarerUserId == caller.Id;
-            if (!isOwner && declarationPk is not null)
+            if (!isOwner && declarationPk is not null && !isAssignedApprover)
             {
                 throw DomainException.Forbidden("not_owner_or_assignee", "Access denied");
             }
         }
+    }
+
+    private static async Task<bool> IsAssignedToWorkflowStepAsync(
+        NpgsqlConnection connection, long declarationPk, long userId,
+        CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(
+            "SELECT EXISTS (SELECT 1 FROM \"WorkflowInstanceStep\" WHERE \"declarationPk\" = $1 AND \"assigneeId\" = $2)",
+            connection);
+        command.Parameters.AddWithValue(declarationPk);
+        command.Parameters.AddWithValue(userId);
+        return (bool)(await command.ExecuteScalarAsync(cancellationToken))!;
     }
 }
 

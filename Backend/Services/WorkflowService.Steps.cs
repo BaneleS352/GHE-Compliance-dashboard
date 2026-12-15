@@ -12,10 +12,12 @@ namespace Backend.Services;
 public sealed partial class WorkflowService
 {
     private readonly NpgsqlDataSource dataSource;
+    private readonly string? hrApproverEmployeeCode;
 
-    public WorkflowService(NpgsqlDataSource dataSource)
+    public WorkflowService(NpgsqlDataSource dataSource, IConfiguration? configuration = null)
     {
         this.dataSource = dataSource;
+        hrApproverEmployeeCode = configuration?[Backend.Configuration.AppSettings.HrApproverEmployeeCode]?.Trim();
     }
 
     internal sealed record WorkflowStepModel(
@@ -156,15 +158,44 @@ public sealed partial class WorkflowService
             managerId = Db.GetNullableInt64(reader, 1);
         }
 
-        // HR resolution order (deterministic): same-organization HR link first,
-        // then a global approver carrying an HR link, then any global approver,
-        // then any HR-linked approver. Global (unscoped) users cannot link the
-        // organization-scoped Department table, hence the unlinked fallback.
+        // A configured employee code takes precedence over department labels
+        // and organization heuristics. This supports a central HR approver
+        // whose HIS company differs from the declarer's company.
         long? hrUserId = null;
         string hrUserName = "HR";
         long employeeOrgPk = 0;
         var hasEmployeeOrg = !string.IsNullOrWhiteSpace(employeeOrganizationId) &&
             long.TryParse(employeeOrganizationId, out employeeOrgPk);
+
+        if (defs.Any(definition => definition.Role == "hr") &&
+            !string.IsNullOrWhiteSpace(hrApproverEmployeeCode))
+        {
+            await using var configuredHr = new NpgsqlCommand(
+                """
+                SELECT id, name FROM "User"
+                WHERE lower(btrim("teamMemberNumber")) = lower($1)
+                  AND role = 'approver' AND "isActive" = true
+                ORDER BY id LIMIT 2
+                """, connection, transaction);
+            configuredHr.Parameters.AddWithValue(hrApproverEmployeeCode);
+            await using var reader = await configuredHr.ExecuteReaderAsync(cancellationToken);
+            if (!await reader.ReadAsync(cancellationToken))
+            {
+                throw DomainException.Unavailable(
+                    "hr_approver_unavailable", "The configured HR approver is not an active approver account.");
+            }
+
+            hrUserId = reader.GetInt64(0);
+            hrUserName = reader.GetString(1);
+            if (await reader.ReadAsync(cancellationToken))
+            {
+                throw DomainException.Unavailable(
+                    "hr_approver_ambiguous", "The configured HR approver employee code matches multiple active accounts.");
+            }
+        }
+
+        // Without an explicit setting, preserve the existing resolution order:
+        // same-org HR, global HR, any global approver, then any HR approver.
         const string hrByOrgSql = """
             SELECT u.id, u.name
             FROM "User" u
@@ -207,22 +238,22 @@ public sealed partial class WorkflowService
                 : ((long? Id, string Name))(null, "HR");
         }
 
-        if (hasEmployeeOrg)
+        if (hrUserId is null && hasEmployeeOrg)
         {
             (hrUserId, hrUserName) = await TryFirstAsync(hrByOrgSql, employeeOrgPk);
         }
 
-        if (hrUserId is null)
+        if (hrUserId is null && string.IsNullOrWhiteSpace(hrApproverEmployeeCode))
         {
             (hrUserId, hrUserName) = await TryFirstAsync(hrGlobalSql, null);
         }
 
-        if (hrUserId is null)
+        if (hrUserId is null && string.IsNullOrWhiteSpace(hrApproverEmployeeCode))
         {
             (hrUserId, hrUserName) = await TryFirstAsync(anyGlobalApproverSql, null);
         }
 
-        if (hrUserId is null)
+        if (hrUserId is null && string.IsNullOrWhiteSpace(hrApproverEmployeeCode))
         {
             (hrUserId, hrUserName) = await TryFirstAsync(hrAnyOrgSql, null);
         }
