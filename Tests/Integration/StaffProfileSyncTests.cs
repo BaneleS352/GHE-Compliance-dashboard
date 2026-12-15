@@ -142,6 +142,30 @@ public sealed class StaffProfileSyncTests
     }
 
     [Test]
+    public async Task Organization_comes_from_company_name_while_branch_is_stored_separately()
+    {
+        var service = Service(_ => StaffResponse(Branch: "NOT AN ORGANIZATION KEY"));
+        await service.SyncAsync(LocalUserId, ObjectId, "graph-token", CancellationToken.None);
+
+        var profile = await ReadProfileAsync(LocalUserId);
+        Assert.Multiple(() =>
+        {
+            Assert.That(profile.OrganizationId, Is.EqualTo(OrgId));
+            Assert.That(profile.BranchCode, Is.EqualTo("NOT AN ORGANIZATION KEY"));
+        });
+    }
+
+    [Test]
+    public async Task Line_manager_code_is_not_used_when_salary_manager_is_missing()
+    {
+        var service = Service(_ => StaffResponse(
+            ManagerCode: "HB-10001", SalaryManagerEmployeeCode: "", SalaryManagerEntityCode: ""));
+        await service.SyncAsync(LocalUserId, ObjectId, "graph-token", CancellationToken.None);
+
+        Assert.That((await ReadProfileAsync(LocalUserId)).ManagerId, Is.Null);
+    }
+
+    [Test]
     public async Task Existing_openid_user_is_reconciled_by_stored_employee_code_without_graph_token()
     {
         var service = Service(_ => StaffResponse());
@@ -157,19 +181,19 @@ public sealed class StaffProfileSyncTests
     }
 
     [Test]
-    public async Task Salary_manager_entity_code_takes_precedence_over_line_manager_code()
+    public async Task Salary_manager_employee_code_is_used_for_approval_link()
     {
         await ExecuteAsync("""
             INSERT INTO "User" (id, name, email, role, "teamMemberNumber", position,
                                  "organizationId", "departmentId", "updatedAt")
-            VALUES (97204, 'Old Salary Manager', 'old.salary@verify.test', 'approver', '2951',
+            VALUES (97204, 'Old Salary Manager', 'old.salary@verify.test', 'approver', '__HS0286',
                     'Finance Manager', 97001, 97101, now());
             """);
         var service = Service(request =>
         {
             var query = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(request.RequestUri!.Query);
             var code = query.TryGetValue("employeeId", out var employeeId) ? employeeId.ToString() : "";
-            return code == "2951"
+            return code == "__HS0286"
                 ? Json(new
                 {
                     success = true,
@@ -177,16 +201,17 @@ public sealed class StaffProfileSyncTests
                     {
                         new
                         {
-                            employeeCode = "2951",
+                            employeeCode = "__HS0286",
                             fullName = "Michael Collins",
                             email = "michael@verify.test",
                             departmentName = "Marketing",
                             jobTitle = "Salary Manager",
+                            companyName = "Hollywoodbets Group",
                             branchName = "HOLLYWOODBETS",
                         },
                     },
                 })
-                : StaffResponse(SalaryManagerCode: "2951");
+                : StaffResponse(SalaryManagerEmployeeCode: "__HS0286", SalaryManagerEntityCode: "2951");
         });
 
         await service.SyncAsync(LocalUserId, ObjectId, "graph-token", CancellationToken.None);
@@ -204,14 +229,14 @@ public sealed class StaffProfileSyncTests
         await ExecuteAsync("""
             INSERT INTO "User" (id, name, email, role, "teamMemberNumber", position,
                                  "organizationId", "departmentId", "updatedAt")
-            VALUES (97204, 'Old Salary Manager', 'old.salary@verify.test', 'approver', '2951',
+            VALUES (97204, 'Old Salary Manager', 'old.salary@verify.test', 'approver', '__HS0286',
                     'Finance Manager', 97001, 97101, now());
             """);
         var service = Service(request =>
         {
             var query = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(request.RequestUri!.Query);
             var code = query.TryGetValue("employeeId", out var employeeId) ? employeeId.ToString() : "";
-            return code == "2951"
+            return code == "__HS0286"
                 ? Json(new
                 {
                     success = true,
@@ -219,11 +244,12 @@ public sealed class StaffProfileSyncTests
                     {
                         new
                         {
-                            employeeCode = "2951",
+                            employeeCode = "__HS0286",
                             fullName = "Michael Collins",
                             email = "michael@verify.test",
                             departmentName = "Marketing",
                             jobTitle = "Salary Manager",
+                            companyName = "Hollywoodbets Group",
                             branchName = "HOLLYWOODBETS",
                             managerEmployeeCode = "",
                         },
@@ -370,9 +396,9 @@ public sealed class StaffProfileSyncTests
     }
 
     [Test]
-    public async Task Unmapped_branch_is_optional()
+    public async Task Unmapped_company_is_optional_even_when_branch_matches()
     {
-        var service = Service(_ => StaffResponse(Branch: "UNKNOWN BRANCH"));
+        var service = Service(_ => StaffResponse(CompanyName: "Unknown Company", Branch: "HOLLYWOODBETS"));
         await service.SyncAsync(LocalUserId, ObjectId, "graph-token", CancellationToken.None);
         Assert.That((await ReadProfileAsync(LocalUserId)).Position, Is.EqualTo("Junior Analyst"));
     }
@@ -403,12 +429,12 @@ public sealed class StaffProfileSyncTests
             VALUES (97203, 'Other Org Manager', 'other.manager@verify.test', 'approver', 'HB-10001',
                     'Line Manager', 97002, now())
             """);
-        var crossOrg = Service(_ => StaffResponse(ManagerCode: "HB-10001"));
+        var crossOrg = Service(_ => StaffResponse(SalaryManagerEmployeeCode: "HB-10001"));
         await crossOrg.SyncAsync(LocalUserId, ObjectId, "graph-token", CancellationToken.None);
         Assert.That((await ReadProfileAsync(LocalUserId)).ManagerId, Is.EqualTo(ManagerUserId));
 
         // Missing: no local user carries the code in any organization.
-        var missing = Service(_ => StaffResponse(ManagerCode: "HB-404404"));
+        var missing = Service(_ => StaffResponse(SalaryManagerEmployeeCode: "HB-404404"));
         await missing.SyncAsync(LocalUserId, ObjectId, "graph-token", CancellationToken.None);
         Assert.That((await ReadProfileAsync(LocalUserId)).ManagerId, Is.Null);
     }
@@ -417,7 +443,8 @@ public sealed class StaffProfileSyncTests
     public async Task First_login_creates_a_least_privilege_account()
     {
         var service = Service(
-            _ => StaffResponse(EmployeeCode: "HB-99999", ManagerCode: ""),
+            _ => StaffResponse(EmployeeCode: "HB-99999", ManagerCode: "",
+                SalaryManagerEmployeeCode: "", SalaryManagerEntityCode: ""),
             GraphResponder("HB-99999"));
         var id = await service.ProvisionAsync(ObjectId, "graph-token", CancellationToken.None);
         Assert.That(id, Is.Not.Null);
@@ -435,7 +462,7 @@ public sealed class StaffProfileSyncTests
     }
 
     [Test]
-    public async Task Openid_onboarding_reconciles_existing_employee_across_branch_change()
+    public async Task Openid_onboarding_reconciles_existing_employee_to_his_company()
     {
         await ExecuteAsync("""
             INSERT INTO "Department" (id, "organizationId", name, "updatedAt")
@@ -447,7 +474,8 @@ public sealed class StaffProfileSyncTests
             """);
 
         var service = Service(
-            _ => StaffResponse(EmployeeCode: "HB-99999", ManagerCode: ""),
+            _ => StaffResponse(EmployeeCode: "HB-99999", Branch: "OTHERBRANCH",
+                ManagerCode: "", SalaryManagerEmployeeCode: "", SalaryManagerEntityCode: ""),
             GraphResponder("HB-99999"));
         var id = await service.ProvisionAsync(ObjectId, "graph-token", CancellationToken.None);
 
@@ -551,7 +579,7 @@ public sealed class StaffProfileSyncTests
             var code = RequestedEmployeeCode(request);
             return StaffResponse(
                 EmployeeCode: code,
-                ManagerCode: code == "HB-204478" ? "HB-77777" : "",
+                SalaryManagerEmployeeCode: code == "HB-204478" ? "HB-77777" : "",
                 Email: $"staff-{code}@hb.co.za");
         });
         await service.SyncAsync(LocalUserId, ObjectId, "graph-token", CancellationToken.None);
@@ -591,22 +619,23 @@ public sealed class StaffProfileSyncTests
         {
             var code = RequestedEmployeeCode(request);
             return code == "HB-204478"
-                ? StaffResponse(ManagerCode: "HB-88888")
-                : StaffResponse(EmployeeCode: code, Email: "sync.manager@verify.test");
+                ? StaffResponse(SalaryManagerEmployeeCode: "HB-88888")
+                : StaffResponse(EmployeeCode: code, Email: "sync.manager@verify.test", SalaryManagerEmployeeCode: "");
         });
         await service.SyncAsync(LocalUserId, ObjectId, "graph-token", CancellationToken.None);
         Assert.That((await ReadProfileAsync(LocalUserId)).ManagerId, Is.Null);
     }
 
     [Test]
-    public async Task Manager_from_another_organization_branch_is_not_linked()
+    public async Task Manager_from_another_organization_company_is_not_linked()
     {
         var service = Service(request =>
         {
             var code = RequestedEmployeeCode(request);
             return code == "HB-204478"
-                ? StaffResponse(ManagerCode: "HB-88888")
-                : StaffResponse(EmployeeCode: code, Branch: "OTHERBRANCH", Email: $"staff-{code}@hb.co.za");
+                ? StaffResponse(SalaryManagerEmployeeCode: "HB-88888")
+                : StaffResponse(EmployeeCode: code, CompanyName: "Other Company", Branch: "HOLLYWOODBETS",
+                    Email: $"staff-{code}@hb.co.za", SalaryManagerEmployeeCode: "");
         });
         await service.SyncAsync(LocalUserId, ObjectId, "graph-token", CancellationToken.None);
         Assert.That((await ReadProfileAsync(LocalUserId)).ManagerId, Is.Null);
@@ -620,7 +649,7 @@ public sealed class StaffProfileSyncTests
             var code = RequestedEmployeeCode(request);
             return StaffResponse(
                 EmployeeCode: code,
-                ManagerCode: code == "HB-204478" ? "HB-77777" : "",
+                SalaryManagerEmployeeCode: code == "HB-204478" ? "HB-77777" : "",
                 Email: $"staff-{code}@hb.co.za");
         });
         await Task.WhenAll(
@@ -703,7 +732,7 @@ public sealed class StaffProfileSyncTests
                 ["HIS_BASE_URL"] = "https://his.test/staff",
                 ["HIS_ALLOWED_HOSTS"] = "his.test",
                 ["HIS_TOKEN"] = "test-his-token",
-                ["STAFF_BRANCH_ORG_MAP"] = """{"HOLLYWOODBETS":"HB","OTHERBRANCH":"OS"}""",
+                ["STAFF_COMPANY_ORG_MAP"] = """{"Hollywoodbets Group":"HB","Other Company":"OS"}""",
                 ["OIDC_ISSUER"] = "https://login.test/ghe",
             }),
             logger);
@@ -712,29 +741,34 @@ public sealed class StaffProfileSyncTests
     private static HttpResponseMessage StaffResponse(
         string? EmployeeCode = "HB-204478", string ManagerCode = "HB-10001",
         string Email = "nomvula@hb.co.za", string Branch = "HOLLYWOODBETS",
-        string? SalaryManagerCode = null)
+        string CompanyName = "Hollywoodbets Group", string? SalaryManagerEmployeeCode = "HB-10001",
+        string? SalaryManagerEntityCode = "2951")
     {
         if (EmployeeCode is null)
         {
             return Json(new { success = false, data = Array.Empty<object>() });
         }
 
-        return Json(new { success = true, data = new[] { StaffRecord(EmployeeCode, ManagerCode, Email, Branch, SalaryManagerCode) } });
+        return Json(new { success = true, data = new[] { StaffRecord(EmployeeCode, ManagerCode, Email, Branch,
+            CompanyName, SalaryManagerEmployeeCode, SalaryManagerEntityCode) } });
     }
 
     private static object StaffRecord(
         string EmployeeCode, string ManagerCode = "HB-10001",
         string Email = "nomvula@hb.co.za", string Branch = "HOLLYWOODBETS",
-        string? SalaryManagerCode = null) => new
+        string CompanyName = "Hollywoodbets Group", string? SalaryManagerEmployeeCode = "HB-10001",
+        string? SalaryManagerEntityCode = "2951") => new
     {
         employeeCode = EmployeeCode,
         fullName = "Nomvula Dlamini",
         email = Email,
         departmentName = "Marketing",
         jobTitle = "Senior Brand Manager",
+        companyName = CompanyName,
         branchName = Branch,
         managerEmployeeCode = ManagerCode,
-        salaryManagerEntityCode = SalaryManagerCode,
+        salaryManagerEmployeeCode = SalaryManagerEmployeeCode,
+        salaryManagerEntityCode = SalaryManagerEntityCode,
         employmentStatus = "Active",
         employmentType = "Permanent",
         terminationDate = "0001-01-01T00:00:00Z",

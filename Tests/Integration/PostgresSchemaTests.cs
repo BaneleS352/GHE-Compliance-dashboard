@@ -1,6 +1,7 @@
 using Backend.Database;
 using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
+using System.Diagnostics;
 
 namespace Tests.Integration;
 
@@ -79,6 +80,40 @@ public sealed class PostgresSchemaTests
         await using var createCanary = new NpgsqlCommand(
             "CREATE TABLE IF NOT EXISTS \"User\" (id bigint PRIMARY KEY)", canary);
         await createCanary.ExecuteNonQueryAsync();
+
+        await RunCliMigrationAsync(CliUrl!);
+    }
+
+    private static async Task RunCliMigrationAsync(string databaseUrl)
+    {
+        var backendDll = Path.Combine(AppContext.BaseDirectory, "Backend.dll");
+        if (!File.Exists(backendDll))
+        {
+            throw new FileNotFoundException("The backend migration CLI was not copied beside the integration tests.", backendDll);
+        }
+
+        var start = new ProcessStartInfo("dotnet")
+        {
+            WorkingDirectory = AppContext.BaseDirectory,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true,
+        };
+        start.ArgumentList.Add(backendDll);
+        start.ArgumentList.Add("--migrate");
+        start.Environment["ASPNETCORE_ENVIRONMENT"] = "Development";
+        start.Environment["DATABASE_MIGRATION_URL"] = databaseUrl;
+
+        using var process = Process.Start(start)
+            ?? throw new InvalidOperationException("Could not start the backend migration CLI.");
+        var stdout = process.StandardOutput.ReadToEndAsync();
+        var stderr = process.StandardError.ReadToEndAsync();
+        await process.WaitForExitAsync();
+        var output = await stdout;
+        var error = await stderr;
+        Assert.That(process.ExitCode, Is.Zero,
+            $"Backend --migrate failed with exit {process.ExitCode}. stdout={output} stderr={error}");
     }
 
     private static NpgsqlConnectionStringBuilder NormalizeClusterUrl(string url)

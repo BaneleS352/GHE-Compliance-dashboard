@@ -49,8 +49,9 @@ services:
       HIS_ALLOWED_HOSTS: ${STAFF_API_ALLOWED_HOSTS:-his-api-uat.betsolutions.net}
       # HIS token is forwarded only when explicitly configured.
       HIS_TOKEN: ${AUTH_TOKEN:-}
-      # Branch-to-organization mapping for HIS profile sync/provisioning;
-      # never baked into the image.
+      # HIS companyName to local organization mapping; the legacy key is an
+      # environment alias. Values are supplied by the operator, never baked in.
+      STAFF_COMPANY_ORG_MAP: ${STAFF_COMPANY_ORG_MAP:-}
       STAFF_BRANCH_ORG_MAP: ${STAFF_BRANCH_ORG_MAP:-}
       EMAIL_DELIVERY_ENABLED: ${EMAIL_DELIVERY_ENABLED:-false}
       SMTP_HOST: ${SMTP_HOST:-}

@@ -1,4 +1,5 @@
 using Backend.Services;
+using Microsoft.Extensions.Configuration;
 
 namespace Tests.Unit;
 
@@ -6,14 +7,35 @@ namespace Tests.Unit;
 public sealed class StaffOrganizationMapTests
 {
     [Test]
-    public void Parses_branch_to_short_code_pairs_case_insensitively()
+    public void Parses_company_to_short_code_pairs_case_insensitively()
     {
-        var map = StaffOrganizationMap.Parse("""{"HOLLYWOODBETS":"HB","Bet Software":"BET"}""");
+        var map = StaffOrganizationMap.Parse("""{"Hollywoodbets Group":"HB","BET Software (Pty) Ltd":"BET"}""");
         Assert.Multiple(() =>
         {
-            Assert.That(StaffOrganizationMap.ShortCodeFor(map, "hollywoodbets"), Is.EqualTo("HB"));
-            Assert.That(StaffOrganizationMap.ShortCodeFor(map, " bet software "), Is.EqualTo("BET"));
+            Assert.That(StaffOrganizationMap.ShortCodeFor(map, "HOLLYWOODBETS GROUP"), Is.EqualTo("HB"));
+            Assert.That(StaffOrganizationMap.ShortCodeFor(map, " bet software (pty) ltd "), Is.EqualTo("BET"));
             Assert.That(StaffOrganizationMap.ShortCodeFor(map, "unknown"), Is.Null);
+        });
+    }
+
+    [Test]
+    public void Canonical_company_map_takes_precedence_with_legacy_fallback()
+    {
+        var legacyOnly = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            [StaffOrganizationMap.SettingName] = "",
+            [StaffOrganizationMap.LegacySettingName] = "legacy",
+        }).Build();
+        var both = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            [StaffOrganizationMap.SettingName] = "company",
+            [StaffOrganizationMap.LegacySettingName] = "legacy",
+        }).Build();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(StaffOrganizationMap.ConfigurationValue(legacyOnly), Is.EqualTo("legacy"));
+            Assert.That(StaffOrganizationMap.ConfigurationValue(both), Is.EqualTo("company"));
         });
     }
 

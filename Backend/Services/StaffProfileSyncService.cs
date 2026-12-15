@@ -18,7 +18,7 @@ namespace Backend.Services;
 ///   Entra `oid`, and HIS employee code must match case-insensitively.
 /// - Optional HIS failures preserve the local profile; identity mismatches
 ///   and unsafe mapping/link conflicts block.
-/// - HIS owns name, employee code, department, position, branch/organization,
+/// - HIS owns name, employee code, department, position, company/organization,
 ///   employment status/type, termination date, and the resolved manager. The
 ///   application owns role, `isActive`, identity links, team membership,
 ///   workflow permissions, declarations, and approval history; the sync never
@@ -87,9 +87,10 @@ public sealed class StaffProfileSyncService(
         var email = ValidEmail(StaffField(staff, "email"));
         var departmentName = StaffField(staff, "departmentName");
         var position = StaffField(staff, "jobTitle");
+        var companyName = StaffField(staff, "companyName");
         var branchName = StaffField(staff, "branchName");
         if (string.IsNullOrEmpty(name) || email is null || string.IsNullOrEmpty(departmentName) ||
-            string.IsNullOrEmpty(position) || string.IsNullOrEmpty(branchName))
+            string.IsNullOrEmpty(position) || string.IsNullOrEmpty(companyName) || string.IsNullOrEmpty(branchName))
         {
             // Incomplete upstream data never blocks an otherwise verified login.
             await PersistEmployeeCodeOnlyAsync(localUserId, graphEmployeeId, cancellationToken);
@@ -97,7 +98,7 @@ public sealed class StaffProfileSyncService(
             return;
         }
 
-        var organizationId = await ResolveOrganizationIdAsync(branchName, cancellationToken);
+        var organizationId = await ResolveOrganizationIdAsync(companyName, cancellationToken);
         if (organizationId is null)
         {
             await PersistEmployeeCodeOnlyAsync(localUserId, graphEmployeeId, cancellationToken);
@@ -114,10 +115,11 @@ public sealed class StaffProfileSyncService(
             return;
         }
 
-        // GHE approval is assigned to the SalaryManager. HIS uses the entity
-        // code as the staff-search key for this relationship.
+        // GHE approval is assigned to the SalaryManager. Prefer the explicit
+        // employee code because it is the HIS staff-search key; keep the entity
+        // code only as a fallback for older HIS responses.
         var managerCode = StaffField(staff,
-            "salaryManagerEntityCode", "salaryManagerEmployeeCode", "salaryManagerEmployeeId", "managerEmployeeCode");
+            "salaryManagerEmployeeCode", "salaryManagerEmployeeId", "salaryManagerEntityCode");
         var terminationDate = ParseTerminationDate(StaffField(staff, "terminationDate"));
         var employmentStatus = NullIfEmpty(StaffField(staff, "employmentStatus"));
         var employmentType = NullIfEmpty(StaffField(staff, "employmentType"));
@@ -320,19 +322,19 @@ public sealed class StaffProfileSyncService(
         }
     }
 
-    private async Task<long?> ResolveOrganizationIdAsync(string branchName, CancellationToken cancellationToken)
+    private async Task<long?> ResolveOrganizationIdAsync(string companyName, CancellationToken cancellationToken)
     {
         IReadOnlyDictionary<string, string> map;
         try
         {
-            map = StaffOrganizationMap.Parse(configuration[StaffOrganizationMap.SettingName]);
+            map = StaffOrganizationMap.Parse(StaffOrganizationMap.ConfigurationValue(configuration));
         }
         catch (InvalidOperationException)
         {
             return null;
         }
 
-        var shortCode = StaffOrganizationMap.ShortCodeFor(map, branchName);
+        var shortCode = StaffOrganizationMap.ShortCodeFor(map, companyName);
         if (string.IsNullOrWhiteSpace(shortCode))
         {
             return null;
@@ -436,14 +438,15 @@ public sealed class StaffProfileSyncService(
         var email = ValidEmail(StaffField(staff, "email"));
         var departmentName = StaffField(staff, "departmentName");
         var position = StaffField(staff, "jobTitle");
+        var companyName = StaffField(staff, "companyName");
         var branchName = StaffField(staff, "branchName");
         if (string.IsNullOrEmpty(name) || email is null || string.IsNullOrEmpty(departmentName) ||
-            string.IsNullOrEmpty(position) || string.IsNullOrEmpty(branchName))
+            string.IsNullOrEmpty(position) || string.IsNullOrEmpty(companyName) || string.IsNullOrEmpty(branchName))
         {
             return null;
         }
 
-        var managerOrganization = await ResolveOrganizationIdAsync(branchName, cancellationToken);
+        var managerOrganization = await ResolveOrganizationIdAsync(companyName, cancellationToken);
         if (managerOrganization != organizationId)
         {
             // Workflow assignment stays inside one organization.
@@ -787,15 +790,16 @@ public sealed class StaffProfileSyncService(
         var email = ValidEmail(StaffField(staff, "email"));
         var departmentName = StaffField(staff, "departmentName");
         var position = StaffField(staff, "jobTitle");
+        var companyName = StaffField(staff, "companyName");
         var branchName = StaffField(staff, "branchName");
         if (string.IsNullOrEmpty(name) || email is null || string.IsNullOrEmpty(departmentName) ||
-            string.IsNullOrEmpty(position) || string.IsNullOrEmpty(branchName))
+            string.IsNullOrEmpty(position) || string.IsNullOrEmpty(companyName) || string.IsNullOrEmpty(branchName))
         {
             LogOutcome("skipped", "his_incomplete");
             return null;
         }
 
-        var organizationId = await ResolveOrganizationIdAsync(branchName, cancellationToken);
+        var organizationId = await ResolveOrganizationIdAsync(companyName, cancellationToken);
         if (organizationId is null)
         {
             LogOutcome("skipped", "organization_unmapped");
@@ -810,7 +814,7 @@ public sealed class StaffProfileSyncService(
         }
 
         var managerCode = StaffField(staff,
-            "salaryManagerEntityCode", "salaryManagerEmployeeCode", "salaryManagerEmployeeId", "managerEmployeeCode");
+            "salaryManagerEmployeeCode", "salaryManagerEmployeeId", "salaryManagerEntityCode");
         var managerId = await ResolveOrProvisionManagerAsync(managerCode, organizationId.Value, cancellationToken);
 
         return await LinkOrCreateAsync(

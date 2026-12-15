@@ -9,8 +9,8 @@ namespace Backend.Services;
 /// HIS staff provisioning for local employee authentication (port of Node
 /// `provisionStaffFromHIS`): fetches the verified staff record for an
 /// employee code from the allow-listed HTTPS HIS endpoint, validates the
-/// contract fields, maps branch → organization through the explicit
-/// STAFF_BRANCH_ORG_MAP setting, resolves/creates the organization-scoped
+/// contract fields, maps companyName → organization through the explicit
+/// STAFF_COMPANY_ORG_MAP setting, resolves/creates the organization-scoped
 /// department, resolves the manager, and creates or updates the local user
 /// with local-auth enablement. Local role and isActive are never granted by
 /// HIS; app permissions remain local authority.
@@ -22,7 +22,8 @@ public sealed class HisStaffProvisioningService(
 {
     public const string ReasonDisabled = "disabled";
     public const string ReasonConfiguration = "configuration";
-    public const string ReasonBranchUnmapped = "branch_unmapped";
+    public const string ReasonCompanyUnmapped = "company_unmapped";
+    public const string ReasonBranchUnmapped = ReasonCompanyUnmapped;
     public const string ReasonIdentityMismatch = "identity_mismatch";
     public const string ReasonAmbiguous = "ambiguous";
     public const string ReasonInvalidResponse = "invalid_response";
@@ -87,9 +88,10 @@ public sealed class HisStaffProvisioningService(
         var email = ValidEmail(StaffField(record, "email"));
         var departmentName = StaffField(record, "departmentName");
         var position = StaffField(record, "jobTitle");
+        var companyName = StaffField(record, "companyName");
         var branchName = StaffField(record, "branchName");
         if (employeeCode.Length == 0 || name.Length == 0 || email.Length == 0 ||
-            departmentName.Length == 0 || position.Length == 0 || branchName.Length == 0)
+            departmentName.Length == 0 || position.Length == 0 || companyName.Length == 0 || branchName.Length == 0)
         {
             throw new StaffProvisioningException(ReasonInvalidResponse);
         }
@@ -97,7 +99,7 @@ public sealed class HisStaffProvisioningService(
         var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var _ = connection;
 
-        var organizationId = await ResolveOrganizationAsync(connection, branchName, cancellationToken);
+        var organizationId = await ResolveOrganizationAsync(connection, companyName, cancellationToken);
         var departmentId = await ResolveDepartmentIdAsync(
             connection, departmentName, organizationId, cancellationToken);
         if (departmentId is null)
@@ -147,7 +149,7 @@ public sealed class HisStaffProvisioningService(
         }
 
         var managerCode = StaffField(record,
-            "salaryManagerEntityCode", "salaryManagerEmployeeCode", "salaryManagerEmployeeId", "managerEmployeeCode");
+            "salaryManagerEmployeeCode", "salaryManagerEmployeeId", "salaryManagerEntityCode");
         var managerId = managerCode.Length > 0
             ? await ResolveManagerAsync(connection, hisUri, hisToken, managerCode, organizationId, cancellationToken)
             : null;
@@ -293,22 +295,22 @@ public sealed class HisStaffProvisioningService(
     }
 
     private async Task<long> ResolveOrganizationAsync(
-        NpgsqlConnection connection, string branchName, CancellationToken cancellationToken)
+        NpgsqlConnection connection, string companyName, CancellationToken cancellationToken)
     {
         IReadOnlyDictionary<string, string> map;
         try
         {
-            map = StaffOrganizationMap.Parse(configuration[StaffOrganizationMap.SettingName]);
+            map = StaffOrganizationMap.Parse(StaffOrganizationMap.ConfigurationValue(configuration));
         }
         catch (InvalidOperationException)
         {
             throw new StaffProvisioningException(ReasonConfiguration);
         }
 
-        var shortCode = StaffOrganizationMap.ShortCodeFor(map, branchName);
+        var shortCode = StaffOrganizationMap.ShortCodeFor(map, companyName);
         if (shortCode is null)
         {
-            throw new StaffProvisioningException(ReasonBranchUnmapped);
+            throw new StaffProvisioningException(ReasonCompanyUnmapped);
         }
 
         await using var command = new NpgsqlCommand(
@@ -316,7 +318,7 @@ public sealed class HisStaffProvisioningService(
         command.Parameters.AddWithValue(shortCode);
         if (await command.ExecuteScalarAsync(cancellationToken) is not long organizationId)
         {
-            throw new StaffProvisioningException(ReasonBranchUnmapped);
+            throw new StaffProvisioningException(ReasonCompanyUnmapped);
         }
 
         return organizationId;
@@ -407,10 +409,12 @@ public sealed class HisStaffProvisioningService(
             var managerEmail = ValidEmail(StaffField(managerRecord, "email"));
             var managerDepartmentName = StaffField(managerRecord, "departmentName");
             var managerPosition = StaffField(managerRecord, "jobTitle");
+            var managerCompanyName = StaffField(managerRecord, "companyName");
             var managerBranch = StaffField(managerRecord, "branchName");
             if (managerName.Length == 0 || managerEmail.Length == 0 ||
-                managerDepartmentName.Length == 0 || managerPosition.Length == 0 || managerBranch.Length == 0 ||
-                await ResolveOrganizationAsync(connection, managerBranch, cancellationToken) != organizationId)
+                managerDepartmentName.Length == 0 || managerPosition.Length == 0 || managerCompanyName.Length == 0 ||
+                managerBranch.Length == 0 ||
+                await ResolveOrganizationAsync(connection, managerCompanyName, cancellationToken) != organizationId)
             {
                 return null;
             }

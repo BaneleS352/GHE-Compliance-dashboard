@@ -12,7 +12,7 @@ There are two HIS sign-in paths in the ASP.NET API:
   configured `HIS_BASE_URL` (`employeeId`, then `employeeCode`). For a
   unique, complete record it applies the HIS-owned fields in one short
   transaction after all upstream calls finish: name, employee code, department,
-  position, organization (from `STAFF_BRANCH_ORG_MAP`), branch code,
+  position, organization (from HIS `companyName` via `STAFF_COMPANY_ORG_MAP`), branch code,
   employment status/type, termination date, resolved manager, and
   `staffProfileSyncedAt` when HIS-owned fields differ. A matching profile is
   read without a write. Role, `isActive`, identity links, team membership,
@@ -24,7 +24,7 @@ There are two HIS sign-in paths in the ASP.NET API:
 - **Local employee authentication:** `HisStaffProvisioningService` looks up
   the entered employee code on every sign-in attempt and creates or reconciles
   the profile before OTP is issued. It requires a valid HTTPS endpoint and an
-  explicit branch-to-org mapping, validates the returned employee record,
+  explicit company-to-org mapping, validates the returned employee record,
   resolves the department and manager, and never grants an application role or
   reactivates a disabled account based on HIS data. A matched manager profile
   is refreshed from their own verified HIS record while preserving local role
@@ -37,11 +37,11 @@ provisioning flow is not a production login path.
 
 The current OIDC first-login path uses the existing Graph-to-HIS identity
 flow to obtain an employee code before it can link or create a profile. For
-declaration routing, the confirmed SalaryManager identifier is
-`salaryManagerEntityCode`; the separate `managerEmployeeCode` identifies the
-line manager and is a fallback for older HIS responses. Pending declaration
-notifications go to the linked SalaryManager through the existing workflow
-notification path.
+declaration routing, `salaryManagerEmployeeCode` is the preferred HIS search
+key. `salaryManagerEntityCode` is a fallback for older HIS responses, while
+`managerEmployeeCode` identifies the separate line manager and is never used
+as the approval recipient. Pending declaration notifications go to the linked
+SalaryManager through the existing workflow notification path.
 Staging acceptance remains required; see
 [TEST-COVERAGE-GOAL.md](TEST-COVERAGE-GOAL.md).
 
@@ -53,7 +53,7 @@ Staging acceptance remains required; see
   match `HIS_ALLOWED_HOSTS` when an allow-list is configured.
 - HIS employee codes are not used as application role or authorization claims.
 - Manager links use the local `User.managerId` foreign key; names are not
-  account-link identifiers. The SalaryManager entity code is queried through
+  account-link identifiers. `salaryManagerEmployeeCode` is queried through
   the configured HIS employee search endpoint and validated against its
   returned employee code.
 - Do not log bearer tokens, raw Graph/HIS responses, or credentials.
@@ -64,14 +64,19 @@ Staging acceptance remains required; see
 STAFF_API_ENDPOINT=https://approved-his-host.example/api/Staff/SearchEmployees
 STAFF_API_ALLOWED_HOSTS=approved-his-host.example
 AUTH_TOKEN=
-STAFF_BRANCH_ORG_MAP={}
+STAFF_COMPANY_ORG_MAP={"BET Software (Pty) Ltd":"BET"}
 ```
+
+`STAFF_BRANCH_ORG_MAP` remains accepted as a legacy environment-variable
+alias, but its mapping keys must also be HIS company names. `branchName` is
+stored separately as the employee's branch value and does not determine the
+local organization.
 
 The ASP.NET Compose configuration maps `STAFF_API_ENDPOINT` and
 `STAFF_API_ALLOWED_HOSTS` to `HIS_BASE_URL` and `HIS_ALLOWED_HOSTS`, and maps
 `AUTH_TOKEN` to `HIS_TOKEN`. Store real credentials in a secret manager. For
 local-auth provisioning, set `LOCAL_AUTH_ENABLED=true` only in a nonproduction
-environment and configure branch mappings for existing organizations.
+environment and configure company-name mappings for existing organizations.
 
 ## Release acceptance
 

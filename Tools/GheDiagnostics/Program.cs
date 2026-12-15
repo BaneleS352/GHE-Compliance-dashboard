@@ -17,6 +17,9 @@ internal static class DiagnosticEntryPoint
 /// </summary>
 internal static class DiagnosticCli
 {
+    private static readonly System.Text.RegularExpressions.Regex EmployeeCodePattern =
+        new(@"^[A-Za-z0-9_-][A-Za-z0-9_./-]{0,63}$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
     public static async Task<int> RunAsync(string[] args, TextWriter output, TextWriter error)
     {
         if (args.Length == 0)
@@ -165,7 +168,7 @@ internal static class DiagnosticCli
     private static string[] SplitList(string value) =>
         value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
-    private static IReadOnlyDictionary<string, string> HisLookups(
+    internal static IReadOnlyDictionary<string, string> HisLookups(
         IReadOnlyDictionary<string, string?> options, DiagnosticConfig config)
     {
         var lookups = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -184,8 +187,8 @@ internal static class DiagnosticCli
             {
                 case "employee-code":
                 case "employee-id":
-                    if (!System.Text.RegularExpressions.Regex.IsMatch(value, @"^\d+$"))
-                        throw new InvalidOperationException($"--{flag} must contain digits only.");
+                    if (!EmployeeCodePattern.IsMatch(value))
+                        throw new InvalidOperationException($"--{flag} must be 1–64 characters using letters, digits, underscore, hyphen, period, or slash.");
                     lookups[flag == "employee-code" ? "employeeCode" : "employeeId"] = value;
                     break;
                 case "email":
@@ -202,8 +205,8 @@ internal static class DiagnosticCli
         if (options.TryGetValue("employee", out var legacyEmployee))
         {
             var value = legacyEmployee?.Trim();
-            if (string.IsNullOrWhiteSpace(value) || !System.Text.RegularExpressions.Regex.IsMatch(value, @"^\d+$"))
-                throw new InvalidOperationException("--employee must contain digits only.");
+            if (string.IsNullOrWhiteSpace(value) || !EmployeeCodePattern.IsMatch(value))
+                throw new InvalidOperationException("--employee must be 1–64 characters using letters, digits, underscore, hyphen, period, or slash.");
             lookups["employeeId"] = value;
         }
 
@@ -276,8 +279,9 @@ internal static class DiagnosticCli
             checks:
               smtp       SMTP configuration, DNS, TCP, greeting, STARTTLS, TLS, AUTH
                          [--send-test --to <address>] sends one message (opt-in)
-              his        HIS lookup; accepts --employee-code <digits>, --employee-id <digits>, --email <address>, and/or --name <text>
-                         --employee <digits> remains an alias for --employee-id
+              his        HIS lookup; accepts --employee-code <code>, --employee-id <code>, --email <address>, and/or --name <text>
+                         Employee codes may use letters, digits, underscore, hyphen, period, or slash (up to 64 characters).
+                         --employee <code> remains an alias for --employee-id
               oidc       OIDC discovery/JWKS and a noninteractive authorization probe
               email-db   read-only EmailOutbox schema and enqueue-procedure signature
               azurite    authenticated blob service and container access (read-only)

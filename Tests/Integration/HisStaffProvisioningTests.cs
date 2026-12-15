@@ -9,7 +9,7 @@ namespace Tests.Integration;
 /// <summary>
 /// HIS-backed local employee provisioning: verified records create or update a
 /// local account (department, manager, HIS-owned fields), while identity
-/// mismatches, unmapped branches, email ownership conflicts, and disabled
+/// mismatches, unmapped companies, email ownership conflicts, and disabled
 /// accounts fail closed with typed reasons. HIS is a fake HTTPS handler.
 /// </summary>
 [Category("Integration")]
@@ -33,7 +33,7 @@ public sealed class HisStaffProvisioningTests : Tests.Support.PostgresFixture
                                 "organizationId", "departmentId", "isActive", "updatedAt")
             VALUES (98201, 'HIS Manager', 'his.manager@verify.test', 'approver', 'HB-10001',
                     'Line Manager', 98001, 98101, true, now()),
-                   (98202, 'Old Salary Manager', 'old.salary.manager@verify.test', 'approver', '2951',
+                   (98202, 'Old Salary Manager', 'old.salary.manager@verify.test', 'approver', '__HS0286',
                     'Finance Manager', 98001, 98101, true, now());
             """);
     }
@@ -58,13 +58,13 @@ public sealed class HisStaffProvisioningTests : Tests.Support.PostgresFixture
             ["HIS_BASE_URL"] = "https://his.test/staff",
             ["HIS_ALLOWED_HOSTS"] = "his.test",
             ["HIS_TOKEN"] = "test-his-token",
-            ["STAFF_BRANCH_ORG_MAP"] = """{"HOLLYWOODBETS":"HB"}""",
+            ["STAFF_COMPANY_ORG_MAP"] = """{"Hollywoodbets Group":"HB"}""",
         }).Build();
 
     [Test]
     public async Task Verified_record_creates_a_local_account_with_department_and_manager()
     {
-        var provisioned = await Provisioning(StaffResponse(SalaryManagerCode: "2951"))
+        var provisioned = await Provisioning(StaffResponse(SalaryManagerEmployeeCode: "__HS0286", SalaryManagerEntityCode: "2951"))
             .ProvisionAsync("HB-204478", CancellationToken.None);
 
         Assert.Multiple(() =>
@@ -106,7 +106,7 @@ public sealed class HisStaffProvisioningTests : Tests.Support.PostgresFixture
     }
 
     [Test]
-    public async Task Existing_employee_is_reconciled_when_his_branch_changes()
+    public async Task Existing_employee_is_reconciled_to_his_company()
     {
         await ExecuteAsync("""
             INSERT INTO "Organization" (id, name, "shortCode", "updatedAt")
@@ -119,7 +119,7 @@ public sealed class HisStaffProvisioningTests : Tests.Support.PostgresFixture
                     'Analyst', 98002, 98102, now());
             """);
 
-        var provisioned = await Provisioning(StaffResponse(SalaryManagerCode: "2951"))
+        var provisioned = await Provisioning(StaffResponse(SalaryManagerEmployeeCode: "__HS0286", SalaryManagerEntityCode: "2951"))
             .ProvisionAsync("HB-204478", CancellationToken.None);
 
         Assert.That(provisioned.Id, Is.EqualTo(98301L));
@@ -130,11 +130,12 @@ public sealed class HisStaffProvisioningTests : Tests.Support.PostgresFixture
     }
 
     [Test]
-    public async Task Unmapped_branch_is_rejected()
+    public async Task Unmapped_company_is_rejected_even_when_branch_maps()
     {
         var error = Assert.ThrowsAsync<HisStaffProvisioningService.StaffProvisioningException>(() =>
-            Provisioning(StaffResponse(Branch: "UNKNOWN")).ProvisionAsync("HB-204478", CancellationToken.None));
-        Assert.That(error!.Reason, Is.EqualTo(HisStaffProvisioningService.ReasonBranchUnmapped));
+            Provisioning(StaffResponse(CompanyName: "Unknown Company", Branch: "HOLLYWOODBETS"))
+                .ProvisionAsync("HB-204478", CancellationToken.None));
+        Assert.That(error!.Reason, Is.EqualTo(HisStaffProvisioningService.ReasonCompanyUnmapped));
     }
 
     [Test]
@@ -184,7 +185,8 @@ public sealed class HisStaffProvisioningTests : Tests.Support.PostgresFixture
 
     private static HttpResponseMessage StaffResponse(
         string EmployeeCode = "HB-204478", string Branch = "HOLLYWOODBETS",
-        string Email = "nomvula@hb.co.za", string? SalaryManagerCode = null) => new(HttpStatusCode.OK)
+        string Email = "nomvula@hb.co.za", string CompanyName = "Hollywoodbets Group",
+        string? SalaryManagerEmployeeCode = "__HS0286", string? SalaryManagerEntityCode = "2951") => new(HttpStatusCode.OK)
     {
         Content = new StringContent(
             System.Text.Json.JsonSerializer.Serialize(new
@@ -199,9 +201,11 @@ public sealed class HisStaffProvisioningTests : Tests.Support.PostgresFixture
                         email = Email,
                         departmentName = "Marketing",
                         jobTitle = "Senior Brand Manager",
+                        companyName = CompanyName,
                         branchName = Branch,
                         managerEmployeeCode = "HB-10001",
-                        salaryManagerEntityCode = SalaryManagerCode,
+                        salaryManagerEmployeeCode = SalaryManagerEmployeeCode,
+                        salaryManagerEntityCode = SalaryManagerEntityCode,
                         employmentStatus = "Active",
                         employmentType = "Permanent",
                     },
@@ -232,15 +236,16 @@ public sealed class HisStaffProvisioningTests : Tests.Support.PostgresFixture
             var code = query.TryGetValue("employeeId", out var employeeId) ? employeeId.ToString()
                 : query.TryGetValue("employeeCode", out var employeeCodeValue) ? employeeCodeValue.ToString()
                 : "";
-            if (code == "2951")
+            if (code == "__HS0286")
             {
                 return Envelope(new
                 {
-                    employeeCode = "2951",
+                    employeeCode = "__HS0286",
                     fullName = "Michael Collins",
                     email = "michael@hb.co.za",
                     departmentName = "Marketing",
                     jobTitle = "Salary Manager",
+                    companyName = "Hollywoodbets Group",
                     branchName = "HOLLYWOODBETS",
                     managerEmployeeCode = "",
                     employmentStatus = "Active",
@@ -257,6 +262,7 @@ public sealed class HisStaffProvisioningTests : Tests.Support.PostgresFixture
                     email = "his.manager@verify.test",
                     departmentName = "Marketing",
                     jobTitle = "Line Manager",
+                    companyName = "Hollywoodbets Group",
                     branchName = "HOLLYWOODBETS",
                     managerEmployeeCode = "",
                     employmentStatus = "Active",

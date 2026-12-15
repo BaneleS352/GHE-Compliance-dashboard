@@ -80,7 +80,7 @@ export default defineConfig({
         HIS_BASE_URL: `https://${HIS_HOST}:${process.env.E2E_HIS_PORT || "55446"}/staff`,
         HIS_ALLOWED_HOSTS: HIS_HOST,
         HIS_TOKEN: "ghe-e2e-test-token",
-        STAFF_BRANCH_ORG_MAP: JSON.stringify({ HOLLYWOODBETS: "HB" }),
+        STAFF_COMPANY_ORG_MAP: JSON.stringify({ "Hollywoodbets Group": "HB" }),
         GHE_PROTECT_PYTHON: process.env.E2E_PROTECT_PYTHON || (process.platform === "win32" ? "python" : "python3"),
         GHE_PROTECT_SCRIPT: resolve(REPO_ROOT, "Backend/DocumentProtection/protect_document.py"),
         AZURITE_CONNECTION_STRING: process.env.AZURITE_CONNECTION_STRING || "",

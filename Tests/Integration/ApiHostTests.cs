@@ -418,7 +418,7 @@ public sealed class ApiHostTests
             builder.UseSetting("OIDC_REQUIRED_SCOPE", "access_as_user");
             builder.UseSetting("HIS_BASE_URL", "https://his.test/staff");
             builder.UseSetting("HIS_ALLOWED_HOSTS", "his.test");
-            builder.UseSetting("STAFF_BRANCH_ORG_MAP", """{"HOLLYWOODBETS":"HB"}""");
+            builder.UseSetting("STAFF_COMPANY_ORG_MAP", """{"Hollywoodbets Group":"HB"}""");
             // Keep the global limiter well above this fixture's request count.
             builder.UseSetting("RATE_LIMIT_MAX", "100000");
 
@@ -501,7 +501,9 @@ public sealed class ApiHostTests
                         email = "host.provisioned@verify.test",
                         departmentName = "Marketing",
                         jobTitle = "Analyst",
+                        companyName = "Hollywoodbets Group",
                         branchName = "HOLLYWOODBETS",
+                        salaryManagerEmployeeCode = "",
                         managerEmployeeCode = "",
                         employmentStatus = "Active",
                         employmentType = "Permanent",
