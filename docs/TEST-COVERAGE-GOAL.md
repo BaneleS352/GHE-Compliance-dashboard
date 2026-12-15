@@ -1,6 +1,6 @@
 # Test Coverage Completion Goal
 
-**Status:** Active — unit, build, typecheck, and static browser-coverage gates pass; PostgreSQL integration and Playwright runtime verification remain pending
+**Status:** Active — .NET unit and targeted PostgreSQL integration tests, frontend tests, build, typecheck, and static browser-coverage gates pass; Playwright runtime verification remains pending
 **Last updated:** 2026-12-15
 **Scope:** Browser, frontend unit, backend API/PostgreSQL/Azurite, CI, staging, deployment, accessibility, and operational acceptance.
 
@@ -30,6 +30,8 @@ Implemented coverage for the dynamic capability rules added to the app:
   submission when the HR account is missing or ambiguously duplicated.
 - Unit/API contracts cover the `isApprover` response field and ensure a user
   with effective approver access retains team-member capability.
+- An App-level Vitest case exercises a code-based admin switching between the
+  Normal and Admin page/navigation sets, including switching back.
 - Frontend unit and Playwright coverage check effective-approver navigation
   and keep Admin and Normal view navigation/page switching together.
 - E2E admin navigation expectations were updated to exclude Approval Queue;
@@ -40,7 +42,12 @@ Verification on 2026-12-15:
 
 - .NET test assembly build passed with zero warnings and errors.
 - Backend unit tests passed **147/147**.
-- Frontend Vitest passed **328/328**; frontend typecheck passed.
+- The `UserLookupServiceTests` and `DeclarationLifecycleTests` PostgreSQL
+  fixtures passed **34/34** against fresh, uniquely suffixed local databases.
+  Teardown removed both temporary databases; the pre-existing fixture database
+  names remained untouched.
+- Frontend Vitest passed **329/329** across 33 test files; frontend typecheck
+  and production build passed.
 - Frontend quality and whole-page coverage gates passed; the browser inventory
   now discovers **79 tests** and checked **235 test interactions** plus **34
   shared-helper interactions**.
@@ -52,12 +59,13 @@ exposed stale viewer assertions and MSAL test dependence on `.env.local`; the
 tests now match the intended behavior and load the MSAL adapter after stubbing
 its environment.
 
-PostgreSQL integration tests were not run because `TEST_DATABASE_URL` is not
-configured. Playwright was not run: the prior browser-test attempt was
+The integration fixtures now accept an optional `TEST_DATABASE_SUFFIX`. When
+set, each fixture uses a unique database name and drops that database in
+teardown. This allowed the targeted integration run to avoid existing local
+test databases. Playwright was not run: the prior browser-test attempt was
 explicitly skipped, and its dedicated database, Azurite, and SMTP certificate
-setup is not currently configured. Run the integration and browser gates with
-the isolated services in the verification commands below before treating this
-coverage phase as complete.
+setup is not currently configured. Run the browser journey before treating
+this coverage phase as complete.
 
 ### Latest recorded baseline
 
@@ -426,8 +434,9 @@ dotnet test Tests/Tests.csproj -c Release
 ```
 
 PostgreSQL integration tests need `TEST_DATABASE_URL` pointing at a disposable
-database cluster with CREATEDB rights. Attachment tests require Azurite on the
-configured endpoint.
+database cluster with CREATEDB rights. For local runs, set a unique
+`TEST_DATABASE_SUFFIX` to isolate and automatically clean up each fixture
+database. Attachment tests require Azurite on the configured endpoint.
 
 ## Evidence Requirements
 

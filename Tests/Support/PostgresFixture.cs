@@ -13,6 +13,10 @@ namespace Tests.Support;
 public abstract class PostgresFixture
 {
     private NpgsqlDataSource? _dataSource;
+    private string _fixtureDatabaseName = string.Empty;
+    private string? _adminConnectionString;
+    private bool _fixtureDatabaseCreated;
+    private bool _cleanupFixtureDatabase;
     private bool _ignored;
     private string _ignoreReason = "TEST_DATABASE_URL not configured; skipping the PostgreSQL fixture.";
 
@@ -34,6 +38,15 @@ public abstract class PostgresFixture
     [OneTimeSetUp]
     public async Task InitializePostgresFixtureAsync()
     {
+        var suffix = Environment.GetEnvironmentVariable("TEST_DATABASE_SUFFIX")?.Trim();
+        if (!string.IsNullOrWhiteSpace(suffix) && !System.Text.RegularExpressions.Regex.IsMatch(suffix, "^[A-Za-z0-9_]{1,32}$"))
+        {
+            throw new InvalidOperationException("TEST_DATABASE_SUFFIX must contain only letters, numbers, and underscores.");
+        }
+
+        _cleanupFixtureDatabase = !string.IsNullOrWhiteSpace(suffix);
+        _fixtureDatabaseName = _cleanupFixtureDatabase ? $"{DatabaseName}_{suffix}" : DatabaseName;
+
         var clusterUrl = Environment.GetEnvironmentVariable("TEST_DATABASE_URL");
         if (string.IsNullOrWhiteSpace(clusterUrl))
         {
@@ -61,22 +74,24 @@ public abstract class PostgresFixture
 
         try
         {
+            _adminConnectionString = WithDatabase(cluster, "postgres");
             await using var adminConnection = await NpgsqlDataSource
-                .Create(WithDatabase(cluster, "postgres"))
+                .Create(_adminConnectionString)
                 .OpenConnectionAsync();
             await using (var drop = new NpgsqlCommand(
-                $"DROP DATABASE IF EXISTS \"{DatabaseName}\" WITH (FORCE)", adminConnection))
+                $"DROP DATABASE IF EXISTS \"{_fixtureDatabaseName}\" WITH (FORCE)", adminConnection))
             {
                 await drop.ExecuteNonQueryAsync();
             }
 
             await using (var create = new NpgsqlCommand(
-                $"CREATE DATABASE \"{DatabaseName}\"", adminConnection))
+                $"CREATE DATABASE \"{_fixtureDatabaseName}\"", adminConnection))
             {
                 await create.ExecuteNonQueryAsync();
             }
+            _fixtureDatabaseCreated = true;
 
-            await ConfigureDatabaseAsync(adminConnection, DatabaseName);
+            await ConfigureDatabaseAsync(adminConnection, _fixtureDatabaseName);
         }
         catch (PostgresException exception) when (exception.SqlState == "42501")
         {
@@ -85,7 +100,7 @@ public abstract class PostgresFixture
             return;
         }
 
-        _dataSource = NpgsqlDataSource.Create(WithDatabase(cluster, DatabaseName));
+        _dataSource = NpgsqlDataSource.Create(WithDatabase(cluster, _fixtureDatabaseName));
         await Backend.Database.PostgresMigrationRunner.RunAsync(
             _dataSource, NullLogger.Instance, CancellationToken.None);
     }
@@ -107,6 +122,18 @@ public abstract class PostgresFixture
             await _dataSource.DisposeAsync();
             _dataSource = null;
         }
+
+        if (!_cleanupFixtureDatabase || !_fixtureDatabaseCreated || _adminConnectionString is null)
+        {
+            return;
+        }
+
+        await using var adminDataSource = NpgsqlDataSource.Create(_adminConnectionString);
+        await using var adminConnection = await adminDataSource.OpenConnectionAsync();
+        await using var drop = new NpgsqlCommand(
+            $"DROP DATABASE IF EXISTS \"{_fixtureDatabaseName}\" WITH (FORCE)", adminConnection);
+        await drop.ExecuteNonQueryAsync();
+        _fixtureDatabaseCreated = false;
     }
 
     protected async Task ExecuteAsync(string sql, params object[] parameters)

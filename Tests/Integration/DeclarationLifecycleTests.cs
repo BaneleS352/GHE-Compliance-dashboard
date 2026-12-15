@@ -54,7 +54,7 @@ public sealed class DeclarationLifecycleTests : PostgresFixture
                 (95206, 'Other Org Approver', 'lifecycle.other@verify.test', 'approver', 'LO2-1', 'Line Manager', 95002, NULL, NULL, true, now()),
                 (95207, 'Lifecycle No Manager', 'lifecycle.nomanager@verify.test', 'teamMember', 'LC-7', 'Analyst', 95001, 95101, NULL, true, now()),
                 (95208, 'Configured HR Approver', 'lifecycle.configured.hr@verify.test', 'teamMember', 'LC-HR-AUTO', 'Head of HR', 95002, NULL, NULL, true, now()),
-                (95209, 'Duplicate HR Account', 'lifecycle.duplicate.hr@verify.test', 'teamMember', 'LC-HR-AUTO', 'Head of HR', 95002, NULL, NULL, false, now());
+                (95209, 'Duplicate HR Account', 'lifecycle.duplicate.hr@verify.test', 'teamMember', 'LC-HR-AUTO', 'Head of HR', 95001, 95102, NULL, false, now());
 
             INSERT INTO "SystemConfig" (id, "highValueThreshold", "mediumValueThreshold",
                 "slaEscalationDays", "maxDeclarationsPerCounterparty", "maximumValue",
