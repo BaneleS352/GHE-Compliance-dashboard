@@ -74,7 +74,7 @@ organization is created on first staff sign-in for a company; its short code is
 generated from that name. `branchName` is stored separately as the employee's
 branch value and never determines the organization. Migration `0029` removes
 only unreferenced organization placeholders. Organizations linked to users,
-declarations, workflow rules, counterparties, or settings remain intact so
+declarations, workflow rules, or counterparties remain intact so
 historical data is preserved.
 
 The ASP.NET Compose configuration maps `STAFF_API_ENDPOINT` and

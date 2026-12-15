@@ -1,6 +1,6 @@
 -- Remove obsolete organization placeholders left by manual company mappings.
--- Organizations linked to users, declarations, workflow rules, counterparties,
--- or organization settings remain intact so history and configuration survive.
+-- Organizations linked to users, declarations, workflow rules, or
+-- counterparties remain intact so history survives.
 DELETE FROM "Organization" organization
 WHERE NOT EXISTS (
         SELECT 1 FROM "User" user_row
@@ -17,8 +17,4 @@ WHERE NOT EXISTS (
   AND NOT EXISTS (
         SELECT 1 FROM "Counterparty" counterparty
         WHERE counterparty."organizationId" = organization.id
-    )
-  AND NOT EXISTS (
-        SELECT 1 FROM "OrganizationSetting" organization_setting
-        WHERE organization_setting."organizationId" = organization.id
     );

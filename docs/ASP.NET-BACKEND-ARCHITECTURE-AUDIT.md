@@ -131,7 +131,7 @@ Compared the retired route/service/operational-script source retained at `main:N
 
 **Historical evidence:** Compose initially omitted `STAFF_BRANCH_ORG_MAP`, so containerized HIS profile sync and local-auth provisioning could not map branch values to local organizations.
 
-**Remediation and verification:** HIS profile sync and local-auth provisioning now create or resolve an organization using the exact HIS `companyName`; a generated short code is only a local database key. `branchName` remains a separate staff-profile value. Migration `0029` removes only unreferenced legacy organization placeholders and preserves organizations linked to users, declarations, workflows, counterparties, or settings. First-login and profile-sync coverage verifies that a new company creates an organization independently of branch name.
+**Remediation and verification:** HIS profile sync and local-auth provisioning now create or resolve an organization using the exact HIS `companyName`; a generated short code is only a local database key. `branchName` remains a separate staff-profile value. Migration `0029` removes only unreferenced legacy organization placeholders and preserves organizations linked to users, declarations, workflows, or counterparties. First-login and profile-sync coverage verifies that a new company creates an organization independently of branch name.
 
 ### P2 — Downstream Graph/HIS and Entra behavior remains provider-unverified
 

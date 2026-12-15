@@ -497,8 +497,13 @@ public sealed class StaffProfileSyncService(
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
 
-        var matches = await ReadManagerMatchesAsync(
-            connection, transaction, managerCode, organizationId, cancellationToken);
+        // A prior branch-based organization assignment may have left this HIS
+        // employee in an old organization. The manager's record has already
+        // been verified against HIS companyName before we get here, so reconcile
+        // the unique employee-code match globally instead of leaving the
+        // declarer's managerId empty because the manager email is already used.
+        var matches = await ReadEmployeeMatchesAsync(
+            connection, transaction, managerCode, cancellationToken);
         if (matches.Count > 1)
         {
             return null;
@@ -525,15 +530,30 @@ public sealed class StaffProfileSyncService(
 
         if (targetId is not null)
         {
+            // The organization guard applies to manager links. When moving a
+            // stale manager profile, clear links from users in its old
+            // organization and its own possibly stale manager link first.
+            await using (var detach = new NpgsqlCommand(
+                "UPDATE \"User\" SET \"managerId\" = NULL, \"updatedAt\" = now() WHERE \"managerId\" = $1 AND \"organizationId\" IS DISTINCT FROM $2",
+                connection, transaction))
+            {
+                detach.Parameters.AddWithValue(targetId.Value);
+                detach.Parameters.AddWithValue(organizationId);
+                await detach.ExecuteNonQueryAsync(cancellationToken);
+            }
+
             await using var update = new NpgsqlCommand(
                 """
                 UPDATE "User" SET
-                    name = $1, "departmentId" = $2, position = $3, "organizationId" = $4,
-                    "staffBranchCode" = $5, "updatedAt" = now(),
+                    name = $1, email = $2, "departmentId" = $3, position = $4, "organizationId" = $5,
+                    "staffBranchCode" = $6,
+                    "managerId" = CASE WHEN "organizationId" IS DISTINCT FROM $5 THEN NULL ELSE "managerId" END,
+                    "updatedAt" = now(),
                     role = CASE WHEN role = 'admin' THEN role ELSE 'approver' END
-                WHERE id = $6
+                WHERE id = $7
                 """, connection, transaction);
             update.Parameters.AddWithValue(name);
+            update.Parameters.AddWithValue(email);
             update.Parameters.AddWithValue(departmentId);
             update.Parameters.AddWithValue(position);
             update.Parameters.AddWithValue(organizationId);

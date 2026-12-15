@@ -583,6 +583,52 @@ public sealed class StaffProfileSyncTests
     }
 
     [Test]
+    public async Task Salary_manager_from_stale_organization_is_reconciled_from_his_company()
+    {
+        await ExecuteAsync("""
+            INSERT INTO "User" (id, name, email, role, "teamMemberNumber", position,
+                                 "organizationId", "departmentId", "updatedAt")
+            VALUES (97204, 'Old Salary Manager', 'michael@verify.test', 'approver', '__HS0286',
+                    'Old Position', 97002, NULL, now());
+            """);
+        var service = Service(request =>
+        {
+            var query = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(request.RequestUri!.Query);
+            var code = query.TryGetValue("employeeId", out var employeeId) ? employeeId.ToString() : "";
+            return code == "__HS0286"
+                ? Json(new
+                {
+                    success = true,
+                    data = new[]
+                    {
+                        new
+                        {
+                            employeeCode = "__HS0286",
+                            fullName = "Michael Collins",
+                            email = "michael@verify.test",
+                            departmentName = "Marketing",
+                            jobTitle = "Salary Manager",
+                            companyName = "Hollywoodbets Group",
+                            branchName = "HOLLYWOODBETS",
+                        },
+                    },
+                })
+                : StaffResponse(SalaryManagerEmployeeCode: "__HS0286");
+        });
+
+        await service.SyncAsync(LocalUserId, ObjectId, "graph-token", CancellationToken.None);
+
+        var profile = await ReadProfileAsync(LocalUserId);
+        var manager = await ReadProfileAsync(97204);
+        Assert.Multiple(() =>
+        {
+            Assert.That(profile.ManagerId, Is.EqualTo(97204));
+            Assert.That(manager.Name, Is.EqualTo("Michael Collins"));
+            Assert.That(manager.OrganizationId, Is.EqualTo(OrgId));
+        });
+    }
+
+    [Test]
     public async Task Concurrent_first_login_creates_one_account()
     {
         var service = Service(_ => StaffResponse(EmployeeCode: "HB-99999"), GraphResponder("HB-99999"));
