@@ -36,6 +36,6 @@ export function canAccessScreen(user: User | null, screen: string): boolean {
   const role = user.role;
   if (screen === "admin-reports") return role === "admin" || role === "approver" || user.isAdmin === true || user.isApprover === true;
   if (screen.startsWith("admin-")) return role === "admin" || user.isAdmin === true;
-  if (["approver-dashboard", "approval-queue", "approval-detail"].includes(screen)) return role === "approver" || role === "admin" || user.isAdmin === true || user.isApprover === true;
+  if (["approver-dashboard", "approval-queue", "approval-detail"].includes(screen)) return role === "approver" || user.isApprover === true;
   return ["teamMember", "approver", "admin"].includes(role);
 }

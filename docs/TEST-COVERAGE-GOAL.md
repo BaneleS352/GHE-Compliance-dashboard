@@ -1,6 +1,6 @@
 # Test Coverage Completion Goal
 
-**Status:** Active — .NET unit and targeted PostgreSQL integration tests, frontend tests, build, typecheck, and static browser-coverage gates pass; Playwright runtime verification remains pending
+**Status:** Active — backend, frontend, and the two focused Playwright journeys for dynamic approver access and Admin/Normal switching pass; full TLS-dependent Playwright runtime remains outstanding
 **Last updated:** 2026-12-15
 **Scope:** Browser, frontend unit, backend API/PostgreSQL/Azurite, CI, staging, deployment, accessibility, and operational acceptance.
 
@@ -32,25 +32,50 @@ Implemented coverage for the dynamic capability rules added to the app:
   with effective approver access retains team-member capability.
 - An App-level Vitest case exercises a code-based admin switching between the
   Normal and Admin page/navigation sets, including switching back.
+- Authorization tests verify that effective approvers can access approval
+  screens without a stored approver role, while Admin-only accounts cannot;
+  an Admin with approver capability can still approve. Admin routes remain
+  available through the separate Admin capability.
 - Frontend unit and Playwright coverage check effective-approver navigation
   and keep Admin and Normal view navigation/page switching together.
 - E2E admin navigation expectations were updated to exclude Approval Queue;
   the fixture Salary Manager remains stored as `teamMember` to exercise the
   automatic relationship-based capability.
+- Playwright seeds Sipho Ndlovu as a code-based Admin while preserving his
+  `teamMember` role; the API receives the test-only `E2E_ADMIN_EMPLOYEE_CODES`
+  value so the browser journey exercises the same capability flag as the app.
 
 Verification on 2026-12-15:
 
-- .NET test assembly build passed with zero warnings and errors.
+- .NET Release test assembly build passed with zero compile errors; restore
+  reported NU1900 vulnerability-feed warnings because `api.nuget.org` was
+  unreachable.
 - Backend unit tests passed **147/147**.
 - The `UserLookupServiceTests` and `DeclarationLifecycleTests` PostgreSQL
   fixtures passed **34/34** against fresh, uniquely suffixed local databases.
   Teardown removed both temporary databases; the pre-existing fixture database
   names remained untouched.
+- Follow-up identity edge checks passed **7/7** against the fresh
+  `ghe_dotnet_user_lookup_audit1215x` database, including an active manager
+  whose only report is inactive and case-insensitive configured-admin code
+  matching. The fixture removed its temporary database during teardown.
+- Updated seed identity coverage passed **3/3** against a uniquely suffixed
+  database; it verified the added code-based Admin identity link and removed
+  the temporary database. The pre-existing `ghe_dotnet_seed_fixture` remained.
 - Frontend Vitest passed **329/329** across 33 test files; frontend typecheck
   and production build passed.
+- After adding direct authorization coverage, frontend Vitest passed
+  **331/331** across 33 test files; typecheck, production build, and quality
+  gates passed. The new test caught and fixed a route-guard mismatch that had
+  allowed Admin-only identities into approval screens.
 - Frontend quality and whole-page coverage gates passed; the browser inventory
-  now discovers **79 tests** and checked **235 test interactions** plus **34
+  now discovers **79 tests** and checked **236 test interactions** plus **34
   shared-helper interactions**.
+- The focused Playwright journeys for the HIS-linked Salary Manager and
+  code-based Admin passed **2/2** with retries disabled against a fresh
+  `ghe_e2e_authz_20261215_01` PostgreSQL database and isolated Azurite data
+  directory. Neither journey contacts HIS or delivers SMTP mail, so they ran
+  without importing a certificate into the Windows trust store.
 - `git diff --check` passed.
 
 The unit run exposed and fixed a missing `HR_APPROVER_EMPLOYEE_CODE` entry in
@@ -62,10 +87,11 @@ its environment.
 The integration fixtures now accept an optional `TEST_DATABASE_SUFFIX`. When
 set, each fixture uses a unique database name and drops that database in
 teardown. This allowed the targeted integration run to avoid existing local
-test databases. Playwright was not run: the prior browser-test attempt was
-explicitly skipped, and its dedicated database, Azurite, and SMTP certificate
-setup is not currently configured. Run the browser journey before treating
-this coverage phase as complete.
+test databases. The full Playwright suite remains unrun. Tests that exercise
+HIS calls or SMTP delivery require the E2E certificate to be trusted; the two
+focused regression journeys above do not. Treat full-suite runtime evidence as
+outstanding until that TLS-dependent suite is run in CI or in a trusted local
+test environment.
 
 ### Latest recorded baseline
 

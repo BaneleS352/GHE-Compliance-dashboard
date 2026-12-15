@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { USERS, AppPage, NewDeclarationPage, assertWholePage, assertSignedOutPage } from "./common-helpers";
+import { USERS, AppPage, NewDeclarationPage, apiGet, assertWholePage, assertSignedOutPage } from "./common-helpers";
 
 test.beforeEach(async ({ context }) => {
   await context.addInitScript(() => {
@@ -330,21 +330,28 @@ test.describe("Reports", () => {
 });
 
 test.describe("Dashboard — Admin", () => {
-  test("Admin view and Normal view switch page and navigation together", async ({ page }) => {
+  test("Code-based admin switches Admin and Normal page and navigation together", async ({ page }) => {
     const app = new AppPage(page);
-    await app.login(USERS.admin.email);
+    await app.login(USERS.codeAdmin.email);
+
+    const profile = await apiGet<{ role: string; isAdmin: boolean; isApprover: boolean }>(page, "/api/auth/me");
+    expect(profile).toMatchObject({ role: "teamMember", isAdmin: true, isApprover: false });
 
     const adminNavigation = ["Dashboard", "Users", "Workflows", "Config", "Reports", "Approval Options"];
     const memberNavigation = ["New Declaration", "My Declarations"];
-    await app.assertWholePage({ userName: USERS.admin.name, navigation: adminNavigation, landmarks: ["Dashboard"] });
+    await app.assertWholePage({ userName: USERS.codeAdmin.name, navigation: memberNavigation, landmarks: ["New Declaration"] });
+    await expect(page.getByRole("button", { name: "Switch to admin view" })).toBeVisible();
+
+    await page.getByRole("button", { name: "Switch to admin view" }).click();
+    await app.assertWholePage({ userName: USERS.codeAdmin.name, navigation: adminNavigation, landmarks: ["Admin Dashboard"] });
     await expect(page.getByRole("button", { name: "Switch to normal view" })).toBeVisible();
 
     await page.getByRole("button", { name: "Switch to normal view" }).click();
-    await app.assertWholePage({ userName: USERS.admin.name, navigation: memberNavigation, landmarks: ["New Declaration"] });
-    await expect(page.getByText("Team Member", { exact: true })).toBeVisible();
+    await app.assertWholePage({ userName: USERS.codeAdmin.name, navigation: memberNavigation, landmarks: ["New Declaration"] });
+    await expect(page.getByRole("banner").getByText("Team Member", { exact: true })).toBeVisible();
 
     await page.getByRole("button", { name: "Switch to admin view" }).click();
-    await app.assertWholePage({ userName: USERS.admin.name, navigation: adminNavigation, landmarks: ["Admin Dashboard"] });
+    await app.assertWholePage({ userName: USERS.codeAdmin.name, navigation: adminNavigation, landmarks: ["Admin Dashboard"] });
     await expect(page.getByRole("button", { name: "Approval Queue", exact: true })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "New Declaration", exact: true })).toHaveCount(0);
   });

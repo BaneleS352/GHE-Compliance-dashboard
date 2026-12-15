@@ -45,7 +45,11 @@ public sealed class UserLookupServiceTests : PostgresFixture
                 (98405, 'Configured HR', 'lookup.hr@verify.test', 'teamMember', 'HR-1', 'HR Manager',
                  98301, 98410, NULL, true, false, NULL, false, 'subject-hr', 'https://login.test/ghe', now()),
                 (98406, 'Configured Admin', 'lookup.admin@verify.test', 'teamMember', 'ADM-1', 'Analyst',
-                 98301, 98410, NULL, true, false, NULL, false, 'subject-admin', 'https://login.test/ghe', now());
+                 98301, 98410, NULL, true, false, NULL, false, 'subject-admin', 'https://login.test/ghe', now()),
+                (98407, 'Manager With Inactive Report', 'lookup.manager.inactive.report@verify.test', 'teamMember', 'LK-7', 'Line Manager',
+                 98301, 98410, NULL, true, false, NULL, false, 'subject-manager-inactive-report', 'https://login.test/ghe', now()),
+                (98408, 'Inactive Report', 'lookup.inactive.report@verify.test', 'teamMember', 'LK-8', 'Analyst',
+                 98301, 98410, 98407, false, false, NULL, false, 'subject-inactive-report', 'https://login.test/ghe', now());
             """);
     }
 
@@ -84,6 +88,19 @@ public sealed class UserLookupServiceTests : PostgresFixture
     }
 
     [Test]
+    public async Task User_with_only_inactive_reports_is_not_an_effective_salary_manager_approver()
+    {
+        var manager = await Lookup().ResolveByProviderSubjectAsync(
+            "subject-manager-inactive-report", CancellationToken.None);
+        Assert.Multiple(() =>
+        {
+            Assert.That(manager, Is.Not.Null);
+            Assert.That(manager!.Role, Is.EqualTo("teamMember"));
+            Assert.That(manager.IsApprover, Is.False);
+        });
+    }
+
+    [Test]
     public async Task Configured_hr_employee_code_grants_approver_access_only_on_an_active_match()
     {
         var lookup = Lookup();
@@ -108,7 +125,8 @@ public sealed class UserLookupServiceTests : PostgresFixture
     [Test]
     public async Task Admin_employee_code_list_is_trimmed_case_insensitive_and_does_not_promote_role()
     {
-        var admin = await Lookup().ResolveByProviderSubjectAsync("subject-admin", CancellationToken.None);
+        var admin = await Lookup(adminCodes: " adm-1, ADM-2 ")
+            .ResolveByProviderSubjectAsync("subject-admin", CancellationToken.None);
         Assert.Multiple(() =>
         {
             Assert.That(admin, Is.Not.Null);

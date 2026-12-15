@@ -5,6 +5,7 @@ export const USERS = {
   sipho:    { email: "sipho@hb.co.za",    role: "teamMember", isApprover: true, name: "Sipho Nkosi" },
   lindiwe:  { email: "lindiwe@hb.co.za",  role: "approver", isApprover: true, name: "Lindiwe Zulu" },
   admin:    { email: "admin@hb.co.za",    role: "admin", isApprover: false, name: "System Admin" },
+  codeAdmin: { email: "sipho.n@npn.co.za", role: "teamMember", isApprover: false, name: "Sipho Ndlovu" },
 };
 
 type WholePageComponent = { name: string; locator: Locator };
@@ -105,7 +106,7 @@ function declarationFormComponents(page: Page): WholePageComponent[] {
     { name: "company field", locator: page.getByLabel(/Company/) },
     { name: "department field", locator: page.getByLabel(/Department/) },
     { name: "position field", locator: page.getByLabel("Team Member Role/Position", { exact: true }) },
-    { name: "approving manager field", locator: page.getByLabel("Approving Manager Name", { exact: true }) },
+    { name: "approving manager field", locator: page.getByLabel(/Approving Manager Name/) },
     { name: "declaration details section", locator: page.getByRole("heading", { name: "Declaration Details", exact: true }) },
     { name: "received or given selector", locator: page.getByLabel("Did you receive or give a Gift, Hospitality or Entertainment?", { exact: true }) },
     { name: "counterparty selector", locator: page.locator("#party-type") },

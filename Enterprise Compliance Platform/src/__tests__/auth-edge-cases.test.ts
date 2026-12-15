@@ -95,6 +95,25 @@ describe("Auth — MSAL adapter contract", () => {
     expect(canAccessScreen(member, "approval-queue")).toBe(false);
   });
 
+  it("effective Salary Manager approver can access approval screens without an approver role", () => {
+    const salaryManager = { role: "teamMember", isApprover: true } as never;
+    expect(canAccessScreen(salaryManager, "approver-dashboard")).toBe(true);
+    expect(canAccessScreen(salaryManager, "approval-queue")).toBe(true);
+    expect(canAccessScreen(salaryManager, "approval-detail")).toBe(true);
+    expect(canAccessScreen(salaryManager, "admin-users")).toBe(false);
+  });
+
+  it("configured admin code grants admin screen access without changing the normal role", () => {
+    const employeeAdmin = { role: "teamMember", isAdmin: true } as never;
+    const legacyAdmin = { role: "admin" } as never;
+    const adminApprover = { role: "admin", isApprover: true } as never;
+    expect(canAccessScreen(employeeAdmin, "admin-dashboard")).toBe(true);
+    expect(canAccessScreen(employeeAdmin, "admin-users")).toBe(true);
+    expect(canAccessScreen(employeeAdmin, "approval-queue")).toBe(false);
+    expect(canAccessScreen(legacyAdmin, "approval-queue")).toBe(false);
+    expect(canAccessScreen(adminApprover, "approval-queue")).toBe(true);
+  });
+
   it("any authenticated role can access new-declaration", () => {
     const member = { role: "teamMember" } as never;
     const approver = { role: "approver" } as never;

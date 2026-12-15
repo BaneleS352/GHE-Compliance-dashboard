@@ -148,7 +148,11 @@ internal static class SeedCommand
                 throw new InvalidOperationException("Local test identity seed requires the seeded admin account");
             }
 
-            foreach (var email in new[] { "admin@hb.co.za", "nomvula@hb.co.za", "sipho@hb.co.za", "lindiwe@hb.co.za" })
+            foreach (var email in new[]
+            {
+                "admin@hb.co.za", "nomvula@hb.co.za", "sipho@hb.co.za", "lindiwe@hb.co.za",
+                "sipho.n@npn.co.za",
+            })
             {
                 var subject = $"test-oid-e2e-{email}";
                 long targetId;

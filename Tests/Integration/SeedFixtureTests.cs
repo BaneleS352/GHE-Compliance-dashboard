@@ -18,7 +18,10 @@ public sealed class SeedFixtureTests
     private const string TestIssuer = "http://127.0.0.1:55439";
 
     private static string? _seedUrl;
+    private static string _seedDatabaseName = SeedDb;
+    private static NpgsqlConnectionStringBuilder? _clusterConnection;
     private static NpgsqlDataSource? _dataSource;
+    private static bool _cleanupSeedDatabase;
     private static bool _clusterIgnored;
     private static string _ignoreReason = "TEST_DATABASE_URL not configured; skipping the seed fixture.";
 
@@ -28,6 +31,16 @@ public sealed class SeedFixtureTests
     [OneTimeSetUp]
     public async Task DeploySchemaAsync()
     {
+        var suffix = Environment.GetEnvironmentVariable("TEST_DATABASE_SUFFIX")?.Trim();
+        if (!string.IsNullOrWhiteSpace(suffix) &&
+            !System.Text.RegularExpressions.Regex.IsMatch(suffix, "^[A-Za-z0-9_]{1,32}$"))
+        {
+            throw new InvalidOperationException("TEST_DATABASE_SUFFIX must contain only letters, numbers, and underscores.");
+        }
+
+        _cleanupSeedDatabase = !string.IsNullOrWhiteSpace(suffix);
+        _seedDatabaseName = _cleanupSeedDatabase ? $"{SeedDb}_{suffix}" : SeedDb;
+
         var clusterUrl = Environment.GetEnvironmentVariable("TEST_DATABASE_URL");
         if (string.IsNullOrWhiteSpace(clusterUrl))
         {
@@ -45,6 +58,7 @@ public sealed class SeedFixtureTests
             }
 
             cluster = WithDatabase(parsed, "postgres");
+            _clusterConnection = cluster;
         }
         catch (Exception exception)
         {
@@ -59,13 +73,13 @@ public sealed class SeedFixtureTests
                 .Create(ToUrl(WithDatabase(cluster, "postgres")))
                 .OpenConnectionAsync();
             await using (var drop = new NpgsqlCommand(
-                $"DROP DATABASE IF EXISTS \"{SeedDb}\" WITH (FORCE)", adminConnection))
+                $"DROP DATABASE IF EXISTS \"{_seedDatabaseName}\" WITH (FORCE)", adminConnection))
             {
                 await drop.ExecuteNonQueryAsync();
             }
 
             await using (var create = new NpgsqlCommand(
-                $"CREATE DATABASE \"{SeedDb}\"", adminConnection))
+                $"CREATE DATABASE \"{_seedDatabaseName}\"", adminConnection))
             {
                 await create.ExecuteNonQueryAsync();
             }
@@ -77,7 +91,7 @@ public sealed class SeedFixtureTests
             return;
         }
 
-        _seedUrl = ToUrl(WithDatabase(cluster, SeedDb));
+        _seedUrl = ToUrl(WithDatabase(cluster, _seedDatabaseName));
         _dataSource = NpgsqlDataSource.Create(_seedUrl);
         await Backend.Database.PostgresMigrationRunner.RunAsync(
             _dataSource, NullLogger.Instance, CancellationToken.None);
@@ -150,6 +164,12 @@ public sealed class SeedFixtureTests
             SELECT count(*) FROM "User"
             WHERE "providerSubject" LIKE 'test-oid-e2e-%' AND "providerIssuer" = 'http://127.0.0.1:55439'
             """);
+        var codeBasedAdminLinked = await CountAsync("""
+            SELECT count(*) FROM "User"
+            WHERE email = 'sipho.n@npn.co.za'
+              AND "providerSubject" = 'test-oid-e2e-sipho.n@npn.co.za'
+              AND "providerIssuer" = 'http://127.0.0.1:55439'
+            """);
         var audits = await CountAsync("""SELECT count(*) FROM "IdentityLinkAudit" """);
         var localCredentials = await CountAsync("""
             SELECT count(*) FROM "User"
@@ -157,8 +177,9 @@ public sealed class SeedFixtureTests
             """);
         Assert.Multiple(() =>
         {
-            Assert.That(linked, Is.EqualTo(4));
-            Assert.That(audits, Is.EqualTo(4));
+            Assert.That(linked, Is.EqualTo(5));
+            Assert.That(codeBasedAdminLinked, Is.EqualTo(1));
+            Assert.That(audits, Is.EqualTo(5));
             Assert.That(localCredentials, Is.EqualTo(4));
         });
     }
@@ -240,5 +261,16 @@ public sealed class SeedFixtureTests
             await _dataSource.DisposeAsync();
             _dataSource = null;
         }
+
+        if (!_cleanupSeedDatabase || _clusterConnection is null)
+        {
+            return;
+        }
+
+        await using var adminDataSource = NpgsqlDataSource.Create(ToUrl(WithDatabase(_clusterConnection, "postgres")));
+        await using var adminConnection = await adminDataSource.OpenConnectionAsync();
+        await using var drop = new NpgsqlCommand(
+            $"DROP DATABASE IF EXISTS \"{_seedDatabaseName}\" WITH (FORCE)", adminConnection);
+        await drop.ExecuteNonQueryAsync();
     }
 }

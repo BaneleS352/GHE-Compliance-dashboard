@@ -74,6 +74,7 @@ export default defineConfig({
         OIDC_ALLOWED_CLIENT_IDS: "test-spa-client-id",
         OIDC_REQUIRED_SCOPE: "access_as_user",
         LOCAL_AUTH_ENABLED: "true",
+        ADMIN_EMPLOYEE_CODES: process.env.E2E_ADMIN_EMPLOYEE_CODES || "",
         SMTP_HOST: "127.0.0.1",
         SMTP_PORT: process.env.E2E_SMTP_PORT || "2525",
         SMTP_FROM: "ghe-e2e@example.invalid",

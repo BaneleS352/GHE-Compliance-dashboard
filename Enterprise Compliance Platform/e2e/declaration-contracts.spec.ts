@@ -225,7 +225,7 @@ test.describe("automatic Salary Manager approver access", () => {
 
     const profile = await apiGet<{ role: string; isApprover: boolean }>(page, "/api/auth/me");
     expect(profile).toMatchObject({ role: "teamMember", isApprover: true });
-    await expect(page.getByText("Approver", { exact: true })).toBeVisible();
+    await expect(page.getByRole("banner").getByText("Approver", { exact: true })).toBeVisible();
     await app.assertWholePage({
       userName: USERS.sipho.name,
       navigation: ["Dashboard", "New Declaration", "Approval Queue", "All Declarations", "Reports"],
