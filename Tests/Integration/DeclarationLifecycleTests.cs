@@ -113,6 +113,37 @@ public sealed class DeclarationLifecycleTests : PostgresFixture
     }
 
     [Test]
+    public async Task Create_uses_his_profile_values_instead_of_client_team_member_details()
+    {
+        var request = Request() with
+        {
+            Employee = "Forged Name",
+            TeamMemberNumber = "FORGED-CODE",
+            LineManager = "Forged Manager",
+            Position = "Forged Position",
+            Department = "Forged Department",
+            Company = "Forged Company",
+        };
+
+        var created = await Declarations().CreateAsync(Declarer(), request, CancellationToken.None);
+        await using var connection = await DataSource.OpenConnectionAsync();
+        await using var command = new NpgsqlCommand(
+            """SELECT "declarerName", "employeeNumber", "positionTitle", department, "managerDisplayName" FROM "DeclarationSnapshot" WHERE "declarationPk" = (SELECT "declarationPk" FROM "Declaration" WHERE id = $1)""",
+            connection);
+        command.Parameters.AddWithValue(created.Id);
+        await using var reader = await command.ExecuteReaderAsync();
+        Assert.That(await reader.ReadAsync(), Is.True);
+        Assert.Multiple(() =>
+        {
+            Assert.That(reader.GetString(0), Is.EqualTo("Lifecycle Declarer"));
+            Assert.That(reader.GetString(1), Is.EqualTo("LC-1"));
+            Assert.That(reader.GetString(2), Is.EqualTo("Analyst"));
+            Assert.That(reader.GetString(3), Is.EqualTo("Marketing"));
+            Assert.That(reader.GetString(4), Is.EqualTo("Lifecycle Manager"));
+        });
+    }
+
+    [Test]
     public async Task Create_rejects_an_unknown_organization_for_an_admin()
     {
         var error = Assert.ThrowsAsync<DomainException>(() =>

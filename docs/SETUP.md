@@ -13,7 +13,7 @@
 2. Configure the SPA in `Enterprise Compliance Platform/.env.local`.
 3. Run `dev.bat`.
 
-The launcher builds the ASP.NET API, applies the explicit deployment-time schema migration, starts the pinned Azurite npm CLI locally, starts the .NET fixture host when dummy-user mode is enabled, and launches the React/Vite frontend. PostgreSQL must already be running.
+The launcher builds the ASP.NET API, applies the explicit deployment-time schema migration, starts the pinned Azurite npm CLI locally, starts the .NET fixture host when dummy-user mode is enabled, and launches the React/Vite frontend. It explicitly sets both ASP.NET environment variables to `Development` for the local migration and API, so a non-TLS local PostgreSQL server uses the development connection policy. PostgreSQL must already be running. Do not use `dev.bat` as a production launcher.
 
 The API is at `http://localhost:3001`; Vite is at `http://localhost:5173`. For nonproduction employee-code authentication, set `LOCAL_AUTH_ENABLED=true` in the root `.env` and `VITE_ENABLE_LOCAL_AUTH=true` in the SPA `.env.local`. The API rejects local authentication in Production.
 

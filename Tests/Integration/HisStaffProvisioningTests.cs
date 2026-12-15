@@ -26,7 +26,7 @@ public sealed class HisStaffProvisioningTests : Tests.Support.PostgresFixture
     {
         await ExecuteAsync("""
             INSERT INTO "Organization" (id, name, "shortCode", "updatedAt")
-            VALUES (98001, 'HIS Org', 'HB', now());
+            VALUES (98001, 'Hollywoodbets Group', 'HB', now());
             INSERT INTO "Department" (id, "organizationId", name, "updatedAt")
             VALUES (98101, 98001, 'Marketing', now());
             INSERT INTO "User" (id, name, email, role, "teamMemberNumber", position,
@@ -58,7 +58,6 @@ public sealed class HisStaffProvisioningTests : Tests.Support.PostgresFixture
             ["HIS_BASE_URL"] = "https://his.test/staff",
             ["HIS_ALLOWED_HOSTS"] = "his.test",
             ["HIS_TOKEN"] = "test-his-token",
-            ["STAFF_COMPANY_ORG_MAP"] = """{"Hollywoodbets Group":"HB"}""",
         }).Build();
 
     [Test]
@@ -130,12 +129,23 @@ public sealed class HisStaffProvisioningTests : Tests.Support.PostgresFixture
     }
 
     [Test]
-    public async Task Unmapped_company_is_rejected_even_when_branch_maps()
+    public async Task New_company_is_created_from_his_company_name_even_when_branch_differs()
     {
-        var error = Assert.ThrowsAsync<HisStaffProvisioningService.StaffProvisioningException>(() =>
-            Provisioning(StaffResponse(CompanyName: "Unknown Company", Branch: "HOLLYWOODBETS"))
-                .ProvisionAsync("HB-204478", CancellationToken.None));
-        Assert.That(error!.Reason, Is.EqualTo(HisStaffProvisioningService.ReasonCompanyUnmapped));
+        var provisioned = await Provisioning(
+                StaffResponse(CompanyName: "New Legal Company (Pty) Ltd", Branch: "SANDTON"))
+            .ProvisionAsync("HB-204478", CancellationToken.None);
+        await using var connection = await DataSource.OpenConnectionAsync();
+        await using var command = new NpgsqlCommand(
+            """SELECT o.name, u."staffBranchCode" FROM "User" u JOIN "Organization" o ON o.id = u."organizationId" WHERE u.id = $1""",
+            connection);
+        command.Parameters.AddWithValue(provisioned.Id);
+        await using var reader = await command.ExecuteReaderAsync();
+        Assert.That(await reader.ReadAsync(), Is.True);
+        Assert.Multiple(() =>
+        {
+            Assert.That(reader.GetString(0), Is.EqualTo("New Legal Company (Pty) Ltd"));
+            Assert.That(reader.GetString(1), Is.EqualTo("SANDTON"));
+        });
     }
 
     [Test]

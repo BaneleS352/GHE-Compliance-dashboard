@@ -17,7 +17,7 @@ namespace Backend.Services;
 /// - Identity matching is exact: Graph object ID must equal the validated
 ///   Entra `oid`, and HIS employee code must match case-insensitively.
 /// - Optional HIS failures preserve the local profile; identity mismatches
-///   and unsafe mapping/link conflicts block.
+///   and unsafe profile-link conflicts block.
 /// - HIS owns name, employee code, department, position, company/organization,
 ///   employment status/type, termination date, and the resolved manager. The
 ///   application owns role, `isActive`, identity links, team membership,
@@ -30,7 +30,8 @@ public sealed class StaffProfileSyncService(
     IConfiguration configuration,
     ILogger<StaffProfileSyncService>? logger = null)
 {
-    private const string GraphMeUrl = "https://graph.microsoft.com/v1.0/me";
+    // employeeId is not included in Graph's default /me property set.
+    private const string GraphMeUrl = "https://graph.microsoft.com/v1.0/me?$select=id,employeeId";
     private static readonly TimeSpan HttpTimeout = TimeSpan.FromSeconds(10);
 
     /// <summary>Fixed outcome/reason vocabulary; never names, emails, codes,
@@ -99,15 +100,9 @@ public sealed class StaffProfileSyncService(
         }
 
         var organizationId = await ResolveOrganizationIdAsync(companyName, cancellationToken);
-        if (organizationId is null)
-        {
-            await PersistEmployeeCodeOnlyAsync(localUserId, graphEmployeeId, cancellationToken);
-            LogOutcome("skipped", "organization_unmapped");
-            return;
-        }
 
         var departmentId = await ResolveDepartmentIdAsync(
-            departmentName, organizationId.Value, cancellationToken);
+            departmentName, organizationId, cancellationToken);
         if (departmentId is null)
         {
             await PersistEmployeeCodeOnlyAsync(localUserId, graphEmployeeId, cancellationToken);
@@ -126,11 +121,11 @@ public sealed class StaffProfileSyncService(
 
         // All upstream I/O (including manager provisioning) finishes before
         // the short profile-write transaction.
-        var managerId = await ResolveOrProvisionManagerAsync(managerCode, organizationId.Value, cancellationToken);
+        var managerId = await ResolveOrProvisionManagerAsync(managerCode, organizationId, cancellationToken);
 
         await ApplyProfileAsync(
             localUserId, employeeCode, name, email, departmentId.Value,
-            position, organizationId.Value, branchName, employmentStatus, employmentType,
+            position, organizationId, branchName, employmentStatus, employmentType,
             terminationDate, managerCode, managerId, cancellationToken);
     }
 
@@ -322,30 +317,11 @@ public sealed class StaffProfileSyncService(
         }
     }
 
-    private async Task<long?> ResolveOrganizationIdAsync(string companyName, CancellationToken cancellationToken)
+    private async Task<long> ResolveOrganizationIdAsync(string companyName, CancellationToken cancellationToken)
     {
-        IReadOnlyDictionary<string, string> map;
-        try
-        {
-            map = StaffOrganizationMap.Parse(StaffOrganizationMap.ConfigurationValue(configuration));
-        }
-        catch (InvalidOperationException)
-        {
-            return null;
-        }
-
-        var shortCode = StaffOrganizationMap.ShortCodeFor(map, companyName);
-        if (string.IsNullOrWhiteSpace(shortCode))
-        {
-            return null;
-        }
-
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
-        await using var command = new NpgsqlCommand(
-            """SELECT id FROM "Organization" WHERE lower("shortCode") = lower($1)""", connection);
-        command.Parameters.AddWithValue(shortCode);
-        var value = await command.ExecuteScalarAsync(cancellationToken);
-        return value is null or DBNull ? null : Convert.ToInt64(value);
+        return await HisOrganizationService.ResolveOrCreateAsync(
+            connection, null, companyName, cancellationToken);
     }
 
     private async Task<long?> ResolveDepartmentIdAsync(
@@ -800,13 +776,8 @@ public sealed class StaffProfileSyncService(
         }
 
         var organizationId = await ResolveOrganizationIdAsync(companyName, cancellationToken);
-        if (organizationId is null)
-        {
-            LogOutcome("skipped", "organization_unmapped");
-            return null;
-        }
 
-        var departmentId = await ResolveDepartmentIdAsync(departmentName, organizationId.Value, cancellationToken);
+        var departmentId = await ResolveDepartmentIdAsync(departmentName, organizationId, cancellationToken);
         if (departmentId is null)
         {
             LogOutcome("skipped", "department_unresolved");
@@ -815,11 +786,11 @@ public sealed class StaffProfileSyncService(
 
         var managerCode = StaffField(staff,
             "salaryManagerEmployeeCode", "salaryManagerEmployeeId", "salaryManagerEntityCode");
-        var managerId = await ResolveOrProvisionManagerAsync(managerCode, organizationId.Value, cancellationToken);
+        var managerId = await ResolveOrProvisionManagerAsync(managerCode, organizationId, cancellationToken);
 
         return await LinkOrCreateAsync(
             validatedObjectId, employeeCode, name, email, departmentId.Value, position,
-            organizationId.Value, branchName,
+            organizationId, branchName,
             NullIfEmpty(StaffField(staff, "employmentStatus")),
             NullIfEmpty(StaffField(staff, "employmentType")),
             ParseTerminationDate(StaffField(staff, "terminationDate")),

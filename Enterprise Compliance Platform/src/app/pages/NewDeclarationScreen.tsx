@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useCallback } from "react";
+import { useState, useRef, useEffect, useCallback } from "react";
 import {
   Check, AlertCircle, Send, X,
 } from "lucide-react";
@@ -13,20 +13,11 @@ import { Declaration } from "@/types/declaration";
 import { downloadFile } from "@/services/download";
 import { reportClientError } from "@/services/clientTelemetry";
 import { useUser } from "@/app/auth/UserContext";
-import { fetchPublicConfig, fetchUserById, fetchManagers, fetchDepartments, fetchOrganizations } from "@/services/api";
+import { fetchPublicConfig, fetchUserById, fetchOrganizations } from "@/services/api";
 import { buildDeclarationPayload as buildPayload, formatRandValue, OCCASION_OPTIONS, parseRandInput, validateDeclarationForm } from "./newDeclarationModel";
 import type { DeclarationFormState } from "./newDeclarationModel";
 
 // Workflow rule selection happens server-side; the client only computes the display priority label.
-
-function ErrInp({ field, errors, ...props }: { field: string; errors: Record<string, string> } & React.InputHTMLAttributes<HTMLInputElement>) {
-  return (
-    <input
-      {...props}
-      className={`${inp} ${errors[field] ? "border-red-500 bg-red-50 focus:ring-4 focus:ring-red-500/20 focus:border-red-600 hover:border-red-400" : ""}`}
-    />
-  );
-}
 
 export function NewDeclarationScreen({
   onSubmitSuccess,
@@ -40,11 +31,7 @@ export function NewDeclarationScreen({
   const { user } = useUser();
   const [config, setConfig] = useState({ highValueThreshold: DEFAULT_HIGH_VALUE_THRESHOLD, mediumValueThreshold: DEFAULT_MEDIUM_VALUE_THRESHOLD, maximumValue: DEFAULT_MAXIMUM_VALUE });
   const [lineManagerName, setLineManagerName] = useState("");
-  const [managers, setManagers] = useState<{ id: number; name: string; email: string; position: string; department: string }[]>([]);
-  const [departments, setDepartments] = useState<string[]>([]);
   const [organizations, setOrganizations] = useState<{ id: number; name: string; shortCode: string }[]>([]);
-  const [managerSearch, setManagerSearch] = useState("");
-  const [showManagerDropdown, setShowManagerDropdown] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -85,16 +72,12 @@ export function NewDeclarationScreen({
   }, [user]);
 
   useEffect(() => {
-    if (organizations.length > 0) {
-      setFormState((f) => {
-        if (f.company) return f;
-        // Profile-owned company: only the user's own organization. No
-        // first-organization fallback — global users keep an empty company.
-        const userOrg = organizations.find((o) => o.id === user?.organizationId);
-        if (!userOrg) return f;
-        return { ...f, company: userOrg.name, organizationId: userOrg.id };
-      });
-    }
+    const userOrg = organizations.find((organization) => organization.id === user?.organizationId);
+    setFormState((f) => ({
+      ...f,
+      company: userOrg?.name || "",
+      organizationId: userOrg?.id || "",
+    }));
   }, [organizations, user?.organizationId]);
 
   // Hydrate profile-owned identity fields from the signed-in user whenever
@@ -102,10 +85,10 @@ export function NewDeclarationScreen({
   useEffect(() => {
     setFormState((f) => ({
       ...f,
-      employeeName: f.employeeName || user?.name || "",
-      employeeCode: f.employeeCode || user?.teamMemberNumber || "",
-      department: f.department || user?.department || "",
-      position: f.position || user?.position || "",
+      employeeName: user?.name || "",
+      employeeCode: user?.teamMemberNumber || "",
+      department: user?.department || "",
+      position: user?.position || "",
     }));
   }, [user?.name, user?.teamMemberNumber, user?.department, user?.position]);
 
@@ -114,14 +97,6 @@ export function NewDeclarationScreen({
       setFormState((f) => f.lineManager ? f : { ...f, lineManager: lineManagerName });
     }
   }, [lineManagerName]);
-
-  // Some scoped user responses intentionally omit display text. Once the
-  // manager lookup is available, hydrate the form from the authoritative id.
-  useEffect(() => {
-    if (lineManagerName || !user?.managerId) return;
-    const manager = managers.find((candidate) => candidate.id === user.managerId);
-    if (manager) setLineManagerName(manager.name);
-  }, [lineManagerName, managers, user?.managerId]);
 
   useEffect(() => {
     if (!draft) return;
@@ -155,15 +130,23 @@ export function NewDeclarationScreen({
     setFiles(draft.files || []);
     setErrors({});
     setSubmitError("");
-    if (user?.role === "teamMember") {
-      // Draft identity stays profile-owned even when editing a saved draft.
-      setFormState((f) => ({
-        ...f,
-        lineManager: lineManagerName || f.lineManager,
-        department: user?.department || f.department,
-      }));
-    }
   }, [draft]);
+
+  useEffect(() => {
+    if (!user) return;
+    const userOrg = organizations.find((organization) => organization.id === user.organizationId);
+    setFormState((f) => ({
+      ...f,
+      employeeName: user.name || "",
+      employeeCode: user.teamMemberNumber || "",
+      lineManager: lineManagerName || user.lineManager || "",
+      company: userOrg?.name || "",
+      organizationId: userOrg?.id || "",
+      department: user.department || "",
+      position: user.position || "",
+    }));
+  }, [draft?.id, lineManagerName, organizations, user?.department, user?.id,
+    user?.lineManager, user?.name, user?.organizationId, user?.position, user?.teamMemberNumber]);
 
 
   const [receivedGiven, setReceivedGiven] = useState("Received");
@@ -242,31 +225,6 @@ export function NewDeclarationScreen({
     return () => clearTimeout(t);
   }, [uploadError]);
 
-  // Per-org departments and managers — refetch when selected company changes.
-  // Skipped for profile-locked team members: identity fields are read-only
-  // and the manager/department pickers are not rendered.
-  useEffect(() => {
-    if (user?.role === "teamMember") return;
-    const orgId = form.organizationId || user?.organizationId;
-    if (!orgId) return;
-    const controller = new AbortController();
-    fetchManagers(orgId, { signal: controller.signal }).then(setManagers).catch((err: unknown) => { if (!(err instanceof DOMException && err.name === "AbortError")) reportClientError(err, { feature: "declaration", operation: "load-managers" }); });
-    fetchDepartments(orgId, { signal: controller.signal }).then(setDepartments).catch((err: unknown) => { if (!(err instanceof DOMException && err.name === "AbortError")) reportClientError(err, { feature: "declaration", operation: "load-departments" }); });
-    return () => controller.abort();
-  }, [form.organizationId, user?.organizationId, user?.role]);
-
-  useEffect(() => {
-    if (!showManagerDropdown) return;
-    const handler = (e: MouseEvent) => {
-      const target = e.target as HTMLElement;
-      if (!target.closest("[data-manager-dropdown]")) {
-        setShowManagerDropdown(false);
-      }
-    };
-    document.addEventListener("mousedown", handler);
-    return () => document.removeEventListener("mousedown", handler);
-  }, [showManagerDropdown]);
-
   const jumpTo = (id: string) => {
     const node = scrollRef.current?.querySelector(`#${id}`) as HTMLElement | null;
     const scrollRoot = scrollRef.current?.closest("main") as HTMLElement | null;
@@ -337,28 +295,22 @@ export function NewDeclarationScreen({
     }
   }, []);
 
-  const isTeamMember = user?.role === "teamMember";
-  const profileIdentityLocked = Boolean(isTeamMember);
-  // Mirrors the backend rule: a self-service team member must have a
-  // resolvable line manager; department-less (e.g. global) profiles keep
-  // going with a legacy value.
-  const profileManagerMissing = profileIdentityLocked && (!user?.managerId || !lineManagerName.trim());
-  const incompleteProfileFields = profileIdentityLocked
-    ? [
-        !form.employeeName.trim() ? "name" : null,
-        !form.employeeCode.trim() ? "employee code" : null,
-        !form.position.trim() ? "position" : null,
-        profileManagerMissing ? "line manager" : null,
-      ].filter((field): field is string => field !== null)
-    : [];
+  const profileIdentityLocked = true;
+  const profileManagerMissing = !user?.managerId || !lineManagerName.trim();
+  const incompleteProfileFields = [
+    !form.employeeName.trim() ? "name" : null,
+    !form.employeeCode.trim() ? "employee code" : null,
+    !form.company.trim() ? "company" : null,
+    !form.department.trim() ? "department" : null,
+    !form.position.trim() ? "position" : null,
+    profileManagerMissing ? "approving manager" : null,
+  ].filter((field): field is string => field !== null);
 
   const validate = () => {
-    // Profile-owned identity is locked for team members: company, department,
-    // and manager come from the authenticated profile, not editable inputs.
-    // Block submission with an actionable error when no manager resolves
-    // instead of selecting a fallback.
-    if (profileManagerMissing) {
-      setSubmitError("Your profile is incomplete: a linked line-manager account is required for review emails. Ask an administrator to link your manager in your profile.");
+    // Every Team Member Details value comes from the authenticated profile.
+    // Never substitute client input or a fallback manager for missing HIS data.
+    if (incompleteProfileFields.length > 0) {
+      setSubmitError(`Your profile is incomplete: missing ${incompleteProfileFields.join(", ")}. Ask an administrator to reconcile your profile from HIS.`);
       jumpTo("sec-team");
       return false;
     }
@@ -470,56 +422,27 @@ export function NewDeclarationScreen({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-5 gap-y-5">
             <div>
               <FL htmlFor="employee-name" errorId="employee-name-error" required error={errors.employeeName}>Team Member Name</FL>
-              <ErrInp id="employee-name" aria-describedby="employee-name-error" aria-invalid={!!errors.employeeName} errors={errors} field="employeeName" value={form.employeeName} onChange={(e) => setF("employeeName", e.target.value)} maxLength={100} />
+              <input id="employee-name" aria-describedby="employee-name-error" aria-invalid={!!errors.employeeName} value={form.employeeName} disabled readOnly className={`${inp} bg-muted text-muted-foreground`} maxLength={100} />
             </div>
             <div>
               <FL htmlFor="employee-code" errorId="employee-code-error" error={errors.employeeCode}>Team Member Code</FL>
-              <ErrInp id="employee-code" aria-describedby="employee-code-error" aria-invalid={!!errors.employeeCode} errors={errors} field="employeeCode" value={form.employeeCode} onChange={(e) => setF("employeeCode", e.target.value)} placeholder="e.g. HB-204478" maxLength={50} />
+              <input id="employee-code" aria-describedby="employee-code-error" aria-invalid={!!errors.employeeCode} value={form.employeeCode} disabled readOnly className={`${inp} bg-muted text-muted-foreground`} placeholder="e.g. HB-204478" maxLength={50} />
             </div>
             <div>
               <FL htmlFor="company" errorId="company-error" required error={errors.company}>Company</FL>
-              {profileIdentityLocked ? (
-                <input id="company" type="text" value={form.company || "No organization (global profile)"} disabled readOnly className={`${inp} bg-muted text-muted-foreground`} aria-label="Company (from your profile)" />
-              ) : (
-              <Sel id="company" aria-describedby="company-error" aria-invalid={!!errors.company} value={form.company} onChange={(v) => {
-                const org = organizations.find((o) => o.name === v);
-                setF("company", v);
-                setFormState((f) => ({ ...f, organizationId: org?.id || "", department: "", lineManager: "" }));
-                setManagerSearch("");
-              }} className={errors.company ? "border-red-500 bg-red-50" : ""}>
-                <option value="">Select company…</option>
-                {organizations.map((o) => <option key={o.id} value={o.name}>{o.name}</option>)}
-              </Sel>
-              )}
+              <input id="company" type="text" value={form.company || "No organization (global profile)"} disabled readOnly className={`${inp} bg-muted text-muted-foreground`} aria-label="Company (from HIS profile)" />
             </div>
             <div>
               <FL htmlFor="department" errorId="department-error" required error={errors.department}>Department</FL>
-              {profileIdentityLocked ? (
-                <input id="department" type="text" value={form.department} disabled readOnly className={`${inp} bg-muted text-muted-foreground`} aria-label="Department (from your profile)" />
-              ) : (
-              <Sel id="department" aria-describedby="department-error" aria-invalid={!!errors.department} value={form.department} onChange={(v) => setF("department", v)} className={errors.department ? "border-red-500 bg-red-50" : ""}>
-                <option value="">Select department…</option>
-                {departments.map((d) => <option key={d}>{d}</option>)}
-              </Sel>
-              )}
+              <input id="department" type="text" value={form.department} disabled readOnly className={`${inp} bg-muted text-muted-foreground`} aria-label="Department (from HIS profile)" />
             </div>
             <div>
               <FL htmlFor="position" errorId="position-error" required error={errors.position}>Team Member Role/Position</FL>
-              <ErrInp id="position" aria-describedby="position-error" aria-invalid={!!errors.position} errors={errors} field="position" value={form.position} onChange={(e) => setF("position", e.target.value)} maxLength={100} />
+              <input id="position" aria-describedby="position-error" aria-invalid={!!errors.position} value={form.position} disabled readOnly className={`${inp} bg-muted text-muted-foreground`} maxLength={100} />
             </div>
             <div>
               <FL htmlFor="line-manager" errorId="line-manager-error" required error={errors.lineManager}>Approving Manager Name</FL>
-              {profileIdentityLocked ? (
-                <input id="line-manager" type="text" value={form.lineManager} disabled readOnly className={`${inp} bg-muted text-muted-foreground`} aria-label="Approving Manager Name" />
-              ) : (
-              <div className="relative" data-manager-dropdown>
-                <input id="line-manager" aria-describedby="line-manager-error" aria-invalid={!!errors.lineManager} type="text" className={`${inp} ${errors.lineManager ? "border-red-500 bg-red-50 focus:ring-4 focus:ring-red-500/20 focus:border-red-600 hover:border-red-400" : ""}`} value={managerSearch || form.lineManager || lineManagerName || user?.lineManager || ""} onChange={(e) => { setManagerSearch(e.target.value); setShowManagerDropdown(true); setF("lineManager", e.target.value); }} onFocus={() => { setManagerSearch(""); setShowManagerDropdown(true); }} placeholder="Search for manager…" maxLength={100} />
-                {showManagerDropdown && managers.length > 0 && <div className="absolute z-20 mt-1 w-full max-h-48 overflow-y-auto rounded-xl border border-border bg-white shadow-lg">
-                  {managers.filter((m) => !managerSearch || m.name.toLowerCase().includes(managerSearch.toLowerCase())).map((m) => <button key={m.id} type="button" className="w-full text-left px-4 py-2.5 text-sm hover:bg-purple-50 transition-colors border-b border-border/50 last:border-0" onClick={() => { setFormState((f) => ({ ...f, lineManager: m.name })); setManagerSearch(""); setShowManagerDropdown(false); setErrors((e) => ({ ...e, lineManager: "" })); }}><span className="font-semibold">{m.name}</span><span className="text-xs text-muted-foreground ml-2">({m.position})</span></button>)}
-                  {managers.filter((m) => !managerSearch || m.name.toLowerCase().includes(managerSearch.toLowerCase())).length === 0 && <div className="px-4 py-2.5 text-sm text-muted-foreground">No managers found</div>}
-                </div>}
-              </div>
-              )}
+              <input id="line-manager" type="text" value={form.lineManager} disabled readOnly className={`${inp} bg-muted text-muted-foreground`} aria-label="Approving Manager Name (from HIS profile)" />
             </div>
           </div>
         </FS>

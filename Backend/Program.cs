@@ -61,16 +61,7 @@ if (migrationJobRequested)
     return;
 }
 
-// Staff/HIS and SMTP configuration are validated before the host starts.
-// Malformed company mappings are always rejected; an enabled HIS integration
-// requires at least one mapping. Implicit SMTP TLS is retired (STARTTLS only).
-var staffCompanyMap = StaffOrganizationMap.Parse(StaffOrganizationMap.ConfigurationValue(builder.Configuration));
-if (!string.IsNullOrWhiteSpace(builder.Configuration[AppSettings.HisBaseUrl]) && staffCompanyMap.Count == 0)
-{
-    throw new InvalidOperationException(
-        "STAFF_COMPANY_ORG_MAP is required when HIS_BASE_URL is configured (legacy STAFF_BRANCH_ORG_MAP is also accepted).");
-}
-
+// Staff/HIS and SMTP settings are validated before the host starts.
 SmtpConfiguration.Validate(builder.Configuration);
 
 var rateLimits = new RateLimitSettings(
@@ -202,7 +193,6 @@ app.UseMiddleware<ExceptionMappingMiddleware>();
 
 if (app.Environment.IsDevelopment())
 {
-    app.UseHttpsRedirection();
     app.MapOpenApi().AllowAnonymous();
     app.MapGet("/swagger", async (HttpContext context) =>
     {

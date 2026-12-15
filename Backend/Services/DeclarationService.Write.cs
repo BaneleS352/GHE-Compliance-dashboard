@@ -76,11 +76,20 @@ public sealed partial class DeclarationService
     /// <summary>Resolves profile-owned declaration identity from the declarer
     /// user row (port of `resolveDeclarationIdentity`): each link resolves
     /// independently; callers apply their own completeness policy.</summary>
-    private static async Task<(string? Department, string? ManagerDisplayName)> ResolveDeclarationIdentityAsync(
+    private sealed record DeclarationIdentity(
+        string Name,
+        string TeamMemberNumber,
+        string Position,
+        string? Department,
+        string? ManagerDisplayName,
+        long? OrganizationId);
+
+    private static async Task<DeclarationIdentity?> ResolveDeclarationIdentityAsync(
         NpgsqlConnection connection, long userPk, CancellationToken cancellationToken)
     {
         const string sql = """
-            SELECT d.name AS department, m.name AS manager
+            SELECT u.name, u."teamMemberNumber", u.position, d.name AS department,
+                   m.name AS manager, u."organizationId"
             FROM "User" u
             LEFT JOIN "Department" d ON d.id = u."departmentId"
             LEFT JOIN "User" m ON m.id = u."managerId"
@@ -91,11 +100,16 @@ public sealed partial class DeclarationService
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         if (!await reader.ReadAsync(cancellationToken))
         {
-            return (null, null);
+            return null;
         }
 
-        return (Db.GetNullableString(reader, 0)?.Trim() is { Length: > 0 } department ? department : null,
-            Db.GetNullableString(reader, 1)?.Trim() is { Length: > 0 } manager ? manager : null);
+        return new DeclarationIdentity(
+            reader.GetString(0),
+            reader.GetString(1),
+            reader.GetString(2),
+            Db.GetNullableString(reader, 3)?.Trim() is { Length: > 0 } department ? department : null,
+            Db.GetNullableString(reader, 4)?.Trim() is { Length: > 0 } manager ? manager : null,
+            Db.GetNullableInt64(reader, 5));
     }
 
     private static async Task<long?> ResolveCounterpartyIdAsync(
@@ -282,33 +296,45 @@ public sealed partial class DeclarationService
 
         var publicId = await GenerateDeclarationIdAsync(connection, cancellationToken);
 
-        // Derive organizationId server-side: prefer the caller's org; a
-        // non-admin cannot create for another organization.
+        var identity = await ResolveDeclarationIdentityAsync(connection, employeePk, cancellationToken);
+        if (identity is null)
+        {
+            throw DomainException.NotFound("user_not_found");
+        }
+
+        // Company, department, manager, and declarer details come from the
+        // signed-in staff profile. Client values are accepted only for wire
+        // compatibility and never determine the declaration identity.
         long? bodyOrg = request.OrganizationId is { Length: > 0 } && long.TryParse(request.OrganizationId, out var bodyOrgPk)
             ? bodyOrgPk
             : null;
         long? callerOrg = caller.OrganizationId is { Length: > 0 } && long.TryParse(caller.OrganizationId, out var callerOrgPk)
             ? callerOrgPk
             : null;
-        long? organizationId;
-        if (callerOrg is not null)
+        if (bodyOrg is not null)
         {
-            if (bodyOrg is not null && bodyOrg != callerOrg && !UserAccessPolicy.IsAdmin(caller))
+            await using var bodyOrgCheck = new NpgsqlCommand(
+                "SELECT 1 FROM \"Organization\" WHERE id = $1", connection);
+            bodyOrgCheck.Parameters.AddWithValue(bodyOrg.Value);
+            if (await bodyOrgCheck.ExecuteScalarAsync(cancellationToken) is null)
             {
-                throw DomainException.Forbidden("cannot_create_other_organization", "Cannot create declaration for another organization");
+                throw DomainException.BadRequest("invalid_organization", "Invalid organizationId");
             }
-
-            organizationId = bodyOrg is not null && UserAccessPolicy.IsAdmin(caller) ? bodyOrg : callerOrg;
         }
-        else
+
+        if (bodyOrg is not null && bodyOrg != identity.OrganizationId)
         {
-            if (bodyOrg is not null && !UserAccessPolicy.IsAdmin(caller))
-            {
-                throw DomainException.Forbidden("cannot_create_other_organization", "Cannot create declaration for another organization");
-            }
-
-            organizationId = UserAccessPolicy.IsAdmin(caller) ? bodyOrg : null;
+            throw DomainException.Forbidden(
+                "cannot_create_other_organization", "Cannot create declaration for another organization");
         }
+
+        if (callerOrg is not null && callerOrg != identity.OrganizationId && !UserAccessPolicy.IsAdmin(caller))
+        {
+            throw DomainException.Forbidden(
+                "cannot_create_other_organization", "Cannot create declaration for another organization");
+        }
+
+        var organizationId = identity.OrganizationId;
 
         if (organizationId is not null)
         {
@@ -321,23 +347,25 @@ public sealed partial class DeclarationService
             }
         }
 
-        var eventDate = WorkflowService.ParseDateSafe(request.Date);
-        var submittedAt = WorkflowService.ParseDateSafe(request.Submitted);
-
-        // Snapshot identity ownership: profile links win wherever they exist;
-        // crafted company/department/lineManager values are accepted for
-        // compatibility but ignored for snapshot purposes.
-        var selfServiceTeamMember = employeePk == callerPk && UserAccessPolicy.IsTeamMember(caller);
-        var (profileDepartment, profileManager) = await ResolveDeclarationIdentityAsync(connection, employeePk, cancellationToken);
-        var snapshotDepartment = profileDepartment ?? Sanitizer.Strip(request.Department);
-        var snapshotManager = profileManager
-            ?? (selfServiceTeamMember ? null : Sanitizer.StripNullable(request.LineManager));
-        if (selfServiceTeamMember && snapshotManager is null)
+        if (string.IsNullOrWhiteSpace(identity.Name) ||
+            string.IsNullOrWhiteSpace(identity.TeamMemberNumber) ||
+            string.IsNullOrWhiteSpace(identity.Position) ||
+            string.IsNullOrWhiteSpace(identity.Department) ||
+            string.IsNullOrWhiteSpace(identity.ManagerDisplayName) ||
+            identity.OrganizationId is null)
         {
             throw DomainException.BadRequest(
                 "incomplete_profile",
-                "Incomplete profile: a line manager is required before creating a declaration");
+                "Complete the HIS-owned team member profile before creating a declaration");
         }
+
+        var eventDate = WorkflowService.ParseDateSafe(request.Date);
+        var submittedAt = WorkflowService.ParseDateSafe(request.Submitted);
+
+        // Declaration snapshots are copied from the staff profile; no
+        // client-supplied identity field is used for the historical record.
+        var snapshotDepartment = identity.Department;
+        var snapshotManager = identity.ManagerDisplayName;
 
         long declarationPk;
         var sanitizedCounterparty = Sanitizer.Strip(request.Counterparty);
@@ -371,9 +399,9 @@ public sealed partial class DeclarationService
 
             await CaptureDeclarationSnapshotAsync(
                 connection, transaction, declarationPk,
-                Sanitizer.Strip(request.Employee),
-                Sanitizer.Strip(request.TeamMemberNumber),
-                Sanitizer.Strip(request.Position),
+                Sanitizer.Strip(identity.Name),
+                Sanitizer.Strip(identity.TeamMemberNumber),
+                Sanitizer.Strip(identity.Position),
                 Sanitizer.Strip(snapshotDepartment),
                 snapshotManager,
                 insertOnly: true,
@@ -412,9 +440,9 @@ public sealed partial class DeclarationService
                     counterparty = sanitizedCounterparty,
                     snapshot = new
                     {
-                        declarerName = Sanitizer.Strip(request.Employee),
-                        employeeNumber = Sanitizer.Strip(request.TeamMemberNumber),
-                        positionTitle = Sanitizer.Strip(request.Position),
+                        declarerName = Sanitizer.Strip(identity.Name),
+                        employeeNumber = Sanitizer.Strip(identity.TeamMemberNumber),
+                        positionTitle = Sanitizer.Strip(identity.Position),
                         department = Sanitizer.Strip(snapshotDepartment),
                         managerDisplayName = snapshotManager,
                     },

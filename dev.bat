@@ -9,7 +9,7 @@ if not errorlevel 1 set "DUMMY_USERS_ENABLED=true"
 
 :: Use this checkout's env files instead of stale app values inherited
 :: from the shell that launched the batch file. `set "NAME="` removes a var.
-for %%V in (DATABASE_URL DATABASE_MIGRATION_URL OIDC_AUTHORITY OIDC_ISSUER OIDC_AUDIENCE OIDC_ALLOWED_CLIENT_IDS OIDC_REQUIRED_SCOPE CORS_ORIGIN LOCAL_AUTH_ENABLED EMAIL_DELIVERY_ENABLED SMTP_HOST SMTP_PORT SMTP_FROM SMTP_USERNAME SMTP_PASSWORD HIS_BASE_URL HIS_ALLOWED_HOSTS HIS_TOKEN GHE_TEST_IDENTITY_SEED NODE_ENV) do set "%%V="
+for %%V in (DATABASE_URL DATABASE_MIGRATION_URL OIDC_AUTHORITY OIDC_ISSUER OIDC_AUDIENCE OIDC_ALLOWED_CLIENT_IDS OIDC_REQUIRED_SCOPE CORS_ORIGIN LOCAL_AUTH_ENABLED EMAIL_DELIVERY_ENABLED SMTP_HOST SMTP_PORT SMTP_FROM SMTP_USERNAME SMTP_PASSWORD HIS_BASE_URL HIS_ALLOWED_HOSTS HIS_TOKEN GHE_TEST_IDENTITY_SEED NODE_ENV ASPNETCORE_ENVIRONMENT DOTNET_ENVIRONMENT) do set "%%V="
 for %%V in (VITE_ENABLE_DUMMY_USERS VITE_ENTRA_AUTHORITY VITE_ENTRA_CLIENT_ID VITE_ENTRA_API_SCOPE VITE_ENTRA_REDIRECT_URI E2E_API_URL E2E_JWKS_URL E2E_EMAIL_CAPTURE_URL NODE_TLS_REJECT_UNAUTHORIZED ENTRA_GRAPH_ACCESS_TOKEN) do set "%%V="
 for %%V in (AZURITE_CONNECTION_STRING AZURITE_CONTAINER) do set "%%V="
 
@@ -22,6 +22,12 @@ if not exist ".env" (
 if exist ".env" (
     for /f "usebackq eol=# tokens=1,* delims==" %%A in (".env") do set "%%A=%%~B"
 )
+
+:: Local PostgreSQL is commonly non-TLS. Force both host environment names
+:: so the migration job and API use Development's local connection policy,
+:: regardless of machine/user environment inherited by this batch process.
+set "ASPNETCORE_ENVIRONMENT=Development"
+set "DOTNET_ENVIRONMENT=Development"
 
 :: The Vite development server should load SPA-only values from .env.local,
 :: not inherit Docker build arguments from the shared root .env.
@@ -208,7 +214,7 @@ echo [6/6] Starting servers...
 :: (internal hosted workers; plan §Phase 9 decision).
 :: Ignore launchSettings.json here: its http profile binds to 5175 and would
 :: override the local 3001 URL advertised to Vite above.
-start "Backend" cmd /k "cd /d "%~dp0Backend" && set ASPNETCORE_ENVIRONMENT=Development&& set ASPNETCORE_URLS=http://localhost:3001&& dotnet bin\Debug\net10.0\Backend.dll"
+start "Backend" cmd /k "cd /d "%~dp0Backend" && set ASPNETCORE_ENVIRONMENT=Development&& set DOTNET_ENVIRONMENT=Development&& set ASPNETCORE_URLS=http://localhost:3001&& dotnet bin\Debug\net10.0\Backend.dll"
 
 start "Frontend" cmd /k "cd /d "%~dp0Enterprise Compliance Platform" && set GHE_BACKEND_URL=http://localhost:3001&& npx vite"
 

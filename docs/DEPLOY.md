@@ -43,7 +43,7 @@ The health route is a liveness check; it does not establish database, storage, m
 
 - **Entra/OIDC:** validate exact tenant issuer, API audience, authorized SPA clients, and delegated scope. Local role and record scope come from PostgreSQL.
 - **Local authentication:** employee-code/password/OTP support is nonproduction-only and requires explicit backend/frontend settings. Do not enable it in a production deployment.
-- **HIS/Graph:** disabled unless configured. Use HTTPS, host allow-lists, redirect rejection, bounded timeouts, and managed secrets; validate organization mapping against provisioned data.
+- **HIS/Graph:** disabled unless configured. Use HTTPS, host allow-lists, redirect rejection, bounded timeouts, and managed secrets. HIS `companyName` creates or resolves the local organization; `branchName` remains separate.
 - **SMTP:** disabled by default. Configure TLS, paired credentials when used, sender identity, and dead-letter recovery ownership. Delivery is at-least-once.
 - **Document protection:** the backend image packages the pinned Python helper. Protected PDF/XLSX output is required to fail closed; passwords must not be logged or stored.
 

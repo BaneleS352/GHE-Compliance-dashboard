@@ -10,6 +10,7 @@ const mockUserContext = vi.hoisted(() => ({
   user: {
     id: 1, name: "Test User", email: "test@hb.co.za", role: "teamMember" as const,
     teamMemberNumber: "HB-10001", department: "Marketing", position: "Brand Manager",
+    organizationId: 1,
     lineManager: "Sipho Nkosi" as string | null,
   } as User,
 }));
@@ -62,6 +63,7 @@ beforeEach(() => {
   mockUserContext.user = {
     id: 1, name: "Test User", email: "test@hb.co.za", role: "teamMember",
     teamMemberNumber: "HB-10001", department: "Marketing", position: "Brand Manager",
+    organizationId: 1,
     lineManager: "Sipho Nkosi",
     // The screen blocks team-member submission without a linked manager
     // (mirrors the backend rule); the linked-manager profile state requires
@@ -122,19 +124,27 @@ describe("NewDeclarationScreen", () => {
     expect(screen.getByPlaceholderText("e.g. HB-204478")).toHaveValue("HB-10001");
   });
 
+  it("keeps every Team Member Details field read-only from the signed-in profile", async () => {
+    render(<NewDeclarationScreen onSubmitSuccess={vi.fn()} onDraftSaved={vi.fn()} />);
+    await waitFor(() => expect(screen.getByDisplayValue("Hollywoodbets Group")).toBeInTheDocument());
+
+    for (const id of ["employee-name", "employee-code", "company", "department", "position", "line-manager"]) {
+      expect(document.getElementById(id)).toBeDisabled();
+    }
+  });
+
   it("explains when a minimal HIS profile is missing required declaration details", async () => {
     mockUserContext.user = {
       ...mockUserContext.user,
       teamMemberNumber: "",
       position: "",
       lineManager: null,
-      // No manager link either: the authoritative managerId FK is what the
-      // screen uses to resolve (via fetchUserById) and display the manager,
-      // so absence of the display name alone no longer flags the field.
+      // Missing manager identity should block because this section is
+      // profile-owned and cannot be edited on the declaration.
       managerId: undefined,
     };
     render(<NewDeclarationScreen onSubmitSuccess={vi.fn()} onDraftSaved={vi.fn()} />);
-    expect(await screen.findByRole("alert")).toHaveTextContent(/missing employee code, position, line manager/i);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/missing employee code, position, approving manager/i);
     expect(screen.getByRole("alert")).toHaveTextContent(/contact your administrator/i);
   });
 

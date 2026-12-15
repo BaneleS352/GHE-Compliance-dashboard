@@ -9,9 +9,9 @@ namespace Backend.Services;
 /// HIS staff provisioning for local employee authentication (port of Node
 /// `provisionStaffFromHIS`): fetches the verified staff record for an
 /// employee code from the allow-listed HTTPS HIS endpoint, validates the
-/// contract fields, maps companyName → organization through the explicit
-/// STAFF_COMPANY_ORG_MAP setting, resolves/creates the organization-scoped
-/// department, resolves the manager, and creates or updates the local user
+/// contract fields, creates or resolves the organization from HIS
+/// companyName, resolves/creates the organization-scoped department,
+/// resolves the manager, and creates or updates the local user
 /// with local-auth enablement. Local role and isActive are never granted by
 /// HIS; app permissions remain local authority.
 /// </summary>
@@ -22,8 +22,6 @@ public sealed class HisStaffProvisioningService(
 {
     public const string ReasonDisabled = "disabled";
     public const string ReasonConfiguration = "configuration";
-    public const string ReasonCompanyUnmapped = "company_unmapped";
-    public const string ReasonBranchUnmapped = ReasonCompanyUnmapped;
     public const string ReasonIdentityMismatch = "identity_mismatch";
     public const string ReasonAmbiguous = "ambiguous";
     public const string ReasonInvalidResponse = "invalid_response";
@@ -297,31 +295,15 @@ public sealed class HisStaffProvisioningService(
     private async Task<long> ResolveOrganizationAsync(
         NpgsqlConnection connection, string companyName, CancellationToken cancellationToken)
     {
-        IReadOnlyDictionary<string, string> map;
         try
         {
-            map = StaffOrganizationMap.Parse(StaffOrganizationMap.ConfigurationValue(configuration));
+            return await HisOrganizationService.ResolveOrCreateAsync(
+                connection, null, companyName, cancellationToken);
         }
-        catch (InvalidOperationException)
+        catch (ArgumentException)
         {
-            throw new StaffProvisioningException(ReasonConfiguration);
+            throw new StaffProvisioningException(ReasonInvalidResponse);
         }
-
-        var shortCode = StaffOrganizationMap.ShortCodeFor(map, companyName);
-        if (shortCode is null)
-        {
-            throw new StaffProvisioningException(ReasonCompanyUnmapped);
-        }
-
-        await using var command = new NpgsqlCommand(
-            "SELECT id FROM \"Organization\" WHERE \"shortCode\" = $1", connection);
-        command.Parameters.AddWithValue(shortCode);
-        if (await command.ExecuteScalarAsync(cancellationToken) is not long organizationId)
-        {
-            throw new StaffProvisioningException(ReasonCompanyUnmapped);
-        }
-
-        return organizationId;
     }
 
     private static async Task<long?> ResolveDepartmentIdAsync(

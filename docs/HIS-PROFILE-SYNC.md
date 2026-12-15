@@ -12,7 +12,7 @@ There are two HIS sign-in paths in the ASP.NET API:
   configured `HIS_BASE_URL` (`employeeId`, then `employeeCode`). For a
   unique, complete record it applies the HIS-owned fields in one short
   transaction after all upstream calls finish: name, employee code, department,
-  position, organization (from HIS `companyName` via `STAFF_COMPANY_ORG_MAP`), branch code,
+  position, organization (created or reconciled from HIS `companyName`), branch code,
   employment status/type, termination date, resolved manager, and
   `staffProfileSyncedAt` when HIS-owned fields differ. A matching profile is
   read without a write. Role, `isActive`, identity links, team membership,
@@ -23,8 +23,8 @@ There are two HIS sign-in paths in the ASP.NET API:
   request with a 403. The sync does not create a missing Entra user.
 - **Local employee authentication:** `HisStaffProvisioningService` looks up
   the entered employee code on every sign-in attempt and creates or reconciles
-  the profile before OTP is issued. It requires a valid HTTPS endpoint and an
-  explicit company-to-org mapping, validates the returned employee record,
+  the profile before OTP is issued. It requires a valid HTTPS endpoint,
+  creates or resolves the organization using HIS `companyName`, validates the returned employee record,
   resolves the department and manager, and never grants an application role or
   reactivates a disabled account based on HIS data. A matched manager profile
   is refreshed from their own verified HIS record while preserving local role
@@ -35,10 +35,13 @@ organization/department links, manager relationship, workflow permissions,
 and declaration history. Production identity is Entra/OIDC; the local-auth
 provisioning flow is not a production login path.
 
-The current OIDC first-login path uses the existing Graph-to-HIS identity
-flow to obtain an employee code before it can link or create a profile. For
-declaration routing, `salaryManagerEmployeeCode` is the preferred HIS search
-key. `salaryManagerEntityCode` is a fallback for older HIS responses, while
+The current OIDC first-login path uses the Graph `employeeId` value as the
+employee-code key before it can link or create a profile. On first sign-in,
+the verified HIS `companyName` creates the organization when it does not yet
+exist. Team Member Details in New Declaration are read-only and use the
+reconciled profile; the employee code comes from the OpenID/Graph identity.
+For declaration routing, `salaryManagerEmployeeCode` is the preferred HIS
+search key. `salaryManagerEntityCode` is a fallback for older HIS responses, while
 `managerEmployeeCode` identifies the separate line manager and is never used
 as the approval recipient. Pending declaration notifications go to the linked
 SalaryManager through the existing workflow notification path.
@@ -64,19 +67,21 @@ Staging acceptance remains required; see
 STAFF_API_ENDPOINT=https://approved-his-host.example/api/Staff/SearchEmployees
 STAFF_API_ALLOWED_HOSTS=approved-his-host.example
 AUTH_TOKEN=
-STAFF_COMPANY_ORG_MAP={"BET Software (Pty) Ltd":"BET"}
 ```
 
-`STAFF_BRANCH_ORG_MAP` remains accepted as a legacy environment-variable
-alias, but its mapping keys must also be HIS company names. `branchName` is
-stored separately as the employee's branch value and does not determine the
-local organization.
+`companyName` is the source of truth for the local organization name. A new
+organization is created on first staff sign-in for a company; its short code is
+generated from that name. `branchName` is stored separately as the employee's
+branch value and never determines the organization. Migration `0029` removes
+only unreferenced organization placeholders. Organizations linked to users,
+declarations, workflow rules, counterparties, or settings remain intact so
+historical data is preserved.
 
 The ASP.NET Compose configuration maps `STAFF_API_ENDPOINT` and
 `STAFF_API_ALLOWED_HOSTS` to `HIS_BASE_URL` and `HIS_ALLOWED_HOSTS`, and maps
 `AUTH_TOKEN` to `HIS_TOKEN`. Store real credentials in a secret manager. For
 local-auth provisioning, set `LOCAL_AUTH_ENABLED=true` only in a nonproduction
-environment and configure company-name mappings for existing organizations.
+environment and verify the HIS company value in the staff record.
 
 ## Release acceptance
 

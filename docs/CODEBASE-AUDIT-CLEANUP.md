@@ -44,13 +44,19 @@ reports are historical evidence, not live checklists.
   validated token employee-code claim is not mapped. The 2026-12-15 HIS sample
   confirms `salaryManagerEmployeeCode` (`__HS0286`) resolves the approver; the
   entity code is a legacy fallback, while `managerEmployeeCode` identifies the
-  separate line manager. Organization resolution now maps HIS `companyName`,
-  while `branchName` remains a separate profile value; see `HIS-PROFILE-SYNC.md`.
+  separate line manager. Organization resolution now creates or reconciles a
+  local organization from HIS `companyName`, while `branchName` remains a
+  separate profile value; see `HIS-PROFILE-SYNC.md`.
 
 ## Remaining audit and acceptance work
 
 - Continue source review across API authorization, database invariants,
   attachment lifecycle, hosted workers, and frontend/API contract mapping.
+- `dev.bat` now sets both `ASPNETCORE_ENVIRONMENT` and `DOTNET_ENVIRONMENT` to
+  `Development` before its migration job and backend launch. The configured
+  local PostgreSQL connection passed read-only `SELECT 1` probes under `Prefer`
+  and rejected `VerifyFull`, confirming the old launcher inherited Production's
+  TLS requirement. No migration was rerun against the configured database.
 - The PostgreSQL schema integration fixture now also runs the actual
   `Backend.dll --migrate` deployment command against its disposable CLI
   database. The focused migration gate passed 5/5, and the full .NET suite

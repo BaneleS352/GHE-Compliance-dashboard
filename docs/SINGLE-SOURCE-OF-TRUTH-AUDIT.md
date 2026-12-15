@@ -15,12 +15,12 @@ recommended single source, and effort/risk.
 Read-only inventory: identifier and literal scans (`#hex` colours, status/type/role/decision strings,
 environment variable names, storage keys, table/constraint names, `TEST_DATABASE_URL`, e2e helper
 definitions), cross-checked against the existing shared modules (`theme.ts`, `UserAccessPolicy`,
-`StaffOrganizationMap`, `PostgresFixture`, `common-helpers.ts`, `FilteredWhereSql`).
+`HisOrganizationService`, `PostgresFixture`, `common-helpers.ts`, `FilteredWhereSql`).
 
 ## Verdict
 
 The codebase already has several deliberate single sources: `theme.ts` for brand tokens and status
-colour maps, `UserAccessPolicy` for role constants, `StaffOrganizationMap` for HIS branch mapping,
+colour maps, `UserAccessPolicy` for role constants, `HisOrganizationService` for HIS company provisioning,
 `PostgresFixture` and `common-helpers.ts` for test scaffolding, and `FilteredWhereSql` for report
 filtering. The remaining duplication clusters into seven areas, ordered below by how often a change
 would touch them.
@@ -171,14 +171,14 @@ requires a repository-wide search.
 
 ### F9 - The same settings are declared in six deployment surfaces
 
-**Evidence:** `OIDC_*`, `HIS_*`, `SMTP_*`, `STAFF_BRANCH_ORG_MAP`, `DATABASE_URL`,
+**Evidence:** `OIDC_*`, `HIS_*`, `SMTP_*`, `DATABASE_URL`,
 `AZURITE_*`, `LOCAL_AUTH_ENABLED`, `RATE_LIMIT_*` are repeated in `.env.example`, `docker-compose.yml`,
 `docker-compose.stub.yml`, `Enterprise Compliance Platform/playwright.config.ts` (`webServer.env`),
 `dev.bat`/`dev-local-auth.bat`, the test fixtures, and the docs. Recent audit findings (missing
 `STAFF_BRANCH_ORG_MAP`, unhonoured `SMTP_SECURE`) came exactly from this drift.
 
 **Impact:** Adding a setting means editing up to six files; each miss is a runtime bug that only staging
-finds.
+finds. (The retired staff-to-organization mapping setting has been removed; HIS `companyName` now creates the organization.)
 
 **Recommended single source:** One machine-readable settings manifest (e.g. `settings.json` with name,
 required/optional, consumer, example) used to generate or validate `.env.example` and checked by a test

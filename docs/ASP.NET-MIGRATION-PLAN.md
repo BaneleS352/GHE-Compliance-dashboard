@@ -132,7 +132,7 @@ Only the combined route ledger, API/database/security evidence, and full ASP.NET
 ### Stage 4 — Finalize operations and retire Node dependencies
 
 1. Confirm production host/runtime, network boundaries, reverse proxy and trusted-forwarder ranges, TLS termination, database TLS and least-privilege runtime/migration accounts, secret source/rotation, backup retention, monitoring/alerts, support ownership, and maintenance window.
-2. Confirm Entra issuer/audience/client/scope registration, HIS endpoint/token/allow-list and production `STAFF_BRANCH_ORG_MAP` values (the mapping behavior is ported, but real branch values are unverified), SMTP provider/TLS/credentials, attachment provider, and migration-job execution permissions.
+2. Confirm Entra issuer/audience/client/scope registration, HIS endpoint/token/allow-list, SMTP provider/TLS/credentials, attachment provider, and migration-job execution permissions. HIS organizations are created from the verified `companyName`; `branchName` remains separate.
 3. Updated `README.md`, `docs/DEPLOY.md`, `docs/ARCHITECTURE.md`, `DOCKER.md`, `docs/SETUP.md`, `.env.example`, and `dev.bat` on 2026-12-04 to describe ASP.NET, use the root `.env` for API settings, run the explicit migration job, host internal workers, and identify remaining Node-only helper roles. Continue reviewing other operational/runbook references and verify every documented command/configuration against the selected host before production approval.
 4. Keep Node code only for an explicit remaining purpose: source-of-truth parity during migration, the legacy attachment migration tool, or a temporary CI comparison. The test JWKS provider now has OIDC metadata, but its full ASP.NET E2E replacement remains unverified. Retire Node backend test/build/security jobs and runtime dependencies only after the benchmark passes; do not remove a one-off legacy-data tool before its input inventory and completion are proven.
 5. A progress-log entry records that verified-dead `IUserService`/`UserService` code was removed. Re-run a reference scan before any additional cleanup; avoid adding generic abstractions that increase the target footprint without simplifying a real repeated boundary.
@@ -442,7 +442,7 @@ The React `SystemConfig` type matches the config DTOs, and `AdminConfig` sends a
 **HIS/Graph profile synchronization responsibilities and security boundary**
 
 - On authenticated `/api/auth/me` only (not every protected request), the API may obtain Graph profile data using the separately delegated Graph token sent in `X-Microsoft-Graph-Token`. It calls fixed `graph.microsoft.com/v1.0/me` with redirects disabled, compares Graph object ID to the validated Entra `oid`, then uses verified Graph `employeeId` for the HIS lookup. HIS response employee code must match exactly (case-insensitive).
-- HIS endpoint must be HTTPS, have no embedded credentials, and its host must be allow-listed. Requests have a 10-second timeout; redirects are errors. Branch-to-organization mapping is explicit; department resolves within that organization; manager links resolve only by unique employee number within the same organization. Names/email are not account-link keys.
+- HIS endpoint must be HTTPS, have no embedded credentials, and its host must be allow-listed. Requests have a 10-second timeout; redirects are errors. Organization name comes from HIS `companyName`; department resolves within that organization; manager links resolve only by unique employee number within the same organization. Names/email are not account-link keys.
 - HIS owns employee name/code, department, title, branch, employment fields, termination date and manager relation; app role, active switch, workflows and declarations remain local. Optional HIS failures preserve or minimally provision a least-privilege account after identity verification; identity mismatch, missing Graph employee ID, and unsafe mapping/link conflicts remain blocking.
 - `STAFF_PROFILE_SYNC_ENABLED` defaults false. Do not allow user-controlled endpoint/host or browser-supplied employee code to redirect backend requests. Never log Graph/HIS tokens.
 
@@ -622,7 +622,7 @@ Proposed responsibilities: `NotificationService` writes durable outbox entries i
 
 ### Phase 10 — HIS profile synchronization
 
-Port `StaffProfileSyncService` and configuration. Preserve disabled-by-default behavior, host allow-list, authenticated requests, timeouts, response validation, branch-to-organization mapping, employment status/termination updates, and profile-vs-permission separation. Prevent SSRF by restricting configured destinations and never deriving hosts from user input.
+Port `StaffProfileSyncService` and configuration. Preserve disabled-by-default behavior, host allow-list, authenticated requests, timeouts, response validation, organization creation from `companyName`, employment status/termination updates, and profile-vs-permission separation. Prevent SSRF by restricting configured destinations and never deriving hosts from user input.
 
 **Exit gate:** sync remains disabled unless explicitly configured; HTTPS host/redirect/timeout and identity-matching failures fail safely; mapping and failure behavior are fixture-verified; staff profile updates cannot alter local GHE roles or other authorization state.
 

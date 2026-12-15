@@ -102,7 +102,7 @@ public sealed class StaffProfileSyncTests
             DELETE FROM "Organization" WHERE id IN (97001, 97002);
 
             INSERT INTO "Organization" (id, name, "shortCode", "updatedAt")
-            VALUES (97001, 'Sync Org', 'HB', now()), (97002, 'Other Sync Org', 'OS', now());
+            VALUES (97001, 'Hollywoodbets Group', 'HB', now()), (97002, 'Other Sync Org', 'OS', now());
             INSERT INTO "Department" (id, "organizationId", name, "updatedAt")
             VALUES (97101, 97001, 'Marketing', now());
             INSERT INTO "User" (id, name, email, role, "teamMemberNumber", position,
@@ -292,6 +292,24 @@ public sealed class StaffProfileSyncTests
     }
 
     [Test]
+    public async Task Graph_request_selects_employee_id_for_first_login_provisioning()
+    {
+        HttpRequestMessage? graphRequest = null;
+        var service = Service(
+            _ => StaffResponse(),
+            request =>
+            {
+                graphRequest = request;
+                return Json(new { id = ObjectId, employeeId = "HB-204478" });
+            });
+
+        await service.SyncAsync(LocalUserId, ObjectId, "graph-token", CancellationToken.None);
+
+        Assert.That(graphRequest?.RequestUri?.AbsolutePath, Is.EqualTo("/v1.0/me"));
+        Assert.That(graphRequest?.RequestUri?.Query, Is.EqualTo("?$select=id,employeeId"));
+    }
+
+    [Test]
     public async Task Graph_object_mismatch_blocks_without_changes()
     {
         var service = Service(
@@ -396,11 +414,18 @@ public sealed class StaffProfileSyncTests
     }
 
     [Test]
-    public async Task Unmapped_company_is_optional_even_when_branch_matches()
+    public async Task New_company_is_created_from_his_company_name_and_branch_stays_separate()
     {
-        var service = Service(_ => StaffResponse(CompanyName: "Unknown Company", Branch: "HOLLYWOODBETS"));
+        var service = Service(_ => StaffResponse(CompanyName: "New Legal Company (Pty) Ltd", Branch: "SANDTON"));
         await service.SyncAsync(LocalUserId, ObjectId, "graph-token", CancellationToken.None);
-        Assert.That((await ReadProfileAsync(LocalUserId)).Position, Is.EqualTo("Junior Analyst"));
+
+        var profile = await ReadProfileAsync(LocalUserId);
+        Assert.Multiple(() =>
+        {
+            Assert.That(profile.Position, Is.EqualTo("Senior Brand Manager"));
+            Assert.That(profile.OrganizationId, Is.Not.EqualTo(OrgId));
+            Assert.That(profile.BranchCode, Is.EqualTo("SANDTON"));
+        });
     }
 
     [Test]
@@ -732,7 +757,6 @@ public sealed class StaffProfileSyncTests
                 ["HIS_BASE_URL"] = "https://his.test/staff",
                 ["HIS_ALLOWED_HOSTS"] = "his.test",
                 ["HIS_TOKEN"] = "test-his-token",
-                ["STAFF_COMPANY_ORG_MAP"] = """{"Hollywoodbets Group":"HB","Other Company":"OS"}""",
                 ["OIDC_ISSUER"] = "https://login.test/ghe",
             }),
             logger);
