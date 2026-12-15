@@ -1,10 +1,10 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 
 export const USERS = {
-  nomvula:  { email: "nomvula@hb.co.za",  role: "teamMember", name: "Nomvula Dlamini" },
-  sipho:    { email: "sipho@hb.co.za",    role: "approver",   name: "Sipho Nkosi" },
-  lindiwe:  { email: "lindiwe@hb.co.za",  role: "approver",   name: "Lindiwe Zulu" },
-  admin:    { email: "admin@hb.co.za",    role: "admin",      name: "System Admin" },
+  nomvula:  { email: "nomvula@hb.co.za",  role: "teamMember", isApprover: false, name: "Nomvula Dlamini" },
+  sipho:    { email: "sipho@hb.co.za",    role: "teamMember", isApprover: true, name: "Sipho Nkosi" },
+  lindiwe:  { email: "lindiwe@hb.co.za",  role: "approver", isApprover: true, name: "Lindiwe Zulu" },
+  admin:    { email: "admin@hb.co.za",    role: "admin", isApprover: false, name: "System Admin" },
 };
 
 type WholePageComponent = { name: string; locator: Locator };
@@ -241,9 +241,10 @@ export async function login(page: Page, email: string) {
   // The app shell and auth readiness are asserted below. Waiting for DOMContentLoaded
   // here can hang on the SPA's external resources during a long serial E2E run.
   await page.reload({ waitUntil: "commit" });
+  const isApprover = user?.role === "approver" || user?.isApprover === true;
   const navigation = user?.role === "admin"
-    ? ["Dashboard", "Approval Queue", "Users", "Workflows", "Config", "Reports", "Approval Options"]
-    : user?.role === "approver"
+    ? ["Dashboard", "Users", "Workflows", "Config", "Reports", "Approval Options"]
+    : isApprover
       ? ["Dashboard", "New Declaration", "Approval Queue", "All Declarations", "Reports"]
       : ["New Declaration", "My Declarations"];
   // Desktop renders the sidebar inside <aside>; mobile renders the compact
@@ -252,7 +253,7 @@ export async function login(page: Page, email: string) {
   // latches onto the first DOM match (the hidden desktop nav on mobile)
   // and times out even though the mobile nav is showing.
   await waitForSidebar(page, navigation[0]);
-  const isTeamMember = user?.role === "teamMember";
+  const isTeamMember = user?.role === "teamMember" && !isApprover;
   const landingComponents = !isTeamMember
     ? [
       dashboardStateComponent(page),
@@ -378,15 +379,17 @@ export class AppPage {
     const user = Object.values(USERS).find((candidate) => candidate.email === email);
     if (!user) throw new Error(`No E2E navigation contract for ${email}`);
     this.userName = user.name;
+    const isApprover = user.role === "approver" || user.isApprover;
     this.navigation = user.role === "admin"
-      ? ["Dashboard", "Approval Queue", "Users", "Workflows", "Config", "Reports", "Approval Options"]
-      : user.role === "approver"
+      ? ["Dashboard", "Users", "Workflows", "Config", "Reports", "Approval Options"]
+      : isApprover
         ? ["Dashboard", "New Declaration", "Approval Queue", "All Declarations", "Reports"]
         : ["New Declaration", "My Declarations"];
-    this.landmarks = [user.role === "teamMember" ? "New Declaration" : "Dashboard"];
-    this.components = user.role === "teamMember" ? this.componentsFor("New Declaration") : this.componentsFor("Dashboard");
-    this.componentAlternatives = user.role === "teamMember" ? [] : dashboardAlternatives(this.page, user.role === "admin");
-    if (user.role !== "teamMember") this.landmarks = [];
+    const isTeamMember = user.role === "teamMember" && !isApprover;
+    this.landmarks = [isTeamMember ? "New Declaration" : "Dashboard"];
+    this.components = isTeamMember ? this.componentsFor("New Declaration") : this.componentsFor("Dashboard");
+    this.componentAlternatives = isTeamMember ? [] : dashboardAlternatives(this.page, user.role === "admin");
+    if (!isTeamMember) this.landmarks = [];
     await this.assertCurrentPage();
   }
 

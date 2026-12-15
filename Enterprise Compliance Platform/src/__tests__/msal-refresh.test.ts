@@ -33,12 +33,17 @@ vi.mock("@azure/msal-browser", () => ({
   },
 }));
 
-import { getApiToken, initializeIdentity, signIn } from "../app/auth/msal";
+async function loadMsal() {
+  vi.resetModules();
+  return import("../app/auth/msal");
+}
 
 describe("MSAL silent-acquisition recovery", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     sessionStorage.clear();
+    vi.stubEnv("VITE_ENABLE_DUMMY_USERS", "false");
+    vi.stubEnv("VITE_ENABLE_LOCAL_AUTH", "false");
     vi.stubEnv("VITE_ENTRA_CLIENT_ID", "test-client");
     vi.stubEnv("VITE_ENTRA_AUTHORITY", "https://login.microsoftonline.com/test-tenant/v2.0");
     vi.stubEnv("VITE_ENTRA_API_SCOPE", "api://test-client/access_as_user");
@@ -46,6 +51,7 @@ describe("MSAL silent-acquisition recovery", () => {
   });
 
   it("returns the silent token when acquisition succeeds", async () => {
+    const { getApiToken } = await loadMsal();
     mocks.acquireTokenSilent.mockResolvedValue({ accessToken: "silent-token" });
     await expect(getApiToken()).resolves.toBe("silent-token");
     expect(mocks.acquireTokenRedirect).not.toHaveBeenCalled();
@@ -88,6 +94,7 @@ describe("MSAL silent-acquisition recovery", () => {
   });
 
   it("does not implicitly select among multiple cached accounts", async () => {
+    const { initializeIdentity, signIn } = await loadMsal();
     const accountA = { username: "a@test.com" } as never;
     const accountB = { username: "b@test.com" } as never;
     mocks.getActiveAccount.mockReturnValue(null);
@@ -104,11 +111,13 @@ describe("MSAL silent-acquisition recovery", () => {
     vi.stubEnv("VITE_ENTRA_CLIENT_ID", "");
     vi.stubEnv("VITE_ENTRA_AUTHORITY", "");
     vi.stubEnv("VITE_ENTRA_API_SCOPE", "");
+    const { initializeIdentity } = await loadMsal();
     await expect(initializeIdentity()).resolves.toBeUndefined();
     expect(mocks.initialize).not.toHaveBeenCalled();
   });
 
   it("restarts interactive sign-in when silent acquisition requires interaction", async () => {
+    const { getApiToken } = await loadMsal();
     const { InteractionRequiredAuthError } = await import("@azure/msal-browser");
     mocks.acquireTokenSilent.mockRejectedValue(
       new InteractionRequiredAuthError("interaction_required", "interaction required"),
@@ -118,6 +127,7 @@ describe("MSAL silent-acquisition recovery", () => {
   });
 
   it("rethrows non-interaction failures without redirecting", async () => {
+    const { getApiToken } = await loadMsal();
     mocks.acquireTokenSilent.mockRejectedValue(new Error("network down"));
     await expect(getApiToken()).rejects.toThrow("Identity provider operation failed");
     expect(mocks.acquireTokenRedirect).not.toHaveBeenCalled();

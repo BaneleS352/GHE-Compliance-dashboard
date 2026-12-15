@@ -83,7 +83,7 @@ internal static class SeedData
     [
         new(1, "Nomvula Dlamini", "nomvula@hb.co.za", "teamMember", "HB-204478", "Marketing", "Senior Brand Manager", 3, 1),
         new(2, "Thabo Mokoena", "thabo@hb.co.za", "teamMember", "HB-187234", "Sales", "Sales Executive", 4, 1),
-        new(3, "Sipho Nkosi", "sipho@hb.co.za", "approver", "HB-10001", "Marketing", "Line Manager", 4, 1),
+        new(3, "Sipho Nkosi", "sipho@hb.co.za", "teamMember", "HB-10001", "Marketing", "Line Manager", 4, 1),
         new(4, "Lindiwe Zulu", "lindiwe@hb.co.za", "approver", "HB-10002", "HR", "Head of HR", null, null),
         new(5, "System Admin", "admin@hb.co.za", "admin", "HB-00000", "IT", "System Administrator", null, null),
         new(6, "Pieter van der Berg", "pieter@hb.co.za", "teamMember", "HB-156902", "Finance", "Finance Analyst", 3, 1),

@@ -31,6 +31,8 @@ public sealed class DeclarationLifecycleTests : PostgresFixture
     private const long PeerId = 95205;
     private const long OtherOrgApproverId = 95206;
     private const long NoManagerId = 95207;
+    private const long ConfiguredHrId = 95208;
+    private const string ConfiguredHrCode = "LC-HR-AUTO";
 
     [OneTimeSetUp]
     public async Task SeedAsync()
@@ -50,7 +52,9 @@ public sealed class DeclarationLifecycleTests : PostgresFixture
                 (95204, 'Lifecycle Admin', 'lifecycle.admin@verify.test', 'admin', 'LC-4', 'Administrator', 95001, 95101, NULL, true, now()),
                 (95205, 'Lifecycle Peer', 'lifecycle.peer@verify.test', 'teamMember', 'LC-5', 'Analyst', 95001, 95101, 95202, true, now()),
                 (95206, 'Other Org Approver', 'lifecycle.other@verify.test', 'approver', 'LO2-1', 'Line Manager', 95002, NULL, NULL, true, now()),
-                (95207, 'Lifecycle No Manager', 'lifecycle.nomanager@verify.test', 'teamMember', 'LC-7', 'Analyst', 95001, 95101, NULL, true, now());
+                (95207, 'Lifecycle No Manager', 'lifecycle.nomanager@verify.test', 'teamMember', 'LC-7', 'Analyst', 95001, 95101, NULL, true, now()),
+                (95208, 'Configured HR Approver', 'lifecycle.configured.hr@verify.test', 'teamMember', 'LC-HR-AUTO', 'Head of HR', 95002, NULL, NULL, true, now()),
+                (95209, 'Duplicate HR Account', 'lifecycle.duplicate.hr@verify.test', 'teamMember', 'LC-HR-AUTO', 'Head of HR', 95002, NULL, NULL, false, now());
 
             INSERT INTO "SystemConfig" (id, "highValueThreshold", "mediumValueThreshold",
                 "slaEscalationDays", "maxDeclarationsPerCounterparty", "maximumValue",
@@ -89,6 +93,7 @@ public sealed class DeclarationLifecycleTests : PostgresFixture
             DELETE FROM "UploadedFile";
             UPDATE "User" SET name = 'Lifecycle Manager', email = 'lifecycle.manager@verify.test',
                 "teamMemberNumber" = 'LC-2', position = 'Line Manager' WHERE id = 95202;
+            UPDATE "User" SET "isActive" = false WHERE id = 95209;
             UPDATE "SystemConfig" SET "notificationTemplates" = '{}' WHERE id = 'default';
             """, connection);
         await command.ExecuteNonQueryAsync();
@@ -314,6 +319,53 @@ public sealed class DeclarationLifecycleTests : PostgresFixture
         Assert.That(afterDecline.NewStatus, Is.EqualTo("Declined"));
     }
 
+    [Test]
+    public async Task Configured_HR_team_member_is_assigned_and_can_approve_cross_organization()
+    {
+        var declaration = await CreateAsync(value: 1500);
+        var declarations = Declarations(ConfiguredHrCode);
+        await declarations.SubmitAsync(Declarer(), declaration, CancellationToken.None);
+
+        var managerDecision = await Workflows().ApproveAsync(
+            Manager(), new WorkflowService.ApproveRequest(declaration, "accept", null), CancellationToken.None);
+        Assert.That(managerDecision.NewStatus, Is.EqualTo("Pending"));
+
+        var configuredWorkflows = Workflows(ConfiguredHrCode);
+        var (items, total) = await configuredWorkflows.FetchActionableQueueAsync(
+            ConfiguredHr(), 100, 0, CancellationToken.None);
+        Assert.Multiple(() =>
+        {
+            Assert.That(total, Is.EqualTo(1));
+            Assert.That(items.Select(item => item.Declaration.Id), Does.Contain(declaration));
+        });
+
+        var decision = await configuredWorkflows.ApproveAsync(
+            ConfiguredHr(), new WorkflowService.ApproveRequest(declaration, "accept", null), CancellationToken.None);
+        Assert.That(decision.NewStatus, Is.EqualTo("Approved"));
+        Assert.That(await ScalarAsync("SELECT role FROM \"User\" WHERE id = 95208"), Is.EqualTo("teamMember"));
+    }
+
+    [Test]
+    public async Task Configured_HR_missing_account_fails_submission_closed()
+    {
+        var declaration = await CreateAsync(value: 1500);
+        var error = Assert.ThrowsAsync<DomainException>(() =>
+            Declarations("NO-SUCH-HR-CODE").SubmitAsync(Declarer(), declaration, CancellationToken.None));
+
+        Assert.That(error!.ErrorCode, Is.EqualTo("hr_approver_unavailable"));
+    }
+
+    [Test]
+    public async Task Configured_HR_duplicate_active_accounts_fail_submission_closed()
+    {
+        await ExecuteAsync("UPDATE \"User\" SET \"isActive\" = true WHERE id = 95209");
+        var declaration = await CreateAsync(value: 1500);
+        var error = Assert.ThrowsAsync<DomainException>(() =>
+            Declarations(ConfiguredHrCode).SubmitAsync(Declarer(), declaration, CancellationToken.None));
+
+        Assert.That(error!.ErrorCode, Is.EqualTo("hr_approver_ambiguous"));
+    }
+
     // ---------- Admin status override ----------
 
     [Test]
@@ -409,15 +461,23 @@ public sealed class DeclarationLifecycleTests : PostgresFixture
 
     // ---------- Helpers ----------
 
-    private DeclarationService Declarations()
+    private DeclarationService Declarations(string? hrApproverEmployeeCode = null)
     {
         var dataSource = DataSource;
+        var configuration = TestConfiguration(hrApproverEmployeeCode);
         return new DeclarationService(
-            dataSource, new WorkflowService(dataSource),
+            dataSource, new WorkflowService(dataSource, configuration),
             new NotificationService(new EnvConfiguration()));
     }
 
-    private WorkflowService Workflows() => new(DataSource);
+    private WorkflowService Workflows(string? hrApproverEmployeeCode = null) =>
+        new(DataSource, TestConfiguration(hrApproverEmployeeCode));
+
+    private static IConfiguration TestConfiguration(string? hrApproverEmployeeCode) =>
+        new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            [Backend.Configuration.AppSettings.HrApproverEmployeeCode] = hrApproverEmployeeCode,
+        }).Build();
 
     private static CurrentUser User(long id, string role, string? department = "Marketing", string? position = null) => new()
     {
@@ -427,7 +487,7 @@ public sealed class DeclarationLifecycleTests : PostgresFixture
         Role = role,
         IsActive = true,
         IsAdmin = role == "admin",
-        OrganizationId = (id == OtherOrgApproverId ? OtherOrgId : OrgId)
+        OrganizationId = (id == OtherOrgApproverId || id == ConfiguredHrId ? OtherOrgId : OrgId)
             .ToString(System.Globalization.CultureInfo.InvariantCulture),
         Department = department,
         Position = position,
@@ -435,6 +495,11 @@ public sealed class DeclarationLifecycleTests : PostgresFixture
 
     private static CurrentUser Declarer() => User(DeclarerId, "teamMember");
     private static CurrentUser Manager() => User(ManagerId, "approver", position: "Line Manager");
+    private static CurrentUser ConfiguredHr() => User(ConfiguredHrId, "teamMember", "HR", "Head of HR") with
+    {
+        IsApprover = true,
+        TeamMemberNumber = ConfiguredHrCode,
+    };
     private static CurrentUser Admin() => User(AdminId, "admin");
 
     private static CreateDeclarationRequest Request(

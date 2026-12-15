@@ -12,7 +12,7 @@ test.describe("Report views – desktop", () => {
     const app = new AppPage(page);
     await app.login(USERS.admin.email);
     await app.sidebar("Reports");
-    const pageContract = { userName: USERS.admin.name, navigation: ["Dashboard", "Approval Queue", "Users", "Workflows", "Config", "Reports", "Approval Options"], landmarks: ["Operational Management Reports"] };
+    const pageContract = { userName: USERS.admin.name, navigation: ["Dashboard", "Users", "Workflows", "Config", "Reports", "Approval Options"], landmarks: ["Operational Management Reports"] };
     await app.assertWholePage(pageContract);
     await expect(page.getByRole("heading", { name: "Operational Management Reports", exact: true })).toBeVisible();
 
@@ -31,7 +31,7 @@ test.describe("Report views – desktop", () => {
     const app = new AppPage(page);
     await app.login(USERS.admin.email);
     await app.sidebar("Reports");
-    const pageContract = { userName: USERS.admin.name, navigation: ["Dashboard", "Approval Queue", "Users", "Workflows", "Config", "Reports", "Approval Options"], landmarks: ["Operational Management Reports"] };
+    const pageContract = { userName: USERS.admin.name, navigation: ["Dashboard", "Users", "Workflows", "Config", "Reports", "Approval Options"], landmarks: ["Operational Management Reports"] };
     await app.assertWholePage(pageContract);
 
     await page.getByLabel("Start Date", { exact: true }).fill("2099-01-01");
@@ -46,7 +46,7 @@ test.describe("Report views – desktop", () => {
     const app = new AppPage(page);
     await app.login(USERS.admin.email);
     await app.sidebar("Reports");
-    const pageContract = { userName: USERS.admin.name, navigation: ["Dashboard", "Approval Queue", "Users", "Workflows", "Config", "Reports", "Approval Options"], landmarks: ["Operational Management Reports"] };
+    const pageContract = { userName: USERS.admin.name, navigation: ["Dashboard", "Users", "Workflows", "Config", "Reports", "Approval Options"], landmarks: ["Operational Management Reports"] };
     await app.assertWholePage(pageContract);
 
     await page.getByLabel("Start Date", { exact: true }).fill("2099-01-02");

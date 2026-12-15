@@ -1,7 +1,7 @@
 # Test Coverage Completion Goal
 
-**Status:** Active — all 77 browser tests pass with whole-page coverage; external CI and acceptance evidence remains pending
-**Last updated:** 2026-12-14
+**Status:** Active — unit, build, typecheck, and static browser-coverage gates pass; PostgreSQL integration and Playwright runtime verification remain pending
+**Last updated:** 2026-12-15
 **Scope:** Browser, frontend unit, backend API/PostgreSQL/Azurite, CI, staging, deployment, accessibility, and operational acceptance.
 
 ## Purpose
@@ -17,6 +17,47 @@ This is the authoritative coverage backlog. The
 implementation evidence and links here for remaining coverage work.
 
 ## Current State
+
+### 2026-12-15 — Effective approver and view-mode regression coverage
+
+Implemented coverage for the dynamic capability rules added to the app:
+
+- PostgreSQL identity lookup checks that Salary Managers and the configured HR
+  employee code receive effective approver access while their stored role
+  remains `teamMember`; unrelated and inactive identities do not gain access.
+- Workflow lifecycle checks cover configured HR assignment, cross-organization
+  queue visibility and approval only for the assigned HR step, and fail-closed
+  submission when the HR account is missing or ambiguously duplicated.
+- Unit/API contracts cover the `isApprover` response field and ensure a user
+  with effective approver access retains team-member capability.
+- Frontend unit and Playwright coverage check effective-approver navigation
+  and keep Admin and Normal view navigation/page switching together.
+- E2E admin navigation expectations were updated to exclude Approval Queue;
+  the fixture Salary Manager remains stored as `teamMember` to exercise the
+  automatic relationship-based capability.
+
+Verification on 2026-12-15:
+
+- .NET test assembly build passed with zero warnings and errors.
+- Backend unit tests passed **147/147**.
+- Frontend Vitest passed **328/328**; frontend typecheck passed.
+- Frontend quality and whole-page coverage gates passed; the browser inventory
+  now discovers **79 tests** and checked **235 test interactions** plus **34
+  shared-helper interactions**.
+- `git diff --check` passed.
+
+The unit run exposed and fixed a missing `HR_APPROVER_EMPLOYEE_CODE` entry in
+`contracts/settings.json` and the uncommented deployment example. It also
+exposed stale viewer assertions and MSAL test dependence on `.env.local`; the
+tests now match the intended behavior and load the MSAL adapter after stubbing
+its environment.
+
+PostgreSQL integration tests were not run because `TEST_DATABASE_URL` is not
+configured. Playwright was not run: the prior browser-test attempt was
+explicitly skipped, and its dedicated database, Azurite, and SMTP certificate
+setup is not currently configured. Run the integration and browser gates with
+the isolated services in the verification commands below before treating this
+coverage phase as complete.
 
 ### Latest recorded baseline
 

@@ -120,7 +120,7 @@ test.describe("Phase 2 desktop journey breadth", () => {
       await page.reload({ waitUntil: "domcontentloaded" });
       await app.assertWholePage({
         userName: USERS.admin.name,
-        navigation: ["Dashboard", "Approval Queue", "Users", "Workflows", "Config", "Reports", "Approval Options"],
+        navigation: ["Dashboard", "Users", "Workflows", "Config", "Reports", "Approval Options"],
         landmarks: ["Admin Dashboard"],
       });
       await app.sidebar("Config");
@@ -535,11 +535,11 @@ test.describe("Phase 2 desktop journey breadth", () => {
     try {
       await login(page, USERS.admin.email);
       await expect(page.getByText("Loading dashboard…", { exact: true })).toBeVisible();
-      await assertWholePage(page, { userName: USERS.admin.name, navigation: ["Dashboard", "Approval Queue", "Users", "Workflows", "Config", "Reports", "Approval Options"], landmarks: ["Loading dashboard…"] });
+      await assertWholePage(page, { userName: USERS.admin.name, navigation: ["Dashboard", "Users", "Workflows", "Config", "Reports", "Approval Options"], landmarks: ["Loading dashboard…"] });
       await expect(page.getByRole("heading", { name: "Admin Dashboard", exact: true })).toHaveCount(0);
       release();
       await expect(page.getByRole("heading", { name: "Admin Dashboard", exact: true })).toBeVisible();
-      await assertWholePage(page, { userName: USERS.admin.name, navigation: ["Dashboard", "Approval Queue", "Users", "Workflows", "Config", "Reports", "Approval Options"], landmarks: ["Admin Dashboard"] });
+      await assertWholePage(page, { userName: USERS.admin.name, navigation: ["Dashboard", "Users", "Workflows", "Config", "Reports", "Approval Options"], landmarks: ["Admin Dashboard"] });
       await expect(page.getByText("Total Users", { exact: false }).first()).toBeVisible();
     } finally {
       release();

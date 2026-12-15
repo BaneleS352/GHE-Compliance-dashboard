@@ -44,7 +44,7 @@ public sealed class ResponseContractTests
         var me = new AuthMeResponse(
             1, "Nomvula Dlamini", "nomvula@hb.co.za", "teamMember", true,
             "HB-204478", "Marketing", "Senior Brand Manager", "Sipho Nkosi", 3, 1,
-            "HOLLYWOODBETS", "Active", "Permanent", null, null, false, false, false, false);
+            "HOLLYWOODBETS", "Active", "Permanent", null, null, false, false, false, true);
 
         using var document = JsonDocument.Parse(JsonSerializer.Serialize(me, Web));
         var keys = document.RootElement.EnumerateObject().Select(property => property.Name).ToList();
@@ -61,6 +61,7 @@ public sealed class ResponseContractTests
             Assert.That(document.RootElement.GetProperty("managerId").ValueKind, Is.EqualTo(JsonValueKind.Number));
             Assert.That(document.RootElement.GetProperty("organizationId").ValueKind, Is.EqualTo(JsonValueKind.Number));
             Assert.That(document.RootElement.GetProperty("lineManager").GetString(), Is.EqualTo("Sipho Nkosi"));
+            Assert.That(document.RootElement.GetProperty("isApprover").GetBoolean(), Is.True);
         });
     }
 

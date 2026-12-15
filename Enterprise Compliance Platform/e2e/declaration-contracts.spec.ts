@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
-import { USERS, AppPage, NewDeclarationPage, uniqueFixture } from "./common-helpers";
+import { USERS, AppPage, NewDeclarationPage, apiGet, uniqueFixture } from "./common-helpers";
 
 test.beforeEach(async ({ context }) => {
   await context.addInitScript(() => {
@@ -69,8 +69,8 @@ test.describe("Declaration contracts", () => {
       },
       {
         user: USERS.admin,
-        links: ["Dashboard", "Approval Queue", "Users", "Workflows", "Config", "Reports", "Approval Options"],
-        hidden: ["New Declaration", "My Declarations", "All Declarations"],
+        links: ["Dashboard", "Users", "Workflows", "Config", "Reports", "Approval Options"],
+        hidden: ["New Declaration", "My Declarations", "All Declarations", "Approval Queue"],
         status: 200,
       },
     ];
@@ -215,6 +215,29 @@ test.describe("Declaration contracts", () => {
     await app.assertWholePage({ userName: USERS.nomvula.name, navigation: ["New Declaration", "My Declarations"], landmarks: ["Approval Workflow"] });
     await expect(page.getByRole("heading", { name: "Approval Workflow" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Submit Decision", exact: true })).toHaveCount(0);
+  });
+});
+
+test.describe("automatic Salary Manager approver access", () => {
+  test("HIS-linked Salary Manager keeps the stored team-member role and gets approver navigation", async ({ page }) => {
+    const app = new AppPage(page);
+    await app.login(USERS.sipho.email);
+
+    const profile = await apiGet<{ role: string; isApprover: boolean }>(page, "/api/auth/me");
+    expect(profile).toMatchObject({ role: "teamMember", isApprover: true });
+    await expect(page.getByText("Approver", { exact: true })).toBeVisible();
+    await app.assertWholePage({
+      userName: USERS.sipho.name,
+      navigation: ["Dashboard", "New Declaration", "Approval Queue", "All Declarations", "Reports"],
+      landmarks: ["Dashboard"],
+    });
+
+    await app.sidebar("New Declaration");
+    await app.assertWholePage({
+      userName: USERS.sipho.name,
+      navigation: ["Dashboard", "New Declaration", "Approval Queue", "All Declarations", "Reports"],
+      landmarks: ["New Declaration"],
+    });
   });
 });
 

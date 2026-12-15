@@ -220,7 +220,7 @@ test.describe("Admin — User Management", () => {
 
     await app.login(USERS.admin.email);
     await app.sidebar("Users");
-    const adminContract = { userName: USERS.admin.name, navigation: ["Dashboard", "Approval Queue", "Users", "Workflows", "Config", "Reports", "Approval Options"], landmarks: ["User Management"] };
+    const adminContract = { userName: USERS.admin.name, navigation: ["Dashboard", "Users", "Workflows", "Config", "Reports", "Approval Options"], landmarks: ["User Management"] };
     await app.assertWholePage(adminContract);
 
     const ts = Date.now();
@@ -248,7 +248,7 @@ test.describe("Admin — User Management", () => {
 
     await app.login(USERS.admin.email);
     await app.sidebar("Dashboard");
-    await app.assertWholePage({ userName: USERS.admin.name, navigation: ["Dashboard", "Approval Queue", "Users", "Workflows", "Config", "Reports", "Approval Options"], landmarks: ["Dashboard"] });
+    await app.assertWholePage({ userName: USERS.admin.name, navigation: ["Dashboard", "Users", "Workflows", "Config", "Reports", "Approval Options"], landmarks: ["Dashboard"] });
 
     await app.assertVisible('aside nav button:has-text("Dashboard")');
     await app.assertVisible('aside nav button:has-text("Users")');
@@ -276,7 +276,7 @@ test.describe("Reports", () => {
 
     await app.login(USERS.admin.email);
     await app.sidebar("Reports");
-    const adminContract = { userName: USERS.admin.name, navigation: ["Dashboard", "Approval Queue", "Users", "Workflows", "Config", "Reports", "Approval Options"], landmarks: ["Reports"] };
+    const adminContract = { userName: USERS.admin.name, navigation: ["Dashboard", "Users", "Workflows", "Config", "Reports", "Approval Options"], landmarks: ["Reports"] };
     await app.assertWholePage(adminContract);
 
     await app.assertVisible("h1:has-text(\"Reports\")", 5000);
@@ -296,7 +296,7 @@ test.describe("Reports", () => {
 
     await app.login(USERS.admin.email);
     await app.sidebar("Reports");
-    const adminContract = { userName: USERS.admin.name, navigation: ["Dashboard", "Approval Queue", "Users", "Workflows", "Config", "Reports", "Approval Options"], landmarks: ["Reports"] };
+    const adminContract = { userName: USERS.admin.name, navigation: ["Dashboard", "Users", "Workflows", "Config", "Reports", "Approval Options"], landmarks: ["Reports"] };
     await app.assertWholePage(adminContract);
     await expect(page.getByRole("row").filter({ hasText: USERS.nomvula.name })).toBeVisible();
 
@@ -330,12 +330,31 @@ test.describe("Reports", () => {
 });
 
 test.describe("Dashboard — Admin", () => {
+  test("Admin view and Normal view switch page and navigation together", async ({ page }) => {
+    const app = new AppPage(page);
+    await app.login(USERS.admin.email);
+
+    const adminNavigation = ["Dashboard", "Users", "Workflows", "Config", "Reports", "Approval Options"];
+    const memberNavigation = ["New Declaration", "My Declarations"];
+    await app.assertWholePage({ userName: USERS.admin.name, navigation: adminNavigation, landmarks: ["Dashboard"] });
+    await expect(page.getByRole("button", { name: "Switch to normal view" })).toBeVisible();
+
+    await page.getByRole("button", { name: "Switch to normal view" }).click();
+    await app.assertWholePage({ userName: USERS.admin.name, navigation: memberNavigation, landmarks: ["New Declaration"] });
+    await expect(page.getByText("Team Member", { exact: true })).toBeVisible();
+
+    await page.getByRole("button", { name: "Switch to admin view" }).click();
+    await app.assertWholePage({ userName: USERS.admin.name, navigation: adminNavigation, landmarks: ["Admin Dashboard"] });
+    await expect(page.getByRole("button", { name: "Approval Queue", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "New Declaration", exact: true })).toHaveCount(0);
+  });
+
   test("Admin visits Dashboard page", async ({ page }) => {
     const app = new AppPage(page);
 
     await app.login(USERS.admin.email);
     await app.sidebar("Dashboard");
-    await app.assertWholePage({ userName: USERS.admin.name, navigation: ["Dashboard", "Approval Queue", "Users", "Workflows", "Config", "Reports", "Approval Options"], landmarks: ["Dashboard"] });
+    await app.assertWholePage({ userName: USERS.admin.name, navigation: ["Dashboard", "Users", "Workflows", "Config", "Reports", "Approval Options"], landmarks: ["Dashboard"] });
 
     await app.assertVisible("h1:has-text(\"Admin\"), h1:has-text(\"Dashboard\")");
   });

@@ -144,6 +144,7 @@ describe("NewDeclarationScreen", () => {
       managerId: undefined,
     };
     render(<NewDeclarationScreen onSubmitSuccess={vi.fn()} onDraftSaved={vi.fn()} />);
+    await screen.findByDisplayValue("Hollywoodbets Group");
     expect(await screen.findByRole("alert")).toHaveTextContent(/missing employee code, position, approving manager/i);
     expect(screen.getByRole("alert")).toHaveTextContent(/contact your administrator/i);
   });
@@ -153,6 +154,7 @@ describe("NewDeclarationScreen", () => {
   it("shows validation errors when submitting empty form", async () => {
     render(<NewDeclarationScreen onSubmitSuccess={vi.fn()} onDraftSaved={vi.fn()} />);
     await waitFor(() => expect(screen.getByText(/New Declaration/i)).toBeInTheDocument());
+    await screen.findByDisplayValue("Hollywoodbets Group");
 
     const submitBtn = screen.getByRole("button", { name: /Submit Declaration/i });
     fireEvent.click(submitBtn);

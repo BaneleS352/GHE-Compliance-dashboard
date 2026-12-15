@@ -56,6 +56,21 @@ describe("navigation", () => {
     expect(labelsFor("teamMember")).not.toContain("Approval Queue");
   });
 
+  it("gives an effective team-member approver normal approver navigation", () => {
+    const salaryManager = { ...userFor("teamMember"), isApprover: true };
+    expect(salaryManager.role).toBe("teamMember");
+    expect(navigationLinksFor(salaryManager.role, salaryManager).map((link) => link.label)).toEqual([
+      "Dashboard", "New Declaration", "Approval Queue", "All Declarations", "Reports",
+    ]);
+    expect(canAccessScreen(salaryManager, "approval-queue")).toBe(true);
+  });
+
+  it("keeps Admin view separate from normal approval navigation", () => {
+    const admin = userFor("admin");
+    expect(navigationLinksFor("admin", admin).map((link) => link.label)).not.toContain("Approval Queue");
+    expect(navigationLinksFor("admin", admin).map((link) => link.label)).not.toContain("New Declaration");
+  });
+
   it("sends a denied navigation to the user's own landing screen", () => {
     expect(deniedNavigationTarget(userFor("admin"))).toBe("admin-dashboard");
     expect(deniedNavigationTarget(userFor("approver"))).toBe("approver-dashboard");

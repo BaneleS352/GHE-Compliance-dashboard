@@ -44,7 +44,7 @@ const declaration: Declaration = {
 };
 
 describe("Declaration change history", () => {
-  it("shows the actor, action, fields, and recorded values", async () => {
+  it("shows the actor, action, and changed fields while keeping recorded values out of the viewer", async () => {
     vi.mocked(fetchPublicConfig).mockResolvedValue({ highValueThreshold: 1000, mediumValueThreshold: 1000, slaEscalationDays: 3, maximumValue: 1000000 });
     vi.mocked(fetchDeclarationAudit).mockResolvedValue([{
       id: 1,
@@ -63,7 +63,8 @@ describe("Declaration change history", () => {
     expect(fetchDeclarationAudit).toHaveBeenCalledWith(declaration.id);
     expect(screen.getByText("By Nomvula")).toBeInTheDocument();
     expect(screen.getByText("Changed: value")).toBeInTheDocument();
-    expect(screen.getByText("View recorded values")).toBeInTheDocument();
+    expect(screen.queryByText(/View recorded values/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/oldValues|newValues/)).not.toBeInTheDocument();
   });
 
   it("shows a safe error state when history cannot be loaded", async () => {

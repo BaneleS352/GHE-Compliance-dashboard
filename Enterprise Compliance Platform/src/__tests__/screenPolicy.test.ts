@@ -13,5 +13,6 @@ describe("screen policy", () => {
     expect(landingScreenForUser({ ...base, role: "admin" })).toBe("admin-dashboard");
     expect(landingScreenForUser({ ...base, role: "approver" })).toBe("approver-dashboard");
     expect(landingScreenForUser({ ...base, role: "teamMember" })).toBe("new-declaration");
+    expect(landingScreenForUser({ ...base, role: "teamMember", isApprover: true })).toBe("approver-dashboard");
   });
 });

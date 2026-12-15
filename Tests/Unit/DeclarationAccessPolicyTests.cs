@@ -67,4 +67,16 @@ public sealed class DeclarationAccessPolicyTests
         Assert.That(UserAccessPolicy.IsApprover(User("approver", null)), Is.True);
         Assert.That(UserAccessPolicy.IsTeamMember(User("teamMember", null)), Is.True);
     }
+
+    [Test]
+    public void Effective_approver_keeps_team_member_capabilities()
+    {
+        var user = User("teamMember", 1) with { IsApprover = true };
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(UserAccessPolicy.IsApprover(user), Is.True);
+            Assert.That(UserAccessPolicy.IsTeamMember(user), Is.True);
+        });
+    }
 }
