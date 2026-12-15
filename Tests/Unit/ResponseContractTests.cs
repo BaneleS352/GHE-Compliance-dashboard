@@ -44,7 +44,7 @@ public sealed class ResponseContractTests
         var me = new AuthMeResponse(
             1, "Nomvula Dlamini", "nomvula@hb.co.za", "teamMember", true,
             "HB-204478", "Marketing", "Senior Brand Manager", "Sipho Nkosi", 3, 1,
-            "HOLLYWOODBETS", "Active", "Permanent", null, null, false, false);
+            "HOLLYWOODBETS", "Active", "Permanent", null, null, false, false, false, false);
 
         using var document = JsonDocument.Parse(JsonSerializer.Serialize(me, Web));
         var keys = document.RootElement.EnumerateObject().Select(property => property.Name).ToList();
@@ -55,7 +55,7 @@ public sealed class ResponseContractTests
                 "id", "name", "email", "role", "isActive", "teamMemberNumber", "department",
                 "position", "lineManager", "managerId", "organizationId", "staffBranchCode",
                 "employmentStatus", "employmentType", "staffProfileSyncedAt",
-                "staffTerminationDate", "localAuthEnabled", "passwordEnrollmentRequired",
+                "staffTerminationDate", "localAuthEnabled", "passwordEnrollmentRequired", "isAdmin", "isApprover",
             }));
             Assert.That(document.RootElement.GetProperty("id").ValueKind, Is.EqualTo(JsonValueKind.Number));
             Assert.That(document.RootElement.GetProperty("managerId").ValueKind, Is.EqualTo(JsonValueKind.Number));

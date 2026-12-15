@@ -11,15 +11,15 @@ import { notifyError } from "@/app/components/notify";
 export function DeclarationDetailView({
   data,
   hideDocuments,
+  hideHistory,
 }: {
   data: Declaration;
   hideDocuments?: boolean;
+  hideHistory?: boolean;
 }) {
   const d = data;
   const [config, setConfig] = useState({ highValueThreshold: DEFAULT_HIGH_VALUE_THRESHOLD });
   const [configWarning, setConfigWarning] = useState<string | null>(null);
-  const [auditEvents, setAuditEvents] = useState<DeclarationAuditEvent[]>([]);
-  const [auditState, setAuditState] = useState<"loading" | "loaded" | "error" | "unavailable">("unavailable");
 
   useEffect(() => {
     fetchPublicConfig()
@@ -28,25 +28,6 @@ export function DeclarationDetailView({
       // falling back to built-in defaults.
       .catch(() => setConfigWarning("System thresholds could not be loaded — default values are shown."));
   }, []);
-
-  useEffect(() => {
-    if (!d.id) {
-      setAuditState("unavailable");
-      return;
-    }
-    let active = true;
-    setAuditState("loading");
-    fetchDeclarationAudit(d.id)
-      .then((events) => {
-        if (!active) return;
-        setAuditEvents(events);
-        setAuditState("loaded");
-      })
-      .catch(() => {
-        if (active) setAuditState("error");
-      });
-    return () => { active = false; };
-  }, [d.id]);
 
   const safe = (v: unknown) => (v != null ? String(v) : "—");
 
@@ -125,16 +106,34 @@ export function DeclarationDetailView({
     </Card>
     </div>
 
-    {d.id && <DeclarationHistory events={auditEvents} state={auditState} />}
+    {!hideHistory && d.id && <DeclarationHistory declarationId={d.id} />}
     {!hideDocuments && <SupportingDocuments data={data} />}
     </div>
   );
 }
 
-function DeclarationHistory({ events, state }: { events: DeclarationAuditEvent[]; state: "loading" | "loaded" | "error" | "unavailable" }) {
+export function DeclarationHistory({ declarationId }: { declarationId: string }) {
+  const [events, setEvents] = useState<DeclarationAuditEvent[]>([]);
+  const [state, setState] = useState<"loading" | "loaded" | "error">("loading");
+
+  useEffect(() => {
+    let active = true;
+    setState("loading");
+    fetchDeclarationAudit(declarationId)
+      .then((result) => {
+        if (!active) return;
+        setEvents(result);
+        setState("loaded");
+      })
+      .catch(() => {
+        if (active) setState("error");
+      });
+    return () => { active = false; };
+  }, [declarationId]);
+
   return (
     <div className="detail-panel-shell">
-      <Card className="detail-panel-card p-6 rounded-2xl bg-white border border-white/40">
+      <Card className="detail-panel-card flex max-h-[32rem] flex-col overflow-hidden rounded-2xl border border-white/40 bg-white p-6">
         <div className="relative z-10">
           <h3 className="mb-5 inline-flex items-center gap-2 rounded-full border border-purple-200/70 bg-purple-50 px-4 py-1.5 text-sm font-extrabold uppercase tracking-[0.2em] text-purple-900 shadow-sm">
             <History size={15} aria-hidden="true" /> Change History
@@ -146,7 +145,7 @@ function DeclarationHistory({ events, state }: { events: DeclarationAuditEvent[]
           ) : events.length === 0 ? (
             <p className="text-sm text-slate-500">No recorded changes are available for this declaration.</p>
           ) : (
-            <ol className="space-y-3">
+            <ol className="max-h-[24rem] space-y-3 overflow-y-auto pr-2">
               {events.map((event) => (
                 <li key={event.id} className="rounded-xl border border-slate-200 bg-white p-4">
                   <div className="flex flex-col gap-1 sm:flex-row sm:items-start sm:justify-between">
@@ -155,15 +154,6 @@ function DeclarationHistory({ events, state }: { events: DeclarationAuditEvent[]
                   </div>
                   <p className="mt-1 text-xs text-slate-600">By {event.actorName || "System"}</p>
                   {event.changedFields.length > 0 && <p className="mt-2 text-xs text-slate-600">Changed: {event.changedFields.join(", ")}</p>}
-                  {(event.oldValues || event.newValues) && (
-                    <details className="mt-2 text-xs text-slate-600">
-                      <summary className="cursor-pointer font-semibold text-purple-800">View recorded values</summary>
-                      <div className="mt-2 grid gap-2 sm:grid-cols-2">
-                        {event.oldValues && <ValueSnapshot label="Previous values" value={event.oldValues} />}
-                        {event.newValues && <ValueSnapshot label="Updated values" value={event.newValues} />}
-                      </div>
-                    </details>
-                  )}
                 </li>
               ))}
             </ol>
@@ -172,10 +162,6 @@ function DeclarationHistory({ events, state }: { events: DeclarationAuditEvent[]
       </Card>
     </div>
   );
-}
-
-function ValueSnapshot({ label, value }: { label: string; value: Record<string, unknown> }) {
-  return <div><p className="font-semibold">{label}</p><pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-slate-50 p-2">{JSON.stringify(value, null, 2)}</pre></div>;
 }
 
 function auditActionLabel(action: string): string {

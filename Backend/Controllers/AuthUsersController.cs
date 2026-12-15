@@ -51,7 +51,12 @@ public sealed class AuthController(
             await staffSync.SyncAsync(user.Id, objectId, graphToken, cancellationToken);
         }
 
-        var profile = await LoadProfileAsync(user.Id, cancellationToken);
+        // Staff sync can update the HIS employee code that grants configured
+        // admin capability. Re-resolve the local account after sync so a
+        // grant or removal takes effect on this sign-in.
+        user = await currentUser.RequireUserAsync(cancellationToken);
+
+        var profile = await LoadProfileAsync(user, cancellationToken);
         if (profile is null)
         {
             throw DomainException.NotFound("user_not_found");
@@ -60,7 +65,7 @@ public sealed class AuthController(
         return Ok(profile);
     }
 
-    private async Task<AuthMeResponse?> LoadProfileAsync(long userId, CancellationToken cancellationToken)
+    private async Task<AuthMeResponse?> LoadProfileAsync(CurrentUser user, CancellationToken cancellationToken)
     {
         // Field names follow the Node /me contract: the frontend User type
         // reads managerId, employmentStatus, and employmentType.
@@ -78,7 +83,7 @@ public sealed class AuthController(
             WHERE u.id = $1
             """;
         await using var command = new NpgsqlCommand(sql, await dataSource.OpenConnectionAsync(cancellationToken));
-        command.Parameters.AddWithValue(userId);
+        command.Parameters.AddWithValue(user.Id);
         await using var _conn = command.Connection;
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         if (!await reader.ReadAsync(cancellationToken))
@@ -104,7 +109,9 @@ public sealed class AuthController(
             Db.GetNullableDateTime(reader, 14),
             Db.GetNullableDateTime(reader, 15),
             reader.GetBoolean(16),
-            reader.GetBoolean(17));
+            reader.GetBoolean(17),
+            user.IsAdmin || UserAccessPolicy.IsAdmin(user),
+            UserAccessPolicy.IsApprover(user));
     }
 }
 
@@ -141,7 +148,9 @@ public sealed class UsersController(
             SELECT u.id, u.name, u.email, u.position, d.name, u."organizationId"
             FROM "User" u
             LEFT JOIN "Department" d ON d.id = u."departmentId"
-            WHERE u.role IN ('admin', 'approver')
+            WHERE (u.role IN ('admin', 'approver') OR EXISTS (
+                    SELECT 1 FROM "User" reports
+                    WHERE reports."managerId" = u.id AND reports."isActive" = true))
               AND ($1::bigint IS NULL OR u."organizationId" = $1 OR u."organizationId" IS NULL)
             ORDER BY u.name ASC
             """;

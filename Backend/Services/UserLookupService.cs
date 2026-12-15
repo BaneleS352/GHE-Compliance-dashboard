@@ -12,7 +12,10 @@ public sealed class UserLookupService : IUserLookup
                u."organizationId", u."managerId",
                u."localAuthEnabled", u."passwordEnrollmentRequired",
                d.name AS departmentName, m.name AS managerName,
-               u."teamMemberNumber"
+               u."teamMemberNumber",
+               EXISTS (
+                   SELECT 1 FROM "User" reports
+                   WHERE reports."managerId" = u.id AND reports."isActive" = true)
         FROM "User" u
         LEFT JOIN "Department" d ON d.id = u."departmentId"
         LEFT JOIN "User" m ON m.id = u."managerId"
@@ -20,10 +23,17 @@ public sealed class UserLookupService : IUserLookup
 
     private readonly NpgsqlDataSource _dataSource;
     private readonly string _expectedIssuer;
+    private readonly HashSet<string> _adminEmployeeCodes;
+    private readonly string? _hrApproverEmployeeCode;
 
     public UserLookupService(NpgsqlDataSource dataSource, IConfiguration configuration)
     {
         _dataSource = dataSource;
+        _adminEmployeeCodes = configuration[AppSettings.AdminEmployeeCodes]?
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(code => code.Length > 0)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase) ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        _hrApproverEmployeeCode = configuration[AppSettings.HrApproverEmployeeCode]?.Trim();
         // Local permissions bind to the persisted issuer AND subject; email
         // and role claims are never the authority (plan §Stage 1 item 5).
         // Empty-string env values fall back like unset ones (Node || parity).
@@ -61,7 +71,7 @@ public sealed class UserLookupService : IUserLookup
         return await ReadUserAsync(cmd, cancellationToken);
     }
 
-    private static async Task<CurrentUser?> ReadUserAsync(
+    private async Task<CurrentUser?> ReadUserAsync(
         NpgsqlCommand cmd, CancellationToken cancellationToken)
     {
         await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
@@ -70,14 +80,26 @@ public sealed class UserLookupService : IUserLookup
             return null;
         }
 
+        var role = reader.GetString(3);
+        var isActive = reader.GetBoolean(4);
+        var teamMemberNumber = reader.GetString(11).Trim();
+
         return new CurrentUser
         {
             Id = reader.GetInt64(0),
             Name = reader.GetString(1),
             Email = reader.GetString(2),
-            Role = reader.GetString(3),
-            IsActive = reader.GetBoolean(4),
-            IsAdmin = reader.GetBoolean(4) && reader.GetString(3) == UserAccessPolicy.AdminRole,
+            Role = role,
+            IsActive = isActive,
+            IsAdmin = isActive &&
+                (role == UserAccessPolicy.AdminRole ||
+                 (_adminEmployeeCodes.Count > 0 &&
+                  _adminEmployeeCodes.Contains(teamMemberNumber))),
+            IsApprover = isActive &&
+                (role == UserAccessPolicy.ApproverRole ||
+                 reader.GetBoolean(12) ||
+                 (!string.IsNullOrWhiteSpace(_hrApproverEmployeeCode) &&
+                  string.Equals(teamMemberNumber, _hrApproverEmployeeCode, StringComparison.OrdinalIgnoreCase))),
             OrganizationId = Db.GetNullableInt64(reader, 5)?.ToString(System.Globalization.CultureInfo.InvariantCulture),
             ManagerId = Db.GetNullableInt64(reader, 6)?.ToString(System.Globalization.CultureInfo.InvariantCulture),
             LocalAuthEnabled = reader.GetBoolean(7),

@@ -8,6 +8,7 @@ public sealed record CurrentUser
     public string? Role { get; init; }
     public bool IsActive { get; init; }
     public bool IsAdmin { get; init; }
+    public bool IsApprover { get; init; }
     public string? OrganizationId { get; init; }
     public string? Department { get; init; }
     public string? Position { get; init; }

@@ -29,7 +29,7 @@ describe("navigation", () => {
       "Dashboard", "New Declaration", "Approval Queue", "All Declarations", "Reports",
     ]);
     expect(labelsFor("admin")).toEqual([
-      "Dashboard", "Approval Queue", "Users", "Workflows", "Config", "Reports", "Approval Options",
+      "Dashboard", "Users", "Workflows", "Config", "Reports", "Approval Options",
     ]);
   });
 
@@ -50,8 +50,9 @@ describe("navigation", () => {
     }
   });
 
-  it("exposes the approval queue to admins, who may decide workflow steps", () => {
-    expect(labelsFor("admin")).toContain("Approval Queue");
+  it("keeps the approval queue in the normal approver navigation", () => {
+    expect(labelsFor("approver")).toContain("Approval Queue");
+    expect(labelsFor("admin")).not.toContain("Approval Queue");
     expect(labelsFor("teamMember")).not.toContain("Approval Queue");
   });
 

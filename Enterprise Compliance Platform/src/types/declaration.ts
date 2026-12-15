@@ -44,6 +44,8 @@ export interface User {
   name: string;
   email: string;
   role: Role;
+  isAdmin?: boolean;
+  isApprover?: boolean;
   isActive?: boolean;
   teamMemberNumber: string;
   department: string;

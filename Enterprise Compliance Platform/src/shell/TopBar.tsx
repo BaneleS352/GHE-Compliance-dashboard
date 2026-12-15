@@ -1,4 +1,4 @@
-import { LogOut } from "lucide-react";
+import { ArrowLeftRight, LogOut } from "lucide-react";
 import { GRADIENT_PRIMARY } from "@/config/theme";
 import { Role } from "@/types/declaration";
 
@@ -6,10 +6,16 @@ export function TopBar({
   userName,
   role,
   onSignOut,
+  canUseAdminMode,
+  adminMode,
+  onToggleAdminMode,
 }: {
   userName: string;
   role: Role;
   onSignOut: () => void;
+  canUseAdminMode?: boolean;
+  adminMode?: boolean;
+  onToggleAdminMode?: () => void;
 }) {
   const initials = userName
     .split(" ")
@@ -46,6 +52,7 @@ export function TopBar({
 
       <div className="flex flex-shrink-0 items-center gap-2 sm:gap-4">
         <div className="hidden sm:block h-6 w-px bg-slate-200/80" />
+        {canUseAdminMode && onToggleAdminMode && <button type="button" onClick={onToggleAdminMode} className="inline-flex min-h-10 items-center gap-2 rounded-full border border-purple-200 bg-white/80 px-3 text-xs font-semibold text-purple-800 shadow-sm hover:bg-purple-50" aria-label={adminMode ? "Switch to normal view" : "Switch to admin view"} title={adminMode ? "Switch to normal view" : "Switch to admin view"}><ArrowLeftRight size={15} /><span className="hidden sm:inline">{adminMode ? "Normal view" : "Admin view"}</span></button>}
         <div className="group flex items-center gap-2 rounded-full border border-white/80 bg-white/60 py-1.5 pl-1.5 pr-1.5 shadow-sm transition-colors hover:bg-white md:gap-3 md:pr-4">
           <div
             className="w-8 h-8 rounded-full flex items-center justify-center text-white text-xs font-bold shadow-md group-hover:scale-105 transition-transform"
@@ -56,7 +63,7 @@ export function TopBar({
           <div className="hidden md:block">
             <p className="text-sm font-bold text-slate-800 leading-none">{userName}</p>
             <p className="text-[10px] font-semibold text-purple-600 mt-0.5 uppercase tracking-wider">
-              {role === "teamMember" ? "Team Member" : role === "admin" ? "Administrator" : "Approver"}
+              {adminMode ? "Administrator" : role === "teamMember" ? "Team Member" : role === "admin" ? "Administrator" : "Approver"}
             </p>
           </div>
         </div>

@@ -548,8 +548,7 @@ public sealed class StaffProfileSyncService(
                     name = $1, email = $2, "departmentId" = $3, position = $4, "organizationId" = $5,
                     "staffBranchCode" = $6,
                     "managerId" = CASE WHEN "organizationId" IS DISTINCT FROM $5 THEN NULL ELSE "managerId" END,
-                    "updatedAt" = now(),
-                    role = CASE WHEN role = 'admin' THEN role ELSE 'approver' END
+                    "updatedAt" = now()
                 WHERE id = $7
                 """, connection, transaction);
             update.Parameters.AddWithValue(name);
@@ -573,7 +572,7 @@ public sealed class StaffProfileSyncService(
                 INSERT INTO "User"
                     (name, email, role, "isActive", "teamMemberNumber", position,
                      "organizationId", "departmentId", "staffBranchCode", "updatedAt")
-                VALUES ($1, $2, 'approver', true, $3, $4, $5, $6, $7, now())
+                VALUES ($1, $2, 'teamMember', true, $3, $4, $5, $6, $7, now())
                 RETURNING id
                 """, connection, transaction);
             create.Parameters.AddWithValue(name);

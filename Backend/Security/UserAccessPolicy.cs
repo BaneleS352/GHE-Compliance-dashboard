@@ -145,10 +145,10 @@ public sealed class UserAccessPolicy
         };
 
     public static bool IsAdmin(CurrentUser user) =>
-        string.Equals(user.Role, AdminRole, StringComparison.Ordinal);
+        user.IsAdmin || string.Equals(user.Role, AdminRole, StringComparison.Ordinal);
 
     public static bool IsApprover(CurrentUser user) =>
-        string.Equals(user.Role, ApproverRole, StringComparison.Ordinal);
+        user.IsApprover || string.Equals(user.Role, ApproverRole, StringComparison.Ordinal);
 
     public static bool IsTeamMember(CurrentUser user) =>
         string.Equals(user.Role, TeamMemberRole, StringComparison.Ordinal);

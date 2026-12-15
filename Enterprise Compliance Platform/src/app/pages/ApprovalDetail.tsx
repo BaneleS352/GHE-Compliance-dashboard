@@ -2,7 +2,7 @@ import { useState, useEffect } from "react";
 import { ArrowLeft } from "lucide-react";
 import { Declaration } from "@/types/declaration";
 import { StatusBadge } from "@/app/components/StatusBadge";
-import { DeclarationDetailView, SupportingDocuments } from "@/app/components/DeclarationDetailView";
+import { DeclarationDetailView, DeclarationHistory, SupportingDocuments } from "@/app/components/DeclarationDetailView";
 import { WorkflowTimeline } from "@/app/components/WorkflowTimeline";
 import { useUser } from "@/app/auth/UserContext";
 import { useWorkflowApproval } from "@/app/hooks/useWorkflowApproval";
@@ -44,7 +44,7 @@ export function ApprovalDetail({ declaration, onBack, readOnly }: { declaration:
 
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-5">
         <div className="xl:col-span-3">
-          <DeclarationDetailView data={declaration} hideDocuments />
+          <DeclarationDetailView data={declaration} hideDocuments hideHistory />
         </div>
 
         <div className="xl:col-span-2 space-y-5">
@@ -63,8 +63,12 @@ export function ApprovalDetail({ declaration, onBack, readOnly }: { declaration:
           />
         </div>
 
-        <div className="xl:col-span-3">
+        <div className="xl:col-span-3 self-start">
           <SupportingDocuments data={declaration} />
+        </div>
+
+        <div className="xl:col-span-2 self-start">
+          <DeclarationHistory declarationId={declaration.id} />
         </div>
       </div>
     </div>

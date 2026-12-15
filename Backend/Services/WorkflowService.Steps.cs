@@ -174,7 +174,7 @@ public sealed partial class WorkflowService
                 """
                 SELECT id, name FROM "User"
                 WHERE lower(btrim("teamMemberNumber")) = lower($1)
-                  AND role = 'approver' AND "isActive" = true
+                  AND "isActive" = true
                 ORDER BY id LIMIT 2
                 """, connection, transaction);
             configuredHr.Parameters.AddWithValue(hrApproverEmployeeCode);
@@ -182,7 +182,7 @@ public sealed partial class WorkflowService
             if (!await reader.ReadAsync(cancellationToken))
             {
                 throw DomainException.Unavailable(
-                    "hr_approver_unavailable", "The configured HR approver is not an active approver account.");
+                    "hr_approver_unavailable", "The configured HR approver is not an active account.");
             }
 
             hrUserId = reader.GetInt64(0);

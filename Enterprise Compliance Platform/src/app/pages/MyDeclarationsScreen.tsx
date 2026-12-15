@@ -9,7 +9,7 @@ import { PageHeader } from "@/app/components/PageHeader";
 import { KpiCard, STATUS_KPI } from "@/app/components/KpiCard";
 import { StatusBadge } from "@/app/components/StatusBadge";
 import { TypeBadge } from "@/app/components/TypeBadge";
-import { DeclarationDetailView, SupportingDocuments } from "@/app/components/DeclarationDetailView";
+import { DeclarationDetailView, DeclarationHistory, SupportingDocuments } from "@/app/components/DeclarationDetailView";
 import { WorkflowTimeline } from "@/app/components/WorkflowTimeline";
 import { Table, Thead, Th, Tbody, Tr, Td, COL } from "@/app/components/table";
 import { PURPLE } from "@/config/theme";
@@ -219,7 +219,7 @@ export function MyDeclarationsScreen({ onEditDraft }: { onEditDraft?: (d: Declar
         </div>
         <div className="grid grid-cols-1 gap-5 xl:grid-cols-5">
           <div className="xl:col-span-3">
-            <DeclarationDetailView data={{ ...viewDecl, status: displayStatus }} hideDocuments />
+            <DeclarationDetailView data={{ ...viewDecl, status: displayStatus }} hideDocuments hideHistory />
           </div>
           <div className="xl:col-span-2 space-y-5">
             {submitError && (
@@ -238,8 +238,11 @@ export function MyDeclarationsScreen({ onEditDraft }: { onEditDraft?: (d: Declar
               submitDisabled={submitDisabled}
             />
           </div>
-          <div className="xl:col-span-3">
+          <div className="xl:col-span-3 self-start">
             <SupportingDocuments data={viewDecl} />
+          </div>
+          <div className="xl:col-span-2 self-start">
+            <DeclarationHistory declarationId={viewDecl.id} />
           </div>
         </div>
       </div>

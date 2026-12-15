@@ -9,6 +9,7 @@
     { "name": "OIDC_ALLOWED_CLIENT_IDS", "envExample": "OIDC_ALLOWED_CLIENT_IDS", "compose": "OIDC_ALLOWED_CLIENT_IDS" },
     { "name": "OIDC_REQUIRED_SCOPE", "envExample": "OIDC_REQUIRED_SCOPE", "compose": "OIDC_REQUIRED_SCOPE" },
     { "name": "LOCAL_AUTH_ENABLED", "envExample": "LOCAL_AUTH_ENABLED", "compose": "LOCAL_AUTH_ENABLED" },
+    { "name": "ADMIN_EMPLOYEE_CODES", "envExample": "ADMIN_EMPLOYEE_CODES", "compose": "ADMIN_EMPLOYEE_CODES" },
     { "name": "HIS_BASE_URL", "envExample": "STAFF_API_ENDPOINT", "compose": "STAFF_API_ENDPOINT" },
     { "name": "HIS_ALLOWED_HOSTS", "envExample": "STAFF_API_ALLOWED_HOSTS", "compose": "STAFF_API_ALLOWED_HOSTS" },
     { "name": "HIS_TOKEN", "envExample": "AUTH_TOKEN", "compose": "AUTH_TOKEN" },

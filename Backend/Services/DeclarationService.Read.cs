@@ -235,7 +235,7 @@ public sealed partial class DeclarationService
         CurrentUser caller, DeclarationRow row, string snapshotDepartment,
         bool assignedConfiguredHrApprover = false)
     {
-        if (UserAccessPolicy.IsTeamMember(caller) &&
+        if (UserAccessPolicy.IsTeamMember(caller) && !UserAccessPolicy.IsApprover(caller) &&
             row.DeclarerUserId?.ToString(System.Globalization.CultureInfo.InvariantCulture) != caller.Id.ToString(System.Globalization.CultureInfo.InvariantCulture))
         {
             throw DomainException.Forbidden("cannot_view_other_user", "Cannot view another user's declaration");
@@ -311,7 +311,7 @@ public sealed partial class DeclarationService
             : null;
         long? declarerFilter = null;
         string? departmentFilter = null;
-        if (UserAccessPolicy.IsTeamMember(caller))
+        if (UserAccessPolicy.IsTeamMember(caller) && !UserAccessPolicy.IsApprover(caller))
         {
             declarerFilter = caller.Id;
         }
@@ -708,7 +708,7 @@ public sealed partial class DeclarationService
 
         // Team members are owner-only; organization and line-manager department
         // restrictions apply (plan §6.1 audit row).
-        if (UserAccessPolicy.IsTeamMember(caller) && declarerUserId != caller.Id)
+        if (UserAccessPolicy.IsTeamMember(caller) && !UserAccessPolicy.IsApprover(caller) && declarerUserId != caller.Id)
         {
             throw DomainException.Forbidden("cannot_view_other_user", "Cannot view another user's declaration");
         }

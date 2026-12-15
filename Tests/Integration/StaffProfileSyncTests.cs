@@ -643,7 +643,7 @@ public sealed class StaffProfileSyncTests
     }
 
     [Test]
-    public async Task Missing_manager_is_provisioned_as_an_approver()
+    public async Task Missing_manager_is_provisioned_without_changing_the_stored_role()
     {
         var service = Service(request =>
         {
@@ -660,7 +660,7 @@ public sealed class StaffProfileSyncTests
         var manager = await ReadProfileAsync(profile.ManagerId!.Value);
         Assert.Multiple(() =>
         {
-            Assert.That(manager.Role, Is.EqualTo("approver"));
+            Assert.That(manager.Role, Is.EqualTo("teamMember"));
             Assert.That(manager.IsActive, Is.True);
             Assert.That(manager.OrganizationId, Is.EqualTo(OrgId));
         });

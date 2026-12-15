@@ -50,7 +50,9 @@ public sealed record AuthMeResponse(
     DateTime? StaffProfileSyncedAt,
     DateTime? StaffTerminationDate,
     bool LocalAuthEnabled,
-    bool PasswordEnrollmentRequired);
+    bool PasswordEnrollmentRequired,
+    bool IsAdmin,
+    bool IsApprover);
 
 public sealed record LocalAuthChallengeResponse(
     string ChallengeId,

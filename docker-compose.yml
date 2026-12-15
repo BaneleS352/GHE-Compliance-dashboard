@@ -48,6 +48,7 @@ services:
       HIS_BASE_URL: ${STAFF_API_ENDPOINT:-https://his-api-uat.betsolutions.net/api/Staff/SearchEmployees}
       HIS_ALLOWED_HOSTS: ${STAFF_API_ALLOWED_HOSTS:-his-api-uat.betsolutions.net}
       HR_APPROVER_EMPLOYEE_CODE: ${HR_APPROVER_EMPLOYEE_CODE:-}
+      ADMIN_EMPLOYEE_CODES: ${ADMIN_EMPLOYEE_CODES:-}
       # HIS token is forwarded only when explicitly configured.
       HIS_TOKEN: ${AUTH_TOKEN:-}
       EMAIL_DELIVERY_ENABLED: ${EMAIL_DELIVERY_ENABLED:-false}

@@ -121,7 +121,7 @@ public sealed partial class WorkflowService
         }
 
         await using (var pageCommand = new NpgsqlCommand(
-            $"SELECT s.id, s.\"declarationPk\" {candidateSql} ORDER BY s.\"declarationPk\" ASC, s.\"stepOrder\" ASC LIMIT $3 OFFSET $4",
+            $"SELECT s.id, s.\"declarationPk\" {candidateSql} ORDER BY s.\"declarationPk\" ASC, s.\"stepOrder\" ASC LIMIT $4 OFFSET $5",
             connection))
         {
             pageCommand.Parameters.AddWithValue(caller.Id);

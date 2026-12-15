@@ -16,6 +16,7 @@ public static class AppSettings
     public const string OidcRequiredScope = "OIDC_REQUIRED_SCOPE";
     public const string LocalAuthEnabled = "LOCAL_AUTH_ENABLED";
     public const string HrApproverEmployeeCode = "HR_APPROVER_EMPLOYEE_CODE";
+    public const string AdminEmployeeCodes = "ADMIN_EMPLOYEE_CODES";
 
     public const string HisBaseUrl = "HIS_BASE_URL";
     public const string HisAllowedHosts = "HIS_ALLOWED_HOSTS";

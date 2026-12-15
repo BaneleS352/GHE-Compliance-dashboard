@@ -15,7 +15,7 @@ export function roleForScreen(screen: Screen): Role {
 
 export function landingScreenForUser(user: User): Screen {
   if (user.role === "admin") return "admin-dashboard";
-  if (user.role === "approver") return "approver-dashboard";
+  if (user.role === "approver" || user.isApprover === true) return "approver-dashboard";
   return "new-declaration";
 }
 

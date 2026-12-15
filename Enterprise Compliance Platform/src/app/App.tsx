@@ -19,6 +19,10 @@ function AppInner() {
   const [showSubmittedView, setShowSubmittedView] = useState(false);
   const [showDraftBanner, setShowDraftBanner] = useState(false);
   const [editingDraft, setEditingDraft] = useState<Declaration | null>(null);
+  const [adminMode, setAdminMode] = useState(false);
+  const normalRole = user?.role === "admin"
+    ? user.isApprover === true ? "approver" : "teamMember"
+    : user?.isApprover === true ? "approver" : user?.role;
 
   useEffect(() => {
     if (!showSubmittedView) return;
@@ -49,6 +53,7 @@ function AppInner() {
   // mirroring the old quick-login destinations.
   useEffect(() => {
     if (!user) return;
+    setAdminMode(user.role === "admin");
     setScreen((current) => {
       if (current !== "landing" && current !== "login") return current;
       return landingScreenForUser(user);
@@ -83,6 +88,14 @@ function AppInner() {
     setScreen(s);
   };
 
+  const toggleAdminMode = () => {
+    const next = !adminMode;
+    setAdminMode(next);
+    setSelectedDecl(null);
+    const normalUser = user && normalRole ? { ...user, role: normalRole } : user;
+    setScreen(next ? "admin-dashboard" : normalUser ? landingScreenForUser(normalUser) : "landing");
+  };
+
   if (screen === "landing" || screen === "login") {
     return <LandingScreen />;
   }
@@ -95,7 +108,7 @@ function AppInner() {
     <>
       {showDraftBanner && <DraftBanner onDismiss={() => setShowDraftBanner(false)} />}
 
-      <AppShell role={user?.role || roleForScreen(screen)} screen={screen} userName={user?.name || ""} onNavigate={guardedNavigate} onSignOut={handleSignOut} user={user}>
+      <AppShell role={adminMode ? "admin" : normalRole || roleForScreen(screen)} screen={screen} userName={user?.name || ""} onNavigate={guardedNavigate} onSignOut={handleSignOut} user={user} adminMode={adminMode} onToggleAdminMode={toggleAdminMode}>
         <AppScreenRenderer
           screen={screen}
           editingDraft={editingDraft}

@@ -48,10 +48,22 @@ SalaryManager through the existing workflow notification path.
 For UAT or initial deployment, set `HR_APPROVER_EMPLOYEE_CODE=HS0350` to route
 HR steps to the configured central approver regardless of department label or
 company organization. The matching HIS-backed account must first sign in so
-its profile exists, then an administrator must assign the `approver` role. The
-account must be active and the code must match exactly one active approver; if
-not, HR-step submission fails closed instead of selecting another person. This
-deployment setting is not part of dummy fixture seed data.
+its profile exists. An active account matching the configured employee code
+automatically receives approver access; no stored role change is required. The
+code must match exactly one active account; if not, HR-step submission fails
+closed instead of selecting another person. This deployment setting is not
+part of dummy fixture seed data.
+Active staff accounts referenced by another employee's HIS
+`salaryManagerEmployeeCode` relationship automatically receive approver access
+as well. Their stored role remains unchanged. They see the Approver navigation
+in Normal view, while workflow queues and decisions remain limited to steps
+assigned to them.
+For additional administrators who keep their existing team-member or approver
+role, set `ADMIN_EMPLOYEE_CODES=22680` (comma-separated for multiple HIS
+employee codes). These active accounts retain their ordinary role and landing
+screen, and can switch between that interface and Admin view from the top bar.
+The setting grants admin API permissions without promoting the stored role; it
+is deployment configuration and does not alter dummy fixture seed data.
 Staging acceptance remains required; see
 [TEST-COVERAGE-GOAL.md](TEST-COVERAGE-GOAL.md).
 

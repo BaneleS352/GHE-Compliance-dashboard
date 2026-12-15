@@ -34,9 +34,6 @@ const APPROVER_LINKS: NavigationLink[] = [
 
 const ADMIN_LINKS: NavigationLink[] = [
   { screen: "admin-dashboard", label: "Dashboard", icon: Home },
-  // The API lets admins decide workflow steps and the screen policy admits
-  // them to the queue, so the queue must be reachable from the admin nav too.
-  { screen: "approval-queue", label: "Approval Queue", icon: CheckSquare },
   { screen: "admin-users", label: "Users", icon: Users },
   { screen: "admin-workflows", label: "Workflows", icon: Activity },
   { screen: "admin-config", label: "Config", icon: Settings },
@@ -50,7 +47,6 @@ const ADMIN_LINKS: NavigationLink[] = [
  * rejects are dropped so the nav can never offer an inaccessible screen.
  */
 export function navigationLinksFor(role: Role, user?: User | null): NavigationLink[] {
-  const links =
-    role === "admin" ? ADMIN_LINKS : role === "approver" ? APPROVER_LINKS : TEAM_MEMBER_LINKS;
+  const links = role === "admin" ? ADMIN_LINKS : role === "approver" || user?.isApprover === true ? APPROVER_LINKS : TEAM_MEMBER_LINKS;
   return links.filter((link) => !user || canAccessScreen(user, link.screen));
 }
